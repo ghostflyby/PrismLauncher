@@ -8,7 +8,7 @@
 using System.IO.Compression;
 using FlintLauncher.Core.IO;
 using FlintLauncher.Core.Minecraft.Worlds;
-using FlintLauncher.Nbt;
+using NbtSharp;
 using TruePath;
 using Xunit;
 
@@ -36,27 +36,37 @@ public class WorldTests : IDisposable
     private static NbtCompound MakeLevelDat(string name = "Test World", long lastPlayed = 1700000000000,
         int gameType = 1, long randomSeed = 12345)
     {
-        var root = new NbtCompound();
-        var data = new NbtCompound();
-        data["LevelName"] = new NbtString(name);
-        data["LastPlayed"] = new NbtLong(lastPlayed);
-        data["GameType"] = new NbtInt(gameType);
+        var data = new NbtCompound
+        {
+            ["LevelName"] = name,
+            ["LastPlayed"] = lastPlayed,
+            ["GameType"] = gameType,
+        };
         if (randomSeed != 0)
         {
-            data["RandomSeed"] = new NbtLong(randomSeed);
+            data["RandomSeed"] = randomSeed;
         }
 
-        data["Difficulty"] = new NbtInt(2);
-        root["Data"] = data;
-        return root;
+        data["Difficulty"] = 2;
+        return data;
     }
+
+    private static byte[] LevelDatGzip(NbtCompound data) =>
+        NbtFile.WriteGzip(
+            new LevelDatDocument { Data = data },
+            WorldsNbtContext.Default.LevelDatDocument);
+
+    private static byte[] LevelDatRaw(NbtCompound data) =>
+        NbtFile.WriteRaw(
+            new LevelDatDocument { Data = data },
+            WorldsNbtContext.Default.LevelDatDocument);
 
     /// <summary>Creates a folder world: &lt;base&gt;/&lt;folderName&gt;/level.dat (+icon.png).</summary>
     private string MakeFolderWorld(string folderName, string name = "Test World", bool withIcon = true)
     {
         var worldDir = Path.Combine(_tempDir, folderName);
         Directory.CreateDirectory(worldDir);
-        File.WriteAllBytes(Path.Combine(worldDir, "level.dat"), NbtIo.WriteCompoundGzip(MakeLevelDat(name)));
+        File.WriteAllBytes(Path.Combine(worldDir, "level.dat"), LevelDatGzip(MakeLevelDat(name)));
         if (withIcon)
         {
             File.WriteAllBytes(Path.Combine(worldDir, "icon.png"), [0x89, 0x50, 0x4E, 0x47]);
@@ -89,7 +99,7 @@ public class WorldTests : IDisposable
         // deviation from the C++ (which requires gzip): raw level.dat parse fine
         var dir = Path.Combine(_tempDir, "RawWorld");
         Directory.CreateDirectory(dir);
-        File.WriteAllBytes(Path.Combine(dir, "level.dat"), NbtIo.WriteCompoundRaw(MakeLevelDat(name: "Raw")));
+        File.WriteAllBytes(Path.Combine(dir, "level.dat"), LevelDatRaw(MakeLevelDat(name: "Raw")));
 
         var world = new World(dir);
         Assert.True(world.IsValid);
@@ -143,10 +153,35 @@ public class WorldTests : IDisposable
         Assert.Equal(GameTypeKind.Creative, reloaded.GameType.Kind);
         Assert.Equal(12345, reloaded.Seed);
         Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(1700000000000), reloaded.LastPlayed);
-        var root = NbtIo.TryReadCompound(File.ReadAllBytes(Path.Combine(newDir, "level.dat")));
-        Assert.NotNull(root);
-        var data = Assert.IsType<NbtCompound>(root["Data"]);
-        Assert.Equal(2, Assert.IsType<NbtInt>(data["Difficulty"]).Value);
+        var document = NbtFile.TryRead(File.ReadAllBytes(Path.Combine(newDir, "level.dat")),
+            WorldsNbtContext.Default.LevelDatDocument);
+        Assert.NotNull(document);
+        var data = Assert.IsAssignableFrom<NbtCompound>(document.Data);
+        Assert.Equal(2, Assert.IsType<int>(data["Difficulty"].Value));
+    }
+
+    [Fact]
+    public void Rename_PreservesUnknownRootMembers()
+    {
+        var dir = Path.Combine(_tempDir, "RootExtras");
+        Directory.CreateDirectory(dir);
+        File.WriteAllBytes(Path.Combine(dir, "level.dat"), NbtFile.WriteGzip(
+            new LevelDatDocument
+            {
+                Data = MakeLevelDat("Root Extras"),
+                Extra = new NbtCompound { ["UnknownRoot"] = 7 },
+            },
+            WorldsNbtContext.Default.LevelDatDocument));
+
+        var world = new World(dir);
+        world.LoadMetadata();
+        Assert.True(world.Rename("Renamed Extras"));
+
+        var document = NbtFile.TryRead(
+            File.ReadAllBytes(Path.Combine(_tempDir, "Renamed Extras", "level.dat")),
+            WorldsNbtContext.Default.LevelDatDocument);
+        Assert.NotNull(document);
+        Assert.Equal(7, Assert.IsType<int>(document.Extra!["UnknownRoot"].Value));
     }
 
     // the folder rename derives a NON-clashing name (FS::DirNameFromString): against a
@@ -185,7 +220,7 @@ public class WorldTests : IDisposable
         {
             var entry = zip.CreateEntry("TestWorld/level.dat");
             using var s = entry.Open();
-            var bytes = NbtIo.WriteCompoundGzip(MakeLevelDat());
+            var bytes = LevelDatGzip(MakeLevelDat());
             s.Write(bytes, 0, bytes.Length);
         }
 
@@ -202,7 +237,7 @@ public class WorldTests : IDisposable
         {
             var entry = zip.CreateEntry("SomePrefix/level.dat");
             using var s = entry.Open();
-            var bytes = NbtIo.WriteCompoundGzip(MakeLevelDat(name: "Zipped World"));
+            var bytes = LevelDatGzip(MakeLevelDat(name: "Zipped World"));
             s.Write(bytes, 0, bytes.Length);
         }
 
@@ -222,7 +257,7 @@ public class WorldTests : IDisposable
         {
             var entry = zip.CreateEntry("Inner/level.dat");
             using var s = entry.Open();
-            var bytes = NbtIo.WriteCompoundGzip(MakeLevelDat(name: "Zipped World"));
+            var bytes = LevelDatGzip(MakeLevelDat(name: "Zipped World"));
             s.Write(bytes, 0, bytes.Length);
         }
 
@@ -244,14 +279,14 @@ public class WorldTests : IDisposable
         Directory.CreateDirectory(Path.Combine(dir, "data", "minecraft"));
 
         var levelDat = MakeLevelDat(randomSeed: 0); // no RandomSeed in level.dat
-        File.WriteAllBytes(Path.Combine(dir, "level.dat"), NbtIo.WriteCompoundGzip(levelDat));
+        File.WriteAllBytes(Path.Combine(dir, "level.dat"), LevelDatGzip(levelDat));
 
-        var wgRoot = new NbtCompound();
-        var data = new NbtCompound();
-        data["seed"] = new NbtLong(987654321);
-        wgRoot["data"] = data;
+        var wgDocument = new WorldGenSettingsDocument
+        {
+            Data = new NbtCompound { ["seed"] = 987654321L },
+        };
         File.WriteAllBytes(Path.Combine(dir, "data", "minecraft", "world_gen_settings.dat"),
-            NbtIo.WriteCompoundGzip(wgRoot));
+            NbtFile.WriteGzip(wgDocument, WorldsNbtContext.Default.WorldGenSettingsDocument));
 
         var world = new World(dir);
         world.LoadMetadata();
@@ -299,7 +334,7 @@ public class WorldTests : IDisposable
     {
         var dir = Path.Combine(parent, folder);
         Directory.CreateDirectory(dir);
-        File.WriteAllBytes(Path.Combine(dir, "level.dat"), NbtIo.WriteCompoundGzip(MakeLevelDat(name)));
+        File.WriteAllBytes(Path.Combine(dir, "level.dat"), LevelDatGzip(MakeLevelDat(name)));
     }
 
     [Fact]

@@ -16,8 +16,8 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- Worlds layer (Minecraft/Worlds) is built on the standalone NBT library. -->
-    <ProjectReference Include="..\FlintLauncher.Nbt\FlintLauncher.Nbt.csproj"/>
+    <!-- NBT (Apache-2.0): source-generated type information keeps serialization AOT-safe. -->
+    <PackageReference Include="NbtSharp" Version="0.2.0"/>
     <!-- The third-party API wire layer (models + source-gen contexts) is a leaf assembly. -->
     <ProjectReference Include="..\FlintLauncher.ExternalApi\FlintLauncher.ExternalApi.csproj"/>
   </ItemGroup>

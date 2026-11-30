@@ -129,7 +129,7 @@ CurseForge key 为构建期注入的 bcrypt 形字符串（仓库 CMakeLists 公
 | 领域 | 选择 | 说明 |
 |---|---|---|
 | JSON | `System.Text.Json` source-gen（`JsonSerializerContext`） | 关 `JsonSerializerIsReflectionEnabledByDefault` |
-| NBT | 自研 `FlintLauncher.Nbt`（对标 libnbtplusplus 所需子集：gzip/raw、Tag 全集、二进制读写） | 无 AOT 安全的现成库满足需求 |
+| NBT | `NbtSharp`（NuGet，Apache-2.0，`NbtSerializable` 源生成 context；gzip/raw 容器由 `NbtFile` 处理） | 自研 `FlintLauncher.Nbt` 移植已删除 |
 | ZIP | `System.IO.Compression.ZipArchive` | 替代 QuaZip；注意符号链接/权限位保留（模组包） |
 | GZip | `System.IO.Compression.GZipStream` | 替代 `GZip.cpp` |
 | TOML(packwiz) | Tomlyn 2.10 类型化 DTO + source-gen context（AOT 分析器 0 警告） | 已迁移 |

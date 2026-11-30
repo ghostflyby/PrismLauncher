@@ -5,7 +5,7 @@
 // save, and reload — mirroring the ServersPage.cpp parse/serialize logic.
 
 using FlintLauncher.Core.Minecraft.Worlds;
-using FlintLauncher.Nbt;
+using NbtSharp;
 using TruePath;
 using TruePath.SystemIo;
 using Xunit;
@@ -43,6 +43,11 @@ public class ServersDatTests : IDisposable
         ];
     }
 
+    private static byte[] RawServers(params ServerDocument[] servers) =>
+        NbtFile.WriteRaw(
+            new ServersDatDocument { Servers = new List<ServerDocument>(servers) },
+            WorldsNbtContext.Default.ServersDatDocument);
+
     [Fact]
     public void Serialize_Parse_RoundTrip_PreservesFields()
     {
@@ -74,6 +79,13 @@ public class ServersDatTests : IDisposable
     }
 
     [Fact]
+    public void Serialize_EmptyList_RoundTrips()
+    {
+        var bytes = ServersDat.Serialize([]);
+        Assert.Empty(ServersDat.Parse(bytes));
+    }
+
+    [Fact]
     public void Serialize_RawNbt_NoGzipMagic()
     {
         var bytes = ServersDat.Serialize(SampleServers());
@@ -95,9 +107,8 @@ public class ServersDatTests : IDisposable
     public void Serialize_OmitsOptionalFieldsWhenDefaulted()
     {
         var bytes = ServersDat.Serialize([new ServerEntry("plain", "example.com")]);
-        var root = NbtIo.TryReadCompound(bytes);
-        Assert.NotNull(root);
-        var serverTag = (NbtCompound)((NbtList)root["servers"])[0];
+        var root = Assert.IsAssignableFrom<NbtCompound>(NbtSerializer.Deserialize(bytes).Value.Value);
+        var serverTag = Assert.Single((List<NbtCompound>)((NbtList)root["servers"].Value!).Value!);
         Assert.False(serverTag.ContainsKey("icon"));
         Assert.False(serverTag.ContainsKey("acceptTextures"));
         Assert.Equal(2, serverTag.Count); // only name and ip
@@ -106,22 +117,21 @@ public class ServersDatTests : IDisposable
     [Fact]
     public void Parse_AcceptsTexturesByte()
     {
-        // hand-built entry like the C++ parser reads it
-        var server = new NbtCompound();
-        server["name"] = new NbtString("tex");
-        server["ip"] = new NbtString("tex.example.com");
-        server["acceptTextures"] = new NbtByte(1);
-        var root = new NbtCompound();
-        var list = new NbtList();
-        list.Add(server);
-        root["servers"] = list;
+        var always = Assert.Single(ServersDat.Parse(RawServers(new ServerDocument
+        {
+            Name = "tex",
+            Address = "tex.example.com",
+            AcceptsTextures = 1,
+        })));
+        Assert.Equal(AcceptsTextures.Always, always.AcceptsTextures);
 
-        var parsed = ServersDat.FromCompound(root);
-        var entry = Assert.Single(parsed);
-        Assert.Equal(AcceptsTextures.Always, entry.AcceptsTextures);
-
-        server["acceptTextures"] = new NbtByte(0);
-        Assert.Equal(AcceptsTextures.Never, new ServerEntry(server).AcceptsTextures);
+        var never = Assert.Single(ServersDat.Parse(RawServers(new ServerDocument
+        {
+            Name = "tex",
+            Address = "tex.example.com",
+            AcceptsTextures = 0,
+        })));
+        Assert.Equal(AcceptsTextures.Never, never.AcceptsTextures);
     }
 
     [Fact]
@@ -134,20 +144,19 @@ public class ServersDatTests : IDisposable
     [Fact]
     public void Parse_MissingServersTag_ReturnsEmpty()
     {
-        var root = new NbtCompound();
-        root["something"] = new NbtInt(3);
-        Assert.Empty(ServersDat.FromCompound(root));
+        var bytes = NbtSerializer.Serialize(new NbtRoot("", new NbtCompound { ["something"] = 3 }));
+        Assert.Empty(ServersDat.Parse(bytes));
     }
 
     [Fact]
-    public void Parse_NonCompoundEntries_AreSkipped()
+    public void Parse_NonCompoundList_ReturnsEmpty()
     {
-        var root = new NbtCompound();
-        var list = new NbtList();
-        list.Add(new NbtString("not a compound"));
-        root["servers"] = list;
+        var bytes = NbtSerializer.Serialize(new NbtRoot("", new NbtCompound
+        {
+            ["servers"] = new NbtList(new List<string> { "not a compound" }),
+        }));
 
-        Assert.Empty(ServersDat.FromCompound(root));
+        Assert.Empty(ServersDat.Parse(bytes));
     }
 
     [Fact]

@@ -1,0 +1,55 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-FileCopyrightText: 2026 FlintLauncher Contributors
+
+using NbtSharp;
+
+namespace FlintLauncher.Core.Minecraft.Worlds;
+
+/// <summary>Source-generated NBT type information for the worlds data files.</summary>
+[NbtSerializable(typeof(ServersDatDocument))]
+[NbtSerializable(typeof(LevelDatDocument))]
+[NbtSerializable(typeof(WorldGenSettingsDocument))]
+internal sealed partial class WorldsNbtContext : NbtSerializerContext;
+
+/// <summary>Root compound of servers.dat: the "servers" list.</summary>
+internal sealed class ServersDatDocument
+{
+    [NbtPropertyName("servers")]
+    public List<ServerDocument>? Servers { get; set; }
+}
+
+/// <summary>One servers.dat entry (ServersPage.cpp struct Server).</summary>
+internal sealed class ServerDocument
+{
+    [NbtPropertyName("name")]
+    public string? Name { get; set; }
+
+    [NbtPropertyName("ip")]
+    public string? Address { get; set; }
+
+    [NbtPropertyName("icon")]
+    public string? Icon { get; set; }
+
+    [NbtPropertyName("acceptTextures")]
+    public sbyte? AcceptsTextures { get; set; }
+}
+
+/// <summary>
+/// Root compound of level.dat. The Data subtree stays a DOM compound so every field, including
+/// fields the launcher does not read, survives a rewrite unchanged.
+/// </summary>
+internal sealed class LevelDatDocument
+{
+    [NbtPropertyName("Data")]
+    public NbtCompound? Data { get; set; }
+
+    [NbtExtensionData]
+    public NbtCompound? Extra { get; set; }
+}
+
+/// <summary>Root compound of data/minecraft/world_gen_settings.dat.</summary>
+internal sealed class WorldGenSettingsDocument
+{
+    [NbtPropertyName("data")]
+    public NbtCompound? Data { get; set; }
+}

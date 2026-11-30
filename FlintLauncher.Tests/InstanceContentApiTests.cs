@@ -18,9 +18,9 @@ using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 using FlintLauncher.Core.Minecraft.Worlds;
-using FlintLauncher.Nbt;
 using FlintLauncher.Web;
 using Microsoft.AspNetCore.Builder;
+using NbtSharp;
 using TruePath;
 using Xunit;
 
@@ -158,13 +158,15 @@ internal static class WaveSeed
         int gameType = 1)
     {
         Directory.CreateDirectory(worldDir);
-        var data = new NbtCompound();
-        data["LevelName"] = new NbtString(name);
-        data["LastPlayed"] = new NbtLong(lastPlayed);
-        data["GameType"] = new NbtInt(gameType);
-        var root = new NbtCompound();
-        root["Data"] = data;
-        File.WriteAllBytes(Path.Combine(worldDir, "level.dat"), NbtIo.WriteCompoundGzip(root));
+        var data = new NbtCompound
+        {
+            ["LevelName"] = name,
+            ["LastPlayed"] = lastPlayed,
+            ["GameType"] = gameType,
+        };
+        var root = new LevelDatDocument { Data = data };
+        File.WriteAllBytes(Path.Combine(worldDir, "level.dat"),
+            NbtFile.WriteGzip(root, WorldsNbtContext.Default.LevelDatDocument));
     }
 
     /// <summary>A zip with a single level.dat at its root (the world-upload payload).</summary>
@@ -172,13 +174,14 @@ internal static class WaveSeed
     {
         using var zip = ZipFile.Open(path, ZipArchiveMode.Create);
         var entry = zip.CreateEntry("level.dat");
-        var data = new NbtCompound();
-        data["LevelName"] = new NbtString(name);
-        data["LastPlayed"] = new NbtLong(1700000000000);
-        var root = new NbtCompound();
-        root["Data"] = data;
+        var data = new NbtCompound
+        {
+            ["LevelName"] = name,
+            ["LastPlayed"] = 1700000000000L,
+        };
+        var root = new LevelDatDocument { Data = data };
         using var stream = entry.Open();
-        var bytes = NbtIo.WriteCompoundGzip(root);
+        var bytes = NbtFile.WriteGzip(root, WorldsNbtContext.Default.LevelDatDocument);
         stream.Write(bytes, 0, bytes.Length);
         return path;
     }

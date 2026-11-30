@@ -35,7 +35,6 @@
 //    non-empty"; invalid base64 yields no icon instead of partial bytes.
 
 using FlintLauncher.Core.IO;
-using FlintLauncher.Nbt;
 using TruePath;
 
 namespace FlintLauncher.Core.Minecraft.Worlds;
@@ -71,16 +70,15 @@ public sealed class ServerEntry
     }
 
     /// <summary>Port of Server(nbt::tag_compound& server).</summary>
-    public ServerEntry(NbtCompound server)
+    internal ServerEntry(ServerDocument server)
     {
-        Address = server.TryGetValue("ip", out var ip) && ip is NbtString ipString ? ipString.Value : "";
-        Name = server.TryGetValue("name", out var name) && name is NbtString nameString ? nameString.Value : "";
-        var icon = server.TryGetValue("icon", out var iconTag) && iconTag is NbtString iconString ? iconString.Value : null;
-        if (!string.IsNullOrEmpty(icon))
+        Address = server.Address ?? "";
+        Name = server.Name ?? "";
+        if (!string.IsNullOrEmpty(server.Icon))
         {
             try
             {
-                Icon = Convert.FromBase64String(icon);
+                Icon = Convert.FromBase64String(server.Icon);
             }
             catch (FormatException)
             {
@@ -88,37 +86,29 @@ public sealed class ServerEntry
             }
         }
 
-        if (server.TryGetValue("acceptTextures", out var acceptTag) && acceptTag is NbtByte acceptTextures)
+        if (server.AcceptsTextures is { } acceptTextures)
         {
-            AcceptsTextures = acceptTextures.Value != 0 ? AcceptsTextures.Always : AcceptsTextures.Never;
+            AcceptsTextures = acceptTextures != 0 ? AcceptsTextures.Always : AcceptsTextures.Never;
         }
     }
 
     /// <summary>Port of Server::serialize(nbt::tag_compound& server).</summary>
-    public void Serialize(NbtCompound server)
+    internal ServerDocument ToDocument()
     {
-        server["name"] = new NbtString(Name.Trim());
-        server["ip"] = new NbtString(Address.Trim());
-        if (Icon is { Length: > 0 })
-        {
-            server["icon"] = new NbtString(Convert.ToBase64String(Icon));
-        }
-
+        sbyte? acceptTextures = null;
         if (AcceptsTextures != AcceptsTextures.Ask)
         {
-            server["acceptTextures"] = new NbtByte(AcceptsTextures == AcceptsTextures.Always ? (sbyte)1 : (sbyte)0);
+            acceptTextures = AcceptsTextures == AcceptsTextures.Always ? (sbyte)1 : (sbyte)0;
         }
-    }
 
-    /// <summary>Builds the tag for this server (used by Save/Serialize).</summary>
-    internal NbtCompound ToNbt()
-    {
-        var compound = new NbtCompound();
-        Serialize(compound);
-        return compound;
+        return new ServerDocument
+        {
+            Name = Name.Trim(),
+            Address = Address.Trim(),
+            Icon = Icon is { Length: > 0 } ? Convert.ToBase64String(Icon) : null,
+            AcceptsTextures = acceptTextures,
+        };
     }
-
-    internal static ServerEntry FromNbt(NbtCompound compound) => new(compound);
 }
 
 /// <summary>
@@ -137,7 +127,7 @@ public static class ServersDat
         {
             return Parse(File.ReadAllBytes(path.Value));
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or NbtParseException)
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             return [];
         }
@@ -146,33 +136,19 @@ public static class ServersDat
     /// <summary>Parses servers.dat contents (raw NBT, no gzip — like parseServersDat).</summary>
     public static List<ServerEntry> Parse(byte[] data)
     {
-        var root = NbtIo.TryReadCompound(data);
-        if (root is null)
+        var document = NbtFile.TryRead(data, WorldsNbtContext.Default.ServersDatDocument);
+        if (document?.Servers is not { } servers)
         {
             return [];
         }
 
-        return FromCompound(root);
-    }
-
-    /// <summary>Extracts the server entries from a root compound (the "servers" tag list).</summary>
-    public static List<ServerEntry> FromCompound(NbtCompound root)
-    {
-        var servers = new List<ServerEntry>();
-        if (!root.TryGetValue("servers", out var serversTag) || serversTag is not NbtList list)
+        var entries = new List<ServerEntry>(servers.Count);
+        foreach (var server in servers)
         {
-            return servers; // missing or not a list: empty (see deviations note)
+            entries.Add(new ServerEntry(server));
         }
 
-        foreach (var tag in list.Tags)
-        {
-            if (tag is NbtCompound compound)
-            {
-                servers.Add(new ServerEntry(compound));
-            }
-        }
-
-        return servers;
+        return entries;
     }
 
     /// <summary>
@@ -188,14 +164,12 @@ public static class ServersDat
     /// <summary>Serializes servers to the servers.dat NBT structure (raw bytes).</summary>
     public static byte[] Serialize(IReadOnlyList<ServerEntry> servers)
     {
-        var outTag = new NbtCompound();
-        var list = new NbtList();
+        var document = new ServersDatDocument { Servers = new List<ServerDocument>(servers.Count) };
         foreach (var server in servers)
         {
-            list.Add(server.ToNbt());
+            document.Servers.Add(server.ToDocument());
         }
 
-        outTag["servers"] = list;
-        return NbtIo.WriteCompoundRaw(outTag);
+        return NbtFile.WriteRaw(document, WorldsNbtContext.Default.ServersDatDocument);
     }
 }
