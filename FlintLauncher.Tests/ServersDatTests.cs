@@ -116,14 +116,21 @@ public class ServersDatTests : IDisposable
     [Fact]
     public void Serialize_UsesJavaModifiedUtf8()
     {
-        var bytes = ServersDat.Serialize([new ServerEntry("a\0b", "\U0001F30D")]);
+        const string loneSurrogate = "x\ud83dy";
+        var bytes = ServersDat.Serialize(
+        [
+            new ServerEntry("a\0b", "\U0001F30D"),
+            new ServerEntry(loneSurrogate, "host"),
+        ]);
 
         Assert.True(ContainsSequence(bytes, [0xC0, 0x80]));
         Assert.True(ContainsSequence(bytes, [0xED, 0xA0, 0xBC, 0xED, 0xBC, 0x8D]));
+        Assert.True(ContainsSequence(bytes, [0xED, 0xA0, 0xBD]));
 
-        var parsed = Assert.Single(ServersDat.Parse(bytes));
-        Assert.Equal("a\0b", parsed.Name);
-        Assert.Equal("\U0001F30D", parsed.Address);
+        var parsed = ServersDat.Parse(bytes);
+        Assert.Equal("a\0b", parsed[0].Name);
+        Assert.Equal("\U0001F30D", parsed[0].Address);
+        Assert.Equal(loneSurrogate, parsed[1].Name);
     }
 
     [Fact]
@@ -151,6 +158,49 @@ public class ServersDatTests : IDisposable
         var rewritten = Assert.Single((List<NbtCompound>)((NbtList)root["servers"].Value!).Value!);
         Assert.Equal("keep", Assert.IsType<string>(rewritten["extraKey"].Value));
         Assert.False(rewritten.ContainsKey("acceptTextures"));
+    }
+
+    [Fact]
+    public void Parse_ToleratesMistypedContainers()
+    {
+        var server = new NbtCompound
+        {
+            ["name"] = new NbtCompound { ["nested"] = 1 },
+            ["ip"] = new NbtList(new List<string> { "a", "b" }),
+            ["icon"] = new NbtList(new List<string> { "not-an-icon" }),
+            ["extraKey"] = "keep",
+        };
+        var bytes = NbtSerializer.Serialize(new NbtRoot("", new NbtCompound
+        {
+            ["servers"] = new NbtList(new List<NbtCompound> { server }),
+        }));
+
+        var entry = Assert.Single(ServersDat.Parse(bytes));
+        Assert.Equal("", entry.Name);
+        Assert.Equal("", entry.Address);
+        Assert.Null(entry.Icon);
+
+        var root = Assert.IsAssignableFrom<NbtCompound>(
+            NbtSerializer.Deserialize(ServersDat.Serialize([entry])).Value.Value);
+        var rewritten = Assert.Single((List<NbtCompound>)((NbtList)root["servers"].Value!).Value!);
+        Assert.Equal("keep", Assert.IsType<string>(rewritten["extraKey"].Value));
+    }
+
+    [Fact]
+    public void Parse_UnknownRootMember_StillLoadsServers()
+    {
+        var bytes = NbtSerializer.Serialize(new NbtRoot("", new NbtCompound
+        {
+            ["servers"] = new NbtList(new List<NbtCompound>
+            {
+                new() { ["name"] = "tex", ["ip"] = "host" },
+            }),
+            ["futureRoot"] = 1,
+        }));
+
+        var entry = Assert.Single(ServersDat.Parse(bytes));
+        Assert.Equal("tex", entry.Name);
+        Assert.Equal("host", entry.Address);
     }
 
     [Fact]

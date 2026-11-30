@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // SPDX-FileCopyrightText: 2026 FlintLauncher Contributors
 
+using System.Diagnostics.CodeAnalysis;
 using NbtSharp;
 
 namespace FlintLauncher.Core.Minecraft.Worlds;
@@ -9,16 +10,35 @@ namespace FlintLauncher.Core.Minecraft.Worlds;
 [NbtSerializable(typeof(ServersDatDocument))]
 [NbtSerializable(typeof(LevelDatDocument))]
 [NbtSerializable(typeof(WorldGenSettingsDocument))]
-internal sealed partial class WorldsNbtContext : NbtSerializerContext;
+internal sealed partial class WorldsNbtContext : NbtSerializerContext
+{
+    /// <remarks>
+    /// The limit is deliberately below the library default: the DOM converter recurses for nested
+    /// compounds, and level.dat is parsed from untrusted world archives.
+    /// </remarks>
+    protected override NbtSerializerOptions CreateDefaultOptions() =>
+        new()
+        {
+            TypeInfoResolver = this,
+            MaxDepth = 64,
+            MaxCollectionLength = 1024 * 1024,
+            MaxDocumentBytes = 64L * 1024 * 1024,
+        };
+}
 
 /// <summary>Root compound of servers.dat: the "servers" list.</summary>
+[SuppressMessage("ReSharper", "UnusedAutoPropertyAccessor.Global")]
 internal sealed class ServersDatDocument
 {
     [NbtPropertyName("servers")]
     public List<ServerDocument>? Servers { get; set; }
+
+    [NbtExtensionData]
+    public NbtCompound? Extra { get; set; }
 }
 
 /// <summary>One servers.dat entry (ServersPage.cpp struct Server).</summary>
+[SuppressMessage("ReSharper", "UnusedAutoPropertyAccessor.Global")]
 internal sealed class ServerDocument
 {
     [NbtUseConverter(typeof(TolerantStringConverter))]
@@ -93,6 +113,7 @@ internal sealed class TolerantSByteConverter : NbtConverter<sbyte?>
 /// Root compound of level.dat. The Data subtree stays a DOM compound so every field, including
 /// fields the launcher does not read, survives a rewrite unchanged.
 /// </summary>
+[SuppressMessage("ReSharper", "UnusedAutoPropertyAccessor.Global")]
 internal sealed class LevelDatDocument
 {
     [NbtPropertyName("Data")]
@@ -103,6 +124,7 @@ internal sealed class LevelDatDocument
 }
 
 /// <summary>Root compound of data/minecraft/world_gen_settings.dat.</summary>
+[SuppressMessage("ReSharper", "UnusedAutoPropertyAccessor.Global")]
 internal sealed class WorldGenSettingsDocument
 {
     [NbtPropertyName("data")]

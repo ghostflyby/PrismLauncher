@@ -97,14 +97,15 @@ public class NbtFileTests
     public void TryRead_ExcessiveNesting_ReturnsNull()
     {
         const int depth = 600;
-        var bytes = new List<byte> { 0x0A, 0x00, 0x00 };
+        var bytes = new List<byte> { 0x0A, 0x00, 0x00, 0x0A, 0x00, 0x04 };
+        bytes.AddRange("Data"u8.ToArray());
         for (var i = 0; i < depth; i++)
         {
             bytes.AddRange(new byte[] { 0x0A, 0x00, 0x01, (byte)'a' });
         }
 
-        bytes.AddRange(new byte[depth + 1]);
-        Assert.Null(NbtFile.TryRead(bytes.ToArray(), WorldsNbtContext.Default.ServersDatDocument));
+        bytes.AddRange(new byte[depth + 2]);
+        Assert.Null(NbtFile.TryRead(bytes.ToArray(), WorldsNbtContext.Default.LevelDatDocument));
     }
 
     [Fact]
@@ -113,18 +114,24 @@ public class NbtFileTests
         byte[] huge =
         [
             0x0A, 0x00, 0x00,
+            0x0A, 0x00, 0x04, (byte)'D', (byte)'a', (byte)'t', (byte)'a',
             0x07, 0x00, 0x01, (byte)'b',
             0x7F, 0xFF, 0xFF, 0xFF,
+            0x00,
+            0x00,
         ];
-        Assert.Null(NbtFile.TryRead(huge, WorldsNbtContext.Default.ServersDatDocument));
+        Assert.Null(NbtFile.TryRead(huge, WorldsNbtContext.Default.LevelDatDocument));
 
         byte[] negative =
         [
             0x0A, 0x00, 0x00,
+            0x0A, 0x00, 0x04, (byte)'D', (byte)'a', (byte)'t', (byte)'a',
             0x07, 0x00, 0x01, (byte)'b',
             0xFF, 0xFF, 0xFF, 0xFF,
+            0x00,
+            0x00,
         ];
-        Assert.Null(NbtFile.TryRead(negative, WorldsNbtContext.Default.ServersDatDocument));
+        Assert.Null(NbtFile.TryRead(negative, WorldsNbtContext.Default.LevelDatDocument));
     }
 
     [Fact]
