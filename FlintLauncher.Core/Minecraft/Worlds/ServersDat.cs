@@ -35,6 +35,7 @@
 //    non-empty"; invalid base64 yields no icon instead of partial bytes.
 
 using FlintLauncher.Core.IO;
+using NbtSharp;
 using TruePath;
 
 namespace FlintLauncher.Core.Minecraft.Worlds;
@@ -61,6 +62,9 @@ public sealed class ServerEntry
     /// <summary>Decoded server icon bytes (Server::m_icon); null when absent.</summary>
     public byte[]? Icon { get; init; }
 
+    /// <summary>Unknown servers.dat members, kept so a load-modify-save round-trip does not drop them.</summary>
+    internal NbtCompound? Extra { get; init; }
+
     public ServerEntry() { }
 
     public ServerEntry(string name, string address)
@@ -74,6 +78,7 @@ public sealed class ServerEntry
     {
         Address = server.Address ?? "";
         Name = server.Name ?? "";
+        Extra = server.Extra;
         if (!string.IsNullOrEmpty(server.Icon))
         {
             try
@@ -107,6 +112,7 @@ public sealed class ServerEntry
             Address = Address.Trim(),
             Icon = Icon is { Length: > 0 } ? Convert.ToBase64String(Icon) : null,
             AcceptsTextures = acceptTextures,
+            Extra = Extra,
         };
     }
 }
@@ -133,7 +139,7 @@ public static class ServersDat
         }
     }
 
-    /// <summary>Parses servers.dat contents (raw NBT, no gzip — like parseServersDat).</summary>
+    /// <summary>Parses servers.dat contents through the shared raw/gzip container reader.</summary>
     public static List<ServerEntry> Parse(byte[] data)
     {
         var document = NbtFile.TryRead(data, WorldsNbtContext.Default.ServersDatDocument);

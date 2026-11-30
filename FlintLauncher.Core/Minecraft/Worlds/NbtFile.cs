@@ -7,8 +7,8 @@ using NbtSharp;
 namespace FlintLauncher.Core.Minecraft.Worlds;
 
 /// <summary>
-/// Reads and writes NBT documents using the launcher's container convention: level.dat is
-/// gzip-compressed while servers.dat is raw.
+/// Reads and writes NBT documents using the launcher's container convention: level.dat and
+/// world_gen_settings.dat are gzip-compressed while servers.dat is raw.
 /// </summary>
 internal static class NbtFile
 {
@@ -32,7 +32,7 @@ internal static class NbtFile
 
             return NbtSerializer.Deserialize(data, typeInfo);
         }
-        catch (Exception e) when (e is NbtException or IOException)
+        catch (Exception e) when (e is NbtException or IOException or InvalidDataException)
         {
             return default;
         }

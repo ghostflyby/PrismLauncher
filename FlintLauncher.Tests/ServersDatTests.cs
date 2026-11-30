@@ -48,6 +48,9 @@ public class ServersDatTests : IDisposable
             new ServersDatDocument { Servers = new List<ServerDocument>(servers) },
             WorldsNbtContext.Default.ServersDatDocument);
 
+    private static bool ContainsSequence(byte[] haystack, byte[] needle) =>
+        haystack.AsSpan().IndexOf(needle) >= 0;
+
     [Fact]
     public void Serialize_Parse_RoundTrip_PreservesFields()
     {
@@ -83,6 +86,71 @@ public class ServersDatTests : IDisposable
     {
         var bytes = ServersDat.Serialize([]);
         Assert.Empty(ServersDat.Parse(bytes));
+    }
+
+    [Fact]
+    public void Serialize_MatchesMinecraftWireFormat()
+    {
+        byte[] expected =
+        [
+            0x0A, 0x00, 0x00,
+            0x09, 0x00, 0x07,
+            (byte)'s', (byte)'e', (byte)'r', (byte)'v', (byte)'e', (byte)'r', (byte)'s',
+            0x0A, 0x00, 0x00, 0x00, 0x01,
+            0x08, 0x00, 0x04, (byte)'n', (byte)'a', (byte)'m', (byte)'e',
+            0x00, 0x04, (byte)'t', (byte)'e', (byte)'s', (byte)'t',
+            0x08, 0x00, 0x02, (byte)'i', (byte)'p',
+            0x00, 0x09, (byte)'l', (byte)'o', (byte)'c', (byte)'a', (byte)'l', (byte)'h', (byte)'o', (byte)'s', (byte)'t',
+            0x00,
+            0x00,
+        ];
+
+        var bytes = ServersDat.Serialize([new ServerEntry("test", "localhost")]);
+        Assert.Equal(expected, bytes);
+
+        var parsed = Assert.Single(ServersDat.Parse(expected));
+        Assert.Equal("test", parsed.Name);
+        Assert.Equal("localhost", parsed.Address);
+    }
+
+    [Fact]
+    public void Serialize_UsesJavaModifiedUtf8()
+    {
+        var bytes = ServersDat.Serialize([new ServerEntry("a\0b", "\U0001F30D")]);
+
+        Assert.True(ContainsSequence(bytes, [0xC0, 0x80]));
+        Assert.True(ContainsSequence(bytes, [0xED, 0xA0, 0xBC, 0xED, 0xBC, 0x8D]));
+
+        var parsed = Assert.Single(ServersDat.Parse(bytes));
+        Assert.Equal("a\0b", parsed.Name);
+        Assert.Equal("\U0001F30D", parsed.Address);
+    }
+
+    [Fact]
+    public void Parse_ToleratesMistypedFieldsAndPreservesUnknownMembers()
+    {
+        var server = new NbtCompound
+        {
+            ["name"] = "tex",
+            ["ip"] = "host",
+            ["acceptTextures"] = 1,
+            ["extraKey"] = "keep",
+        };
+        var bytes = NbtSerializer.Serialize(new NbtRoot("", new NbtCompound
+        {
+            ["servers"] = new NbtList(new List<NbtCompound> { server }),
+        }));
+
+        var entry = Assert.Single(ServersDat.Parse(bytes));
+        Assert.Equal("tex", entry.Name);
+        Assert.Equal("host", entry.Address);
+        Assert.Equal(AcceptsTextures.Ask, entry.AcceptsTextures);
+
+        var root = Assert.IsAssignableFrom<NbtCompound>(
+            NbtSerializer.Deserialize(ServersDat.Serialize([entry])).Value.Value);
+        var rewritten = Assert.Single((List<NbtCompound>)((NbtList)root["servers"].Value!).Value!);
+        Assert.Equal("keep", Assert.IsType<string>(rewritten["extraKey"].Value));
+        Assert.False(rewritten.ContainsKey("acceptTextures"));
     }
 
     [Fact]

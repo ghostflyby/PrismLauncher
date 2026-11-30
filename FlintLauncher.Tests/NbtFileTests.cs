@@ -87,6 +87,47 @@ public class NbtFileTests
     }
 
     [Fact]
+    public void TryRead_CorruptGzip_ReturnsNull()
+    {
+        byte[] corrupt = [0x1F, 0x8B, 0x08, 0, 0, 0, 0, 0, 0, 0xFF, 0x07];
+        Assert.Null(NbtFile.TryRead(corrupt, WorldsNbtContext.Default.ServersDatDocument));
+    }
+
+    [Fact]
+    public void TryRead_ExcessiveNesting_ReturnsNull()
+    {
+        const int depth = 600;
+        var bytes = new List<byte> { 0x0A, 0x00, 0x00 };
+        for (var i = 0; i < depth; i++)
+        {
+            bytes.AddRange(new byte[] { 0x0A, 0x00, 0x01, (byte)'a' });
+        }
+
+        bytes.AddRange(new byte[depth + 1]);
+        Assert.Null(NbtFile.TryRead(bytes.ToArray(), WorldsNbtContext.Default.ServersDatDocument));
+    }
+
+    [Fact]
+    public void TryRead_InvalidArrayLength_ReturnsNull()
+    {
+        byte[] huge =
+        [
+            0x0A, 0x00, 0x00,
+            0x07, 0x00, 0x01, (byte)'b',
+            0x7F, 0xFF, 0xFF, 0xFF,
+        ];
+        Assert.Null(NbtFile.TryRead(huge, WorldsNbtContext.Default.ServersDatDocument));
+
+        byte[] negative =
+        [
+            0x0A, 0x00, 0x00,
+            0x07, 0x00, 0x01, (byte)'b',
+            0xFF, 0xFF, 0xFF, 0xFF,
+        ];
+        Assert.Null(NbtFile.TryRead(negative, WorldsNbtContext.Default.ServersDatDocument));
+    }
+
+    [Fact]
     public void TryRead_NonCompoundRoot_ReturnsNull()
     {
         var bytes = NbtSerializer.Serialize(new NbtRoot("", 5));

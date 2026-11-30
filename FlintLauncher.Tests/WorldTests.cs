@@ -184,6 +184,74 @@ public class WorldTests : IDisposable
         Assert.Equal(7, Assert.IsType<int>(document.Extra!["UnknownRoot"].Value));
     }
 
+    [Fact]
+    public void RawLevelDat_HandcraftedWire_Parses()
+    {
+        byte[] payload =
+        [
+            0x0A, 0x00, 0x00,
+            0x0A, 0x00, 0x04, (byte)'D', (byte)'a', (byte)'t', (byte)'a',
+            0x08, 0x00, 0x09,
+            (byte)'L', (byte)'e', (byte)'v', (byte)'e', (byte)'l', (byte)'N', (byte)'a', (byte)'m', (byte)'e',
+            0x00, 0x0A,
+            (byte)'W', (byte)'i', (byte)'r', (byte)'e', (byte)' ', (byte)'W', (byte)'o', (byte)'r', (byte)'l', (byte)'d',
+            0x03, 0x00, 0x08,
+            (byte)'G', (byte)'a', (byte)'m', (byte)'e', (byte)'T', (byte)'y', (byte)'p', (byte)'e',
+            0x00, 0x00, 0x00, 0x01,
+            0x00,
+            0x00,
+        ];
+
+        var dir = Path.Combine(_tempDir, "Handcrafted");
+        Directory.CreateDirectory(dir);
+        using var output = new MemoryStream();
+        using (var gzip = new GZipStream(output, CompressionLevel.Optimal, leaveOpen: true))
+        {
+            gzip.Write(payload);
+        }
+
+        File.WriteAllBytes(Path.Combine(dir, "level.dat"), output.ToArray());
+
+        var world = new World(dir);
+        Assert.True(world.IsValid);
+        world.LoadMetadata();
+        Assert.Equal("Wire World", world.Name);
+        Assert.Equal(GameTypeKind.Creative, world.GameType.Kind);
+    }
+
+    [Fact]
+    public void Rename_PreservesDataOrderAndNestedValues()
+    {
+        var data = new NbtCompound
+        {
+            ["LastPlayed"] = 1700000000000L,
+            ["LevelName"] = "Ordered",
+            ["Nested"] = new NbtCompound { ["Inner"] = 3, ["Text"] = "a\0\U0001F30D" },
+            ["Numbers"] = new NbtList(new List<int> { 1, 2, 3 }),
+            ["Bytes"] = new sbyte[] { 1, 2, 3 },
+        };
+        var dir = Path.Combine(_tempDir, "Ordered");
+        Directory.CreateDirectory(dir);
+        File.WriteAllBytes(Path.Combine(dir, "level.dat"), LevelDatGzip(data));
+
+        var world = new World(dir);
+        world.LoadMetadata();
+        Assert.True(world.Rename("Renamed Order"));
+
+        var document = NbtFile.TryRead(
+            File.ReadAllBytes(Path.Combine(world.ContainerPath, "level.dat")),
+            WorldsNbtContext.Default.LevelDatDocument);
+        Assert.NotNull(document);
+        var reread = Assert.IsAssignableFrom<NbtCompound>(document.Data);
+        Assert.Equal(["LastPlayed", "LevelName", "Nested", "Numbers", "Bytes"], reread.Keys);
+        Assert.Equal("Renamed Order", Assert.IsType<string>(reread["LevelName"].Value));
+        var nested = Assert.IsAssignableFrom<NbtCompound>(reread["Nested"].Value);
+        Assert.Equal(3, Assert.IsType<int>(nested["Inner"].Value));
+        Assert.Equal("a\0\U0001F30D", Assert.IsType<string>(nested["Text"].Value));
+        Assert.Equal([1, 2, 3], (List<int>)((NbtList)reread["Numbers"].Value!).Value!);
+        Assert.Equal(new sbyte[] { 1, 2, 3 }, Assert.IsType<sbyte[]>(reread["Bytes"].Value));
+    }
+
     // the folder rename derives a NON-clashing name (FS::DirNameFromString): against a
     // taken folder name it lands on "name(N)" — it never merges into or duplicates the
     // existing world
