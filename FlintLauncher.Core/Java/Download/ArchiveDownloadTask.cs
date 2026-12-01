@@ -113,7 +113,7 @@ public static class ArchiveDownloadTask
         }
         else
         {
-            if (!ExtractZipSubDir(input, firstFolder, finalPath.Value))
+            if (!ZipExtraction.TryExtractSubDir(input, firstFolder, finalPath.Value))
             {
                 throw new InvalidOperationException("Unable to open supplied zip file.");
             }
@@ -128,7 +128,7 @@ public static class ArchiveDownloadTask
     {
         if (IsTarGz(input))
         {
-            var names = ListTarGzFile(input, out _);
+            var names = ListTarGzFile(input);
             return names is null ? null : names.Count == 0 ? "" : FirstComponent(names[0]);
         }
 
@@ -172,7 +172,7 @@ public static class ArchiveDownloadTask
     }
 
     /// <summary>Lists every entry name of a tar.gz archive; null when unreadable.</summary>
-    private static List<string>? ListTarGzFile(string archivePath, out string error)
+    private static List<string>? ListTarGzFile(string archivePath)
     {
         try
         {
@@ -185,13 +185,11 @@ public static class ArchiveDownloadTask
                 names.Add(entry.Name);
             }
 
-            error = "";
             return names;
         }
         catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException
                                       or ArgumentException or NotSupportedException)
         {
-            error = $"Unable to read tar.gz archive {archivePath}: {e.Message}";
             return null;
         }
     }
@@ -350,73 +348,6 @@ public static class ArchiveDownloadTask
 
     private const UnixFileMode AnyExecute =
         UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute;
-
-    /// <summary>Extracts one top-level subtree of a zip into <paramref name="target"/>.</summary>
-    private static bool ExtractZipSubDir(string zipPath, string subdir, string target)
-    {
-        try
-        {
-            var prefix = subdir.Replace('\\', '/').TrimStart('/');
-            if (prefix.Length == 0)
-            {
-                ZipFile.ExtractToDirectory(zipPath, target, overwriteFiles: true);
-                return true;
-            }
-
-            if (!prefix.EndsWith('/'))
-            {
-                prefix += '/';
-            }
-
-            var targetRoot = Path.GetFullPath(target);
-            Directory.CreateDirectory(targetRoot);
-            using var zip = ZipFile.OpenRead(zipPath);
-            foreach (var entry in zip.Entries)
-            {
-                var name = entry.FullName.Replace('\\', '/');
-                if (!name.StartsWith(prefix, StringComparison.Ordinal))
-                {
-                    continue;
-                }
-
-                var relative = name[prefix.Length..];
-                if (relative.Length == 0)
-                {
-                    continue;
-                }
-
-                var destination = Path.GetFullPath(Path.Combine(targetRoot, relative));
-                var within = Path.GetRelativePath(targetRoot, destination);
-                if (Path.IsPathRooted(within) || within == ".." ||
-                    within.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal) ||
-                    within.StartsWith("../", StringComparison.Ordinal))
-                {
-                    return false;
-                }
-
-                if (relative.EndsWith('/'))
-                {
-                    Directory.CreateDirectory(destination);
-                    continue;
-                }
-
-                var parent = Path.GetDirectoryName(destination);
-                if (parent is not null)
-                {
-                    Directory.CreateDirectory(parent);
-                }
-
-                entry.ExtractToFile(destination, overwrite: true);
-            }
-
-            return true;
-        }
-        catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException
-                                      or ArgumentException or NotSupportedException)
-        {
-            return false;
-        }
-    }
 
     private static string FileName(Uri url)
     {

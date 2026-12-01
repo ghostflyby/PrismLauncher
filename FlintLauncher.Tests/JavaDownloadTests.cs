@@ -9,8 +9,6 @@ using System.IO.Compression;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
-using FlintLauncher.Core.IO;
-using FlintLauncher.Core.Java;
 using FlintLauncher.Core.Java.Download;
 using TruePath;
 using Xunit;

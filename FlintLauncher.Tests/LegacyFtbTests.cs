@@ -11,9 +11,7 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using FlintLauncher.Core.Instances;
-using FlintLauncher.Core.IO;
 using FlintLauncher.Core.ModPlatform.LegacyFtb;
-using TruePath;
 using Xunit;
 
 namespace FlintLauncher.Tests;

@@ -9,7 +9,6 @@
 using System.IO.Compression;
 using System.Net;
 using System.Text;
-using FlintLauncher.ExternalApi.Technic;
 using Xunit;
 
 namespace FlintLauncher.Tests;

@@ -79,7 +79,7 @@ public sealed class SingleZipPackInstallTask(Uri sourceUrl, string minecraftVers
 
         try
         {
-            ZipFile.ExtractToDirectory(_archivePath.Value, extractDir.Value, overwriteFiles: true);
+            await ZipFile.ExtractToDirectoryAsync(_archivePath.Value, extractDir.Value, overwriteFiles: true, cancellationToken: cancellationToken);
         }
         catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException
                                       or ArgumentException or NotSupportedException)
