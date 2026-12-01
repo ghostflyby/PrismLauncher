@@ -43,19 +43,16 @@ public static class MojangVersionFormat
 
     /// <summary>The probe read over a node: shape failures keep the "{what}: Error parsing
     /// JSON: ..." wrapper family of the former RequireDocument reads.</summary>
-    private static T Probe<T>(JsonNode node, string what, JsonTypeInfo<T> typeInfo) where T : class
+    private static T Probe<T>(JsonNode node, string what, JsonTypeInfo<T> typeInfo)
     {
-        T? dto;
         try
         {
-            dto = node.Deserialize(typeInfo);
+            return node.Deserialize(typeInfo) ?? throw new JsonException(what + ": Error parsing JSON: document is null");
         }
         catch (JsonException e)
         {
             throw new JsonException(what + ": Error parsing JSON: " + e.Message);
         }
-
-        return dto ?? throw new JsonException(what + ": Error parsing JSON: document is null");
     }
 
     // ------------------------------------------------------------------ download info
@@ -116,7 +113,7 @@ public static class MojangVersionFormat
 
     /// <summary>does not include libraries</summary>
     public static void ReadVersionProperties(JsonNode inObj, VersionFile outInfo) =>
-        VersionFormatMapper.MapVersionProperties(Probe(inObj, "version file", VersionFormatJsonContext.Default.VersionFileJson), outInfo);
+        VersionFormatMapper.MapVersionProperties(Probe(inObj, "version file", VersionFormatJsonContext.Default.MojangVersionJson), outInfo);
 
     public static VersionFile VersionFileFromJson(JsonNode? root, string filename)
     {
@@ -139,7 +136,12 @@ public static class MojangVersionFormat
     /// </summary>
     public static VersionFile VersionFileFromJsonObject(JsonObject root, string filename)
     {
-        var dto = Probe(root, filename, VersionFormatJsonContext.Default.VersionFileJson);
+        var wire = Probe(root, filename, VersionFormatJsonContext.Default.VersionFileJson);
+        if (wire is not MojangVersionJson dto)
+        {
+            throw new JsonException(filename + " is not a vanilla version document.");
+        }
+
         var outInfo = new VersionFile();
 
         VersionFormatMapper.MapVersionProperties(dto, outInfo);

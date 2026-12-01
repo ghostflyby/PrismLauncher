@@ -137,12 +137,58 @@ internal sealed record JavaRuntimeJson(
     JavaChecksumJson? Checksum,
     JavaVersionJson? Version);
 
-internal sealed record VersionFileJson
+/// <summary>The Mojang-half members both dialects may carry (patches can override
+/// mainClass/minecraftArguments/assets/...; the OneSix case declares them, the Mojang case
+/// owns them, and the mapper reads the shared view).</summary>
+internal interface IMojangVersionMembers
 {
-    // OneSix
-    /// <summary>The unbound formatVersion member (any token binds; ParseFormatVersion
-    /// judges the raw number token).</summary>
-    public JsonElement? FormatVersion { get; init; }
+    string? Id => null;
+    string? MainClass => null;
+    string? MinecraftArguments => null;
+    string? Type => null;
+    string? Assets => null;
+    MojangAssetIndexJson? AssetIndex => null;
+    string? ReleaseTime => null;
+    string? Time => null;
+    int? MinimumLauncherVersion => null;
+    List<int>? CompatibleJavaMajors => null;
+    string? CompatibleJavaName => null;
+    Dictionary<string, MojangDownloadInfoJson>? Downloads => null;
+}
+
+/// <summary>The Mojang (piston-meta) version document. The required "id" is the dispatch
+/// anchor: patches and meta versions never carry it, so the structural classifier drops
+/// this case for them. Unknown members are skipped (the meta carries meta-only members
+/// such as "recommended").</summary>
+internal sealed record MojangVersionJson : IMojangVersionMembers
+{
+    public required string Id { get; init; }
+
+    public string? MainClass { get; init; }
+    public string? MinecraftArguments { get; init; }
+    public string? Type { get; init; }
+    public string? Assets { get; init; }
+    public MojangAssetIndexJson? AssetIndex { get; init; }
+    public string? ReleaseTime { get; init; }
+    public string? Time { get; init; }
+    public int? MinimumLauncherVersion { get; init; }
+    public List<int>? CompatibleJavaMajors { get; init; }
+    public string? CompatibleJavaName { get; init; }
+
+    public Dictionary<string, MojangDownloadInfoJson>? Downloads { get; init; }
+
+    public List<LibraryJson>? Libraries { get; init; }
+}
+
+/// <summary>The OneSix (patch / meta version) document. The required "formatVersion" is
+/// the dispatch anchor: vanilla documents never carry it. The dialect is a superset — old
+/// patches may carry the Mojang-flavored override members, and unknown members are
+/// skipped (meta versions carry meta-only members such as "recommended").</summary>
+internal sealed record OneSixVersionJson : IMojangVersionMembers
+{
+    /// <summary>The unbound formatVersion member: its presence dispatches the union; any
+    /// token binds and ParseFormatVersion judges the raw token.</summary>
+    public required JsonElement? FormatVersion { get; init; }
 
     public int? Order { get; init; }
     public string? Name { get; init; }
@@ -188,8 +234,6 @@ internal sealed record VersionFileJson
 
     public List<MetaRequireJson?>? Conflicts { get; init; }
 
-    // Mojang
-    public string? Id { get; init; }
     public string? MainClass { get; init; }
     public string? MinecraftArguments { get; init; }
     public string? Type { get; init; }
@@ -219,6 +263,13 @@ internal sealed record VersionFileJson
     [JsonPropertyName("+minecraftArguments")]
     public JsonElement? RemovedPlusMinecraftArguments { get; init; }
 }
+
+/// <summary>The version document wire: Mojang (vanilla) or OneSix (patch / meta version).
+/// The structural classifier dispatches on the declared member sets — vanilla documents
+/// carry "id" (undeclared on the OneSix case), patches and meta versions carry
+/// "formatVersion" (undeclared on the Mojang case).</summary>
+[JsonUnion(TypeClassifier = typeof(JsonUnionTypeStructuralClassifier))]
+internal union VersionFileJson(MojangVersionJson, OneSixVersionJson);
 
 // ---------------------------------------------------------------------------
 // the WRITE records (model → wire). Separate from the read probes: the write side is
@@ -636,7 +687,7 @@ internal static class VersionFormatMapper
 
     /// <summary>The Mojang member half (does not include libraries); members absent from the
     /// document keep their current values, like the former ReadString(key, current) reads.</summary>
-    public static void MapVersionProperties(VersionFileJson dto, VersionFile outInfo)
+    public static void MapVersionProperties(IMojangVersionMembers dto, VersionFile outInfo)
     {
         outInfo.MinecraftVersion = dto.Id ?? outInfo.MinecraftVersion;
         outInfo.MainClass = dto.MainClass ?? outInfo.MainClass;

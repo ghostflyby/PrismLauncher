@@ -135,12 +135,21 @@ public class JsonNullToleranceTests
         Assert.Equal("https://prefix", preFixKey.Libraries[0].AbsoluteUrl);
     }
 
+    [Fact]
+    public void OneSix_VanillaDocument_DoesNotClassify()
+    {
+        // a vanilla document (id, no formatVersion/uid) does not classify as the OneSix case
+        var e = Assert.Throws<JsonException>(() => OneSixVersionFormat.VersionFileFromJson(
+            Parse("""{"id": "1.12.2", "mainClass": "net.minecraft.client.main.Main"}"""), "t.json", false));
+        Assert.Contains("does not contain a recognizable version", e.Message);
+    }
+
     // ------------------------------------------------- Mojang download map
 
     [Fact]
     public void Mojang_Downloads_NullEntry_FailsAsAnObjectCheck()
     {
-        var downloadsNode = JsonNode.Parse("""{"downloads": {"client": null}}""");
+        var downloadsNode = JsonNode.Parse("""{"id": "1.0", "downloads": {"client": null}}""");
         Assert.NotNull(downloadsNode);
         var e = Assert.Throws<JsonException>(() =>
             MojangVersionFormat.ReadVersionProperties(downloadsNode, new VersionFile()));
