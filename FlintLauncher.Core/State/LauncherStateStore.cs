@@ -35,19 +35,18 @@ public sealed class LauncherStateStore
 
     /// <summary>Reload from disk (the record-merge + version-gate path; also what the
     /// constructor runs). Goes through the shared <see cref="TypedJsonFileVersioning.LoadEvolved"/>
-    /// gate — the single stateVersion implementation: the merge folds the
-    /// payload over the current defaults first (the source-generated deserializer does NOT
-    /// honor property initializers for members absent from the payload — an older or partial
-    /// file would otherwise surface null halves), then the gate hands differing versions to
-    /// <see cref="Evolve"/>. Fluent's own writes always round-trip every member; the fold is
-    /// the defense for older-schema payloads and hand-edited files.</summary>
+    /// gate — the single stateVersion implementation: property initializers materialize the
+    /// sub-records an older or partial file omits, the merge normalizes their inner scalars,
+    /// then the gate hands differing versions to <see cref="Evolve"/>. Fluent's own writes
+    /// always round-trip every member; the fold is the defense for older-schema payloads and
+    /// hand-edited files.</summary>
     private LauncherState Load() =>
         // _file is readonly — the lock below guards persistence, not the reference
         // ReSharper disable once InconsistentlySynchronizedField
         _file.LoadEvolved(CurrentDefault, Evolve, MergeOverDefault);
 
-    /// <summary>The fold: normalizes the inner scalars of the sub-records (the materializing
-    /// constructor of <see cref="LauncherState"/> has already re-created absent domains).</summary>
+    /// <summary>The fold: normalizes the inner scalars of the sub-records (the property
+    /// initializers of <see cref="LauncherState"/> have already re-created absent domains).</summary>
     internal static LauncherState MergeOverDefault(LauncherState merged)
     {
         return merged with

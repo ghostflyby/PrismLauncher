@@ -266,35 +266,18 @@ public static class LegacyConfigProjection
         return DomainType(domain).GetProperty(member)?.GetValue(domainObject);
     }
 
-    /// <summary>Clone the root with one domain member replaced. The root has no parameterless
-    /// constructor — its single public constructor takes every domain by name, so the clone
-    /// re-invokes it with the existing domains and the rebuilt one.</summary>
+    /// <summary>Clone the root with one domain member replaced: a fresh instance (every
+    /// record root is parameterless) plus every property copied, the target domain replaced.</summary>
     private static FlintConfigFile WithMember(FlintConfigFile raw, string domain, string member, object? value)
     {
         var domainProperty = DomainProperty(domain);
         var rebuilt = CloneWithMember(DomainType(domain), domainProperty.GetValue(raw)!, member, value);
-        var constructor = typeof(FlintConfigFile).GetConstructors().Single();
-        var arguments = new object?[constructor.GetParameters().Length];
-        var index = 0;
-        foreach (var parameter in constructor.GetParameters())
-        {
-            // the constructor parameters are the camelCase domain names; the lookups stay
-            // exact-name (the trimmer vouches for exactly-named members), the case folding
-            // is the comparison's
-            arguments[index++] = string.Equals(parameter.Name, domain, StringComparison.OrdinalIgnoreCase)
-                ? rebuilt
-                : RootProperty(parameter.Name!)?.GetValue(raw);
-        }
-
-        return (FlintConfigFile)constructor.Invoke(arguments);
+        return (FlintConfigFile)CloneWithMember(typeof(FlintConfigFile), raw, domain, rebuilt);
     }
 
     private static PropertyInfo DomainProperty(string domain) =>
         typeof(FlintConfigFile).GetProperty(domain)
         ?? throw new ArgumentException($"unknown config domain '{domain}'", nameof(domain));
-
-    private static PropertyInfo? RootProperty(string property) =>
-        typeof(FlintConfigFile).GetProperties().FirstOrDefault(candidate => string.Equals(candidate.Name, property, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>Clone a domain record with one member replaced: a fresh instance (the domain
     /// records are parameterless) plus every property copied, the target member set. The

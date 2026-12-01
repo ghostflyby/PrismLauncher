@@ -5,14 +5,12 @@
 // domain, all of them registered into FlintJsonContext (AOT red line — a missing root
 // registration is a runtime failure, not a compile error).
 //
-// Layering shape: the DOMAIN members are non-null — the materializing constructor
-// re-creates every domain the payload omitted (the source-generated deserializer
-// overwrites init-only initializers with null for absent members), and the domain records
-// are BLANK (no scalar initializers) so those re-created domains are inert: every scalar
-// stays null = "not set at this layer, inherit from the layer below". The single source of
-// the C++ Application::registerSettings defaults is <see cref="FlintConfigFile.Default"/>:
-// <see cref="FlintConfigFold"/> folds each layer over it, so an all-null layer resolves to
-// exactly the defaults.
+// Layering shape: the DOMAIN members are non-null — a payload that omits a domain takes
+// its property initializer (a blank record), and the domain records are BLANK (no scalar
+// initializers) so that record is inert: every scalar stays null = "not set at this layer,
+// inherit from the layer below". The single source of the C++ Application::registerSettings
+// defaults is <see cref="FlintConfigFile.Default"/>: <see cref="FlintConfigFold"/> folds
+// each layer over it, so an all-null layer resolves to exactly the defaults.
 //
 // Secret members are deliberately absent: ProxyPass / ModrinthToken / FlameKeyOverride
 // live in the secret store (FlintLauncher.Core.Secrets) and code reads them by name through
@@ -33,8 +31,7 @@ public sealed record FlintConfigFile
 {
     /// <summary>The fresh-install default: the single source of the C++
     /// Application::registerSettings defaults (the domain records themselves are BLANK —
-    /// all scalars null — so that the materializing constructor yields inert, inherit-all
-    /// domains for partial payloads).</summary>
+    /// all scalars null — so a payload-omitted domain stays inert and inherits all).</summary>
     public static FlintConfigFile Default() => new()
     {
         Launcher = new LauncherConfig
@@ -167,56 +164,23 @@ public sealed record FlintConfigFile
         },
     };
 
-    // The materializing constructor: the source-generated deserializer overwrites init-only
-    // property initializers with null for members absent from the payload (.NET 10), so the
-    // constructor body re-materializes them — every in-memory FlintConfigFile has real
-    // domain values regardless of the on-disk shape. The layer semantics live at the SCALAR
-    // level (null member = inherit, resolved by FlintConfigFold), never at the domain level.
-    [JsonConstructor]
-    public FlintConfigFile(LauncherConfig? launcher = null, ConsoleConfig? console = null,
-        GameTimeConfig? gameTime = null, WindowConfig? window = null, MemoryConfig? memory = null,
-        PerformanceConfig? performance = null, NativeLibConfig? nativeLib = null,
-        CommandsConfig? commands = null, MinecraftMiscConfig? minecraftMisc = null,
-        ModDownloadConfig? modDownload = null, JavaConfig? java = null, DirsConfig? dirs = null,
-        LanguageConfig? language = null, MirrorConfig? mirror = null, ProxyConfig? proxy = null,
-        ApiConfig? api = null, ToolsConfig? tools = null)
-    {
-        Launcher = launcher ?? new LauncherConfig();
-        Console = console ?? new ConsoleConfig();
-        GameTime = gameTime ?? new GameTimeConfig();
-        Window = window ?? new WindowConfig();
-        Memory = memory ?? new MemoryConfig();
-        Performance = performance ?? new PerformanceConfig();
-        NativeLib = nativeLib ?? new NativeLibConfig();
-        Commands = commands ?? new CommandsConfig();
-        MinecraftMisc = minecraftMisc ?? new MinecraftMiscConfig();
-        ModDownload = modDownload ?? new ModDownloadConfig();
-        Java = java ?? new JavaConfig();
-        Dirs = dirs ?? new DirsConfig();
-        Language = language ?? new LanguageConfig();
-        Mirror = mirror ?? new MirrorConfig();
-        Proxy = proxy ?? new ProxyConfig();
-        Api = api ?? new ApiConfig();
-        Tools = tools ?? new ToolsConfig();
-    }
-
-    public LauncherConfig Launcher { get; init; }
-    public ConsoleConfig Console { get; init; }
-    public GameTimeConfig GameTime { get; init; }
-    public WindowConfig Window { get; init; }
-    public MemoryConfig Memory { get; init; }
-    public PerformanceConfig Performance { get; init; }
-    public NativeLibConfig NativeLib { get; init; }
-    public CommandsConfig Commands { get; init; }
-    public MinecraftMiscConfig MinecraftMisc { get; init; }
-    public ModDownloadConfig ModDownload { get; init; }
-    public JavaConfig Java { get; init; }
-    public DirsConfig Dirs { get; init; }
-    public LanguageConfig Language { get; init; }
-    public MirrorConfig Mirror { get; init; }
-    public ProxyConfig Proxy { get; init; }
-    public ApiConfig Api { get; init; }
-    public ToolsConfig Tools { get; init; }
+    public LauncherConfig Launcher { get; init; } = new();
+    public ConsoleConfig Console { get; init; } = new();
+    public GameTimeConfig GameTime { get; init; } = new();
+    public WindowConfig Window { get; init; } = new();
+    public MemoryConfig Memory { get; init; } = new();
+    public PerformanceConfig Performance { get; init; } = new();
+    public NativeLibConfig NativeLib { get; init; } = new();
+    public CommandsConfig Commands { get; init; } = new();
+    public MinecraftMiscConfig MinecraftMisc { get; init; } = new();
+    public ModDownloadConfig ModDownload { get; init; } = new();
+    public JavaConfig Java { get; init; } = new();
+    public DirsConfig Dirs { get; init; } = new();
+    public LanguageConfig Language { get; init; } = new();
+    public MirrorConfig Mirror { get; init; } = new();
+    public ProxyConfig Proxy { get; init; } = new();
+    public ApiConfig Api { get; init; } = new();
+    public ToolsConfig Tools { get; init; } = new();
 }
 
 /// <summary>The reflection-rooting shape of every config record: the legacy-config migration
