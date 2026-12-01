@@ -229,7 +229,7 @@ internal sealed class TechnicZipPackBuilder
         {
             var entry = zip.CreateEntry("version.json");
             using var writer = new StreamWriter(entry.Open());
-            writer.Write(VersionJson!);
+            writer.Write(VersionJson);
         }
 
         if (FmlVersionProperties is { Length: > 0 } fmlProperties)
