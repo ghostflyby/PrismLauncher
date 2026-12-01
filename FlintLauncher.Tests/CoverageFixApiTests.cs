@@ -15,13 +15,14 @@ using System.Text.Json;
 using FlintLauncher.Core;
 using FlintLauncher.Core.Config;
 using FlintLauncher.Core.Launch.Steps;
+using FlintLauncher.Core.Minecraft.Worlds;
 using FlintLauncher.Core.Net;
 using FlintLauncher.Core.State;
-using FlintLauncher.Nbt;
 using FlintLauncher.Web;
 using JdkFind;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.DependencyInjection;
+using NbtSharp;
 using TruePath;
 using Xunit;
 
@@ -288,16 +289,16 @@ public class CoverageFixWorldsApiTests : IAsyncDisposable
     private static void SeededWorld(string worldDir, string name, long seed)
     {
         Directory.CreateDirectory(worldDir);
-        var data = new NbtCompound();
-        data["LevelName"] = new NbtString(name);
-        data["LastPlayed"] = new NbtLong(1700000000000);
-        data["GameType"] = new NbtInt(1);
-        var worldGen = new NbtCompound();
-        worldGen["seed"] = new NbtLong(seed);
-        data["WorldGenSettings"] = worldGen;
-        var root = new NbtCompound();
-        root["Data"] = data;
-        File.WriteAllBytes(Path.Combine(worldDir, "level.dat"), NbtIo.WriteCompoundGzip(root));
+        var data = new NbtCompound
+        {
+            ["LevelName"] = name,
+            ["LastPlayed"] = 1700000000000L,
+            ["GameType"] = 1,
+            ["WorldGenSettings"] = new NbtCompound { ["seed"] = seed },
+        };
+        var root = new LevelDatDocument { Data = data };
+        File.WriteAllBytes(Path.Combine(worldDir, "level.dat"),
+            NbtFile.WriteGzip(root, WorldsNbtContext.Default.LevelDatDocument));
     }
 
     private string SavesDir => Path.Combine(WaveSeed.InstancesDir(_dataDir), "w-four", "minecraft", "saves");

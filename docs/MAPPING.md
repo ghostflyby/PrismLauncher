@@ -17,7 +17,7 @@
 | `java/JavaVersion.{h,cpp}` | `FlintLauncher.Core/Java/JavaVersion.cs` | ported | |
 | `StringUtils.{h,cpp}` | —（BCL `StringComparer`） | replaced | naturalCompare 用 `CompareOptions.NumericOrdering` + `InvariantCulture`；其余未移植 |
 | `FileSystem.{h,cpp}` | `FlintLauncher.Core/IO/FileSystem.cs` | partial | 平台中立子集（copy/move/delete/combine/原子写等）；reflink/trash/desktop 等记录为 skip |
-| `GZip.{h,cpp}` | — | deleted（GZ UTIL） | 零生产调用方：level.dat 读写由 NbtIo 的 gzip/raw 自动探测吸收，日志端点按纯文本读；残留 gz 需求直接用 BCL GZipStream |
+| `GZip.{h,cpp}` | — | deleted（GZ UTIL） | 零生产调用方：level.dat 读写由 `NbtFile` 的 gzip/raw 自动探测吸收，日志端点按纯文本读；残留 gz 需求直接用 BCL GZipStream |
 | `Json.{h,cpp}` | `FlintLauncher.Core/Json/JsonUtils.cs` | ported | require/ensure 全家（JsonNode 单 DOM 读模型，2026-10-03 起唯一轨道：element 双轨家族已删除）+ to/from list/map；QVariant 部分不适用 |
 | `StringUtils`(其余) `Markdown.{h,cpp}` | `FlintLauncher.Core/Text/Markdown.cs` | ported | 手写 cmark 子集 |
 | `Commandline.{h,cpp}` | `FlintLauncher.Core/Text/Commandline.cs` | ported | |
@@ -64,7 +64,7 @@
 
 | 原文件 | C# 目标 | 状态 | 备注 |
 |---|---|---|---|
-| `libraries/libnbtplusplus`（launcher 用子集） | `FlintLauncher.Nbt/` | ported | 全 Tag 集、Java modified-UTF-8（Myitian.Text.ModifiedUTF8Encoding）、gzip/raw 自检、插入序 Compound |
+| `libraries/libnbtplusplus`（launcher 用子集） | `NbtSharp`（NuGet）+ `FlintLauncher.Core/Minecraft/Worlds/{WorldsNbtContext,NbtFile}.cs` | replaced | 自研移植已删除；`WorldsNbtContext` 源生成 DTO（servers.dat/level.dat/world_gen_settings.dat），gzip/raw 容器由 `NbtFile` 处理 |
 | `BaseInstance*` `NullInstance.h` | `FlintLauncher.Core/Instances/BaseInstance.cs` `NullInstance.cs` | ported | 设置注册/游玩时长/快捷方式/链接实例；Qt 信号→事件 |
 | `minecraft/MinecraftInstance*` | `FlintLauncher.Core/Instances/MinecraftInstance.cs` | ported | 全部设置组与路径访问器；launch 管线 TODO(P5) |
 | `InstanceList*` | `FlintLauncher.Core/Instances/InstanceList.cs` + `Instances/InstanceGroupModel.cs` | ported | 组半边归 InstanceGroupModel（G4：config 侧 groups.json 成员 uuid 化 C8/D3 + state 侧 hidden S5）；D2 寻址链（inode→uuid→dirname）ResolveInstance 唯一入口；QAbstractListModel/Watcher 不移植 |

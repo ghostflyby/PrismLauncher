@@ -24,7 +24,7 @@
 // Port of launcher/minecraft/World.{h,cpp} (World + GameType).
 //
 // Deviations from the C++ original:
-//  - level.dat parsing goes through FlintLauncher.Nbt with gzip/raw auto-detection; the
+//  - level.dat parsing goes through NbtSharp with gzip/raw auto-detection; the
 //    C++ always gunzips first and fails on raw data (parseLevelDat -> GZip::unzip). The
 //    port therefore additionally accepts uncompressed level.dat files.
 //  - read_string/read_long/read_int logged qWarning on missing/mistyped tags; the port
@@ -46,7 +46,7 @@
 
 using System.IO.Compression;
 using FlintLauncher.Core.IO;
-using FlintLauncher.Nbt;
+using NbtSharp;
 using TruePath;
 using TruePath.SystemIo;
 
@@ -245,23 +245,19 @@ public sealed class World
             return false;
         }
 
-        var worldData = NbtIo.TryReadCompound(data);
-        if (worldData is null)
+        var document = NbtFile.TryRead(data, WorldsNbtContext.Default.LevelDatDocument);
+        if (document?.Data is not { } dataCompound)
         {
             return false;
         }
 
-        if (!worldData.TryGetValue("Data", out var val) || val is not NbtCompound dataCompound)
-        {
-            return false;
-        }
-
-        dataCompound["LevelName"] = new NbtString(newName);
+        dataCompound["LevelName"] = newName;
 
         try
         {
             // putLevelDatDataToFS: gzip the rewritten NBT and save atomically (PSaveFile).
-            FileOps.Write(new AbsolutePath(levelDatPath), NbtIo.WriteCompoundGzip(worldData));
+            FileOps.Write(new AbsolutePath(levelDatPath),
+                NbtFile.WriteGzip(document, WorldsNbtContext.Default.LevelDatDocument));
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or NotSupportedException)
         {
@@ -452,14 +448,8 @@ public sealed class World
     /// <summary>Port of World::loadFromLevelDat.</summary>
     private void LoadFromLevelDat(byte[] data)
     {
-        var levelData = NbtIo.TryReadCompound(data);
-        if (levelData is null)
-        {
-            IsValid = false;
-            return;
-        }
-
-        if (!levelData.TryGetValue("Data", out var val) || val is not NbtCompound dataCompound)
+        var document = NbtFile.TryRead(data, WorldsNbtContext.Default.LevelDatDocument);
+        if (document?.Data is not { } dataCompound)
         {
             IsValid = false;
             return;
@@ -488,31 +478,26 @@ public sealed class World
     /// <summary>Port of read_string: null when the tag is missing or not a string.</summary>
     private static string? ReadString(NbtCompound parent, string name)
     {
-        return parent.TryGetValue(name, out var tag) && tag is NbtString value ? value.Value : null;
+        return parent.TryGetValue(name, out var value) && value is string text ? text : null;
     }
 
     /// <summary>Port of read_long: null when the tag is missing or not a long.</summary>
     private static long? ReadLong(NbtCompound parent, string name)
     {
-        return parent.TryGetValue(name, out var tag) && tag is NbtLong value ? value.Value : null;
+        return parent.TryGetValue(name, out var value) && value is long number ? number : null;
     }
 
     /// <summary>Port of read_int: null when the tag is missing or not an int.</summary>
     private static int? ReadInt(NbtCompound parent, string name)
     {
-        return parent.TryGetValue(name, out var tag) && tag is NbtInt value ? value.Value : null;
+        return parent.TryGetValue(name, out var value) && value is int number ? number : null;
     }
 
     /// <summary>Port of loadSeed: the seed inside world_gen_settings.dat's "data" compound.</summary>
     private static long LoadSeed(byte[] data)
     {
-        var levelData = NbtIo.TryReadCompound(data);
-        if (levelData is null)
-        {
-            return 0;
-        }
-
-        if (!levelData.TryGetValue("data", out var val) || val is not NbtCompound dataCompound)
+        var document = NbtFile.TryRead(data, WorldsNbtContext.Default.WorldGenSettingsDocument);
+        if (document?.Data is not { } dataCompound)
         {
             return 0;
         }
