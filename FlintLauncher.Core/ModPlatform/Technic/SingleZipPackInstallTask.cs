@@ -26,9 +26,8 @@
 //  - the download goes through the meta cache when MetaCache is set ("general" base, like
 //    the C++), otherwise a plain file download into the staging folder
 //    (InstanceImportTask.DownloadFromUrl's fallback).
-//  - the "fixing permissions" walk after extraction is not ported (no unix permission
-//    model on the .NET zip layer; MMCZip writes plain files).
 
+using System.IO.Compression;
 using FlintLauncher.Core.Instances;
 using FlintLauncher.Core.IO;
 using FlintLauncher.Core.Net;
@@ -78,8 +77,12 @@ public sealed class SingleZipPackInstallTask(Uri sourceUrl, string minecraftVers
         var extractDir = StagingPath / "minecraft";
         FileOps.EnsureFolderPathExists(new AbsolutePath(extractDir));
 
-        var extracted = MmcZip.ExtractDir(_archivePath, "", extractDir);
-        if (extracted is null)
+        try
+        {
+            await ZipFile.ExtractToDirectoryAsync(_archivePath.Value, extractDir.Value, overwriteFiles: true, cancellationToken: cancellationToken);
+        }
+        catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException
+                                      or ArgumentException or NotSupportedException)
         {
             throw new InvalidOperationException("Failed to extract modpack");
         }

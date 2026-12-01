@@ -32,6 +32,7 @@
 //  - downloadFiles() (the update pipeline) is not ported; creation succeeds without
 //    fetching game files, like the other creation tasks.
 
+using System.IO.Compression;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using FlintLauncher.Core.Config;
@@ -99,7 +100,12 @@ public sealed class LegacyFtbPackInstallTask(LegacyFtbModpack pack, string versi
         SetProgress(2, 4);
 
         var extractDir = StagingPath / "unzip";
-        if (MmcZip.ExtractDir(_archivePath, "", extractDir) is null)
+        try
+        {
+            ZipFile.ExtractToDirectory(_archivePath.Value, extractDir.Value, overwriteFiles: true);
+        }
+        catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException
+                                      or ArgumentException or NotSupportedException)
         {
             throw new InvalidOperationException("Failed to extract modpack");
         }

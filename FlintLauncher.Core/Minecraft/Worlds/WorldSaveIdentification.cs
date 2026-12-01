@@ -12,8 +12,6 @@
 //  - LocalWorldSaveParseTask (the Task/abort plumbing) is not ported; the Process* functions
 //    below are synchronous and side-effect free with respect to shared state. The Flame
 //    import calls Validate() to classify a downloaded file the manifest left untyped.
-//  - Zip inspection uses System.IO.Compression (like MMCZip.cs) instead of libarchive;
-//    directory entries are represented by the "name/" entry convention.
 //  - The C++ `zip.exists("/saves")` check (ArchiveReader::exists: exact entry match or
 //    any entry under that directory) is mirrored semantically over the entry list.
 

@@ -9,8 +9,6 @@
 using System.IO.Compression;
 using System.Net;
 using System.Text;
-using FlintLauncher.Core.IO;
-using TruePath;
 using Xunit;
 
 namespace FlintLauncher.Tests;
@@ -210,7 +208,8 @@ internal sealed class TechnicZipPackBuilder
                 File.WriteAllText(Path.Combine(dir, "bin", "version.json"), VersionJson);
             }
 
-            return MmcZip.CompressDir(new AbsolutePath(path), new AbsolutePath(dir));
+            ZipFile.CreateFromDirectory(dir, path, CompressionLevel.Optimal, includeBaseDirectory: false);
+            return true;
         }
         finally
         {
@@ -252,6 +251,7 @@ internal sealed class TechnicZipPackBuilder
     public static byte[] BuildSolderModZip(string innerPath, byte[] content)
     {
         var dir = Path.Combine(Path.GetTempPath(), $"flint-solder-mod-{Guid.NewGuid():N}");
+        var zipPath = Path.Combine(Path.GetTempPath(), $"flint-solder-mod-zip-{Guid.NewGuid():N}.zip");
         try
         {
             var inner = Path.Combine(dir, innerPath.Replace('/', Path.DirectorySeparatorChar));
@@ -259,8 +259,7 @@ internal sealed class TechnicZipPackBuilder
             Assert.NotNull(innerDir);
             Directory.CreateDirectory(innerDir);
             File.WriteAllBytes(inner, content);
-            var zipPath = Path.Combine(dir, "mod.zip");
-            Assert.True(MmcZip.CompressDir(new AbsolutePath(zipPath), new AbsolutePath(dir)));
+            ZipFile.CreateFromDirectory(dir, zipPath, CompressionLevel.Optimal, includeBaseDirectory: false);
             return File.ReadAllBytes(zipPath);
         }
         finally
@@ -268,6 +267,12 @@ internal sealed class TechnicZipPackBuilder
             try
             {
                 Directory.Delete(dir, recursive: true);
+            }
+            catch (DirectoryNotFoundException) { }
+
+            try
+            {
+                File.Delete(zipPath);
             }
             catch (DirectoryNotFoundException) { }
         }

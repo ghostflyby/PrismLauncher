@@ -8,11 +8,11 @@
 // written with the [update.curseforge] table, plus the blocked-mods and untrusted-mods
 // behaviors.
 
+using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using FlintLauncher.Core.Instances;
-using FlintLauncher.Core.IO;
 using FlintLauncher.Core.ModPlatform.Flame;
 using FlintLauncher.ExternalApi.Flame;
 using FlintLauncher.ExternalApi.Modrinth;
@@ -144,7 +144,7 @@ public class FlameImportTests : IDisposable
         Directory.CreateDirectory(staging);
         var zipPath = TempPath("pack-fabric.zip");
         Assert.True(pack.WriteZip(zipPath));
-        Assert.NotNull(MmcZip.ExtractDir(new AbsolutePath(zipPath), "", new AbsolutePath(staging)));
+        ZipFile.ExtractToDirectory(zipPath, staging, overwriteFiles: true);
 
         var task = new FlameCreationTask(new AbsolutePath(staging), trustedSource: true, _global, _modrinth, _http, flame: _flameApi);
         task.SetName("Fabric Flame");
@@ -169,7 +169,7 @@ public class FlameImportTests : IDisposable
         Directory.CreateDirectory(staging);
         var zipPath = TempPath("pack-blocked.zip");
         Assert.True(pack.WriteZip(zipPath));
-        Assert.NotNull(MmcZip.ExtractDir(new AbsolutePath(zipPath), "", new AbsolutePath(staging)));
+        ZipFile.ExtractToDirectory(zipPath, staging, overwriteFiles: true);
 
         var task = new FlameCreationTask(new AbsolutePath(staging), trustedSource: true, _global, _modrinth, _http, flame: _flameApi);
         task.SetName("Blocked Pack");
@@ -202,7 +202,7 @@ public class FlameImportTests : IDisposable
         Directory.CreateDirectory(staging);
         var zipPath = TempPath("pack-matched.zip");
         Assert.True(pack.WriteZip(zipPath));
-        Assert.NotNull(MmcZip.ExtractDir(new AbsolutePath(zipPath), "", new AbsolutePath(staging)));
+        ZipFile.ExtractToDirectory(zipPath, staging, overwriteFiles: true);
 
         var localCopy = TempPath("local-test.jar");
         await File.WriteAllBytesAsync(localCopy, _downloadBytes);
@@ -233,7 +233,7 @@ public class FlameImportTests : IDisposable
         Directory.CreateDirectory(staging);
         var zipPath = TempPath("pack-untrusted.zip");
         Assert.True(pack.WriteZip(zipPath));
-        Assert.NotNull(MmcZip.ExtractDir(new AbsolutePath(zipPath), "", new AbsolutePath(staging)));
+        ZipFile.ExtractToDirectory(zipPath, staging, overwriteFiles: true);
 
         var task = new FlameCreationTask(new AbsolutePath(staging), trustedSource: false, _global, _modrinth, _http, flame: _flameApi);
         task.SetName("Untrusted Pack");
@@ -260,7 +260,7 @@ public class FlameImportTests : IDisposable
         Directory.CreateDirectory(staging);
         var zipPath = TempPath("pack-trusted.zip");
         Assert.True(pack.WriteZip(zipPath));
-        Assert.NotNull(MmcZip.ExtractDir(new AbsolutePath(zipPath), "", new AbsolutePath(staging)));
+        ZipFile.ExtractToDirectory(zipPath, staging, overwriteFiles: true);
 
         var task = new FlameCreationTask(new AbsolutePath(staging), trustedSource: true, _global, _modrinth, _http, flame: _flameApi);
         task.SetName("Trusted Pack");

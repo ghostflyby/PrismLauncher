@@ -11,12 +11,8 @@
 //    + Net::Request::makeCached. The port takes an optional HttpMetaCache: when one is supplied
 //    the same resolveEntry("java", <filename>) + MakeCached flow is used, otherwise the archive
 //    downloads to a temporary file that is removed after extraction.
-//  - MMCZip::ArchiveReader is libarchive-based and reads zip and tar alike; the port handles
-//    zip through MMCZip and tar.gz/plain tar through System.Formats.Tar (TarArchive.cs),
-//    selected by gzip magic bytes like libarchive does.
-//  - Unix permission bits and symlinks stored in zip entries are not restored (the MMCZip
-//    port's known limitation; the tar.gz path preserves the execute bits and symlinks).
 
+using System.Formats.Tar;
 using System.IO.Compression;
 using System.Security.Cryptography;
 using FlintLauncher.Core.IO;
@@ -64,7 +60,7 @@ public static class ArchiveDownloadTask
         {
             await action.DownloadAsync(progress, cancellationToken).ConfigureAwait(false);
 
-            ExtractJava(fullPath.Value, finalPath);
+            ExtractJava(fullPath, finalPath);
         }
         finally
         {
@@ -82,7 +78,7 @@ public static class ArchiveDownloadTask
         }
     }
 
-    private static void ExtractJava(string input, AbsolutePath finalPath)
+    private static void ExtractJava(AbsolutePath input, AbsolutePath finalPath)
     {
         // determine which top-level folder to strip (C++: files[0].split('/').value(0));
         // null = unreadable archive, "" = readable but empty
@@ -104,7 +100,7 @@ public static class ArchiveDownloadTask
         List<string>? extracted;
         if (IsTarGz(input))
         {
-            extracted = TarArchive.ExtractTarGzFile(input, finalPath.Value, firstFolder, out var error);
+            extracted = ExtractTarGzFile(input, finalPath.Value, firstFolder, out var error);
             if (extracted is null)
             {
                 throw new InvalidOperationException(error);
@@ -117,25 +113,9 @@ public static class ArchiveDownloadTask
         }
         else
         {
-            try
-            {
-                using var zip = ZipFile.OpenRead(input);
-                extracted = MmcZip.ExtractSubDir(zip, firstFolder, finalPath);
-            }
-            catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException
-                                          or ArgumentException or NotSupportedException)
-            {
-                extracted = null;
-            }
-
-            if (extracted is null)
+            if (!ZipExtraction.TryExtractSubDir(input, firstFolder, finalPath.Value))
             {
                 throw new InvalidOperationException("Unable to open supplied zip file.");
-            }
-
-            if (extracted.Count == 0)
-            {
-                throw new InvalidOperationException("No files were found in the supplied zip file.");
             }
         }
     }
@@ -144,17 +124,17 @@ public static class ArchiveDownloadTask
     /// The first path component of the archive's first entry; null when the archive cannot be
     /// read, empty when it holds no entries.
     /// </summary>
-    private static string? FirstTopLevelFolder(string input)
+    private static string? FirstTopLevelFolder(AbsolutePath input)
     {
         if (IsTarGz(input))
         {
-            var names = TarArchive.ListTarGzFile(input, out _);
+            var names = ListTarGzFile(input);
             return names is null ? null : names.Count == 0 ? "" : FirstComponent(names[0]);
         }
 
         try
         {
-            using var zip = ZipFile.OpenRead(input);
+            using var zip = ZipFile.OpenRead(input.Value);
             var entries = zip.Entries;
             if (entries.Count == 0)
             {
@@ -177,12 +157,12 @@ public static class ArchiveDownloadTask
         return parts.Length != 0 ? parts[0] : name;
     }
 
-    private static bool IsTarGz(string path)
+    private static bool IsTarGz(AbsolutePath path)
     {
         Span<byte> magic = stackalloc byte[2];
         try
         {
-            using var stream = File.OpenRead(path);
+            using var stream = File.OpenRead(path.Value);
             return stream.Read(magic) == 2 && magic[0] == 0x1f && magic[1] == 0x8b;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
@@ -190,6 +170,184 @@ public static class ArchiveDownloadTask
             return false;
         }
     }
+
+    /// <summary>Lists every entry name of a tar.gz archive; null when unreadable.</summary>
+    private static List<string>? ListTarGzFile(AbsolutePath archivePath)
+    {
+        try
+        {
+            using var source = File.OpenRead(archivePath.Value);
+            using var gzip = new GZipStream(source, CompressionMode.Decompress);
+            using var reader = new TarReader(gzip, leaveOpen: true);
+            var names = new List<string>();
+            while (reader.GetNextEntry() is { } entry)
+            {
+                names.Add(entry.Name);
+            }
+
+            return names;
+        }
+        catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException
+                                      or ArgumentException or NotSupportedException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Extracts a tar.gz archive, stripping <paramref name="stripFirstComponent"/>.</summary>
+    private static List<string>? ExtractTarGzFile(AbsolutePath archivePath, string targetDir,
+        string stripFirstComponent, out string error)
+    {
+        try
+        {
+            using var source = File.OpenRead(archivePath.Value);
+            using var gzip = new GZipStream(source, CompressionMode.Decompress);
+            return ExtractTar(gzip, targetDir, stripFirstComponent, out error);
+        }
+        catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException
+                                      or ArgumentException or NotSupportedException)
+        {
+            error = $"Unable to read tar.gz archive {archivePath}: {e.Message}";
+            return null;
+        }
+    }
+
+    private static List<string>? ExtractTar(Stream stream, string targetDir, string stripFirstComponent,
+        out string error)
+    {
+        error = "";
+        var extracted = new List<string>();
+        var targetRoot = Path.GetFullPath(targetDir);
+        Directory.CreateDirectory(targetRoot);
+
+        var prefix = stripFirstComponent.Replace('\\', '/').TrimStart('/');
+        if (!prefix.EndsWith('/'))
+        {
+            prefix += '/';
+        }
+
+        using var reader = new TarReader(stream, leaveOpen: true);
+        while (reader.GetNextEntry() is { } entry)
+        {
+            var name = entry.Name.Replace('\\', '/');
+            if (!name.StartsWith(prefix, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var relative = name[prefix.Length..].TrimStart('/');
+            if (relative.Length == 0)
+            {
+                continue;
+            }
+
+            var destination = Path.GetFullPath(Path.Combine(targetRoot, relative));
+            var within = Path.GetRelativePath(targetRoot, destination);
+            if (Path.IsPathRooted(within) || within == ".." ||
+                within.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal) ||
+                within.StartsWith("../", StringComparison.Ordinal))
+            {
+                FileOps.RemoveFiles(extracted);
+                error = $"Extracting {relative} was cancelled, because it was effectively outside of the target path {targetRoot}";
+                return null;
+            }
+
+            if (!ExtractTarEntry(entry, destination, extracted, out error))
+            {
+                FileOps.RemoveFiles(extracted);
+                return null;
+            }
+        }
+
+        return extracted;
+    }
+
+    private static bool ExtractTarEntry(TarEntry entry, string destination, List<string> extracted,
+        out string error)
+    {
+        error = "";
+        try
+        {
+            switch (entry.EntryType)
+            {
+                case TarEntryType.Directory:
+                    Directory.CreateDirectory(destination);
+                    extracted.Add(destination);
+                    return true;
+                case TarEntryType.RegularFile or TarEntryType.V7RegularFile or TarEntryType.ContiguousFile:
+                {
+                    var parent = Path.GetDirectoryName(destination);
+                    if (parent is not null)
+                    {
+                        Directory.CreateDirectory(parent);
+                    }
+
+                    using (var output = File.Create(destination))
+                    {
+                        entry.DataStream?.CopyTo(output);
+                    }
+
+                    if (!OperatingSystem.IsWindows() && (entry.Mode & AnyExecute) != 0)
+                    {
+                        File.SetUnixFileMode(destination,
+                            File.GetUnixFileMode(destination) | UnixFileMode.UserExecute |
+                            UnixFileMode.GroupExecute | UnixFileMode.OtherExecute);
+                    }
+
+                    extracted.Add(destination);
+                    return true;
+                }
+                case TarEntryType.SymbolicLink:
+                {
+                    if (File.Exists(destination) || Directory.Exists(destination))
+                    {
+                        return true;
+                    }
+
+                    try
+                    {
+                        var parent = Path.GetDirectoryName(destination);
+                        if (parent is not null)
+                        {
+                            Directory.CreateDirectory(parent);
+                        }
+
+                        File.CreateSymbolicLink(destination, entry.LinkName);
+                    }
+                    catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                    {
+                        // best effort like the manifest link handling; never fatal
+                    }
+
+                    extracted.Add(destination);
+                    return true;
+                }
+                case TarEntryType.HardLink:
+                {
+                    var sourcePath = new AbsolutePath(Path.GetDirectoryName(destination) ?? "") / entry.LinkName;
+                    if (sourcePath.ExistsFile())
+                    {
+                        FileOps.EnsureFilePathExists(new AbsolutePath(destination));
+                        File.Copy(sourcePath.Value, destination, overwrite: true);
+                        extracted.Add(destination);
+                    }
+
+                    return true;
+                }
+                default:
+                    return true;
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException
+                                      or NotSupportedException)
+        {
+            error = $"Failed to extract entry {destination}: {e.Message}";
+            return false;
+        }
+    }
+
+    private const UnixFileMode AnyExecute =
+        UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute;
 
     private static string FileName(Uri url)
     {

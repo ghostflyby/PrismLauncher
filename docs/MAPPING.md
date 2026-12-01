@@ -21,7 +21,7 @@
 | `Json.{h,cpp}` | `FlintLauncher.Core/Json/JsonUtils.cs` | ported | require/ensure 全家（JsonNode 单 DOM 读模型，2026-10-03 起唯一轨道：element 双轨家族已删除）+ to/from list/map；QVariant 部分不适用 |
 | `StringUtils`(其余) `Markdown.{h,cpp}` | `FlintLauncher.Core/Text/Markdown.cs` | ported | 手写 cmark 子集 |
 | `Commandline.{h,cpp}` | `FlintLauncher.Core/Text/Commandline.cs` | ported | |
-| `MMCZip.{h,cpp}` | `FlintLauncher.Core/IO/MMCZip.cs` | partial | extract/compress/merge；createModdedJar 待 Mod 模型；符号链接/权限位未实现 |
+| `MMCZip.{h,cpp}` | —（BCL `System.IO.Compression`） | replaced | ZipFile/ZipArchive 直接处理创建/解压/合并；createModdedJar 在 `Launch/Steps/ModMinecraftJar.cs`；符号链接/权限位未实现 |
 | `settings/INIFile.{h,cpp}` | `FlintLauncher.Core/Settings/IniFile.cs` + `QSettingsIniCodec.cs` | ported | 黄金对拍：真 QSettings 6.11 生成 golden 文件，读写字节级一致（docs/tools/qt-ini-golden） |
 | `settings/SettingsObject*` `Setting*` `INISettingsObject` `OverrideSetting` `PassthroughSetting` | `FlintLauncher.Core/Settings/*.cs` | ported | QVariant→object?+`Variant` 转换层 |
 | `tasks/Task*` | `FlintLauncher.Core/Tasks/*` | partial | C# 有协程，任务基类不移植：每个操作直接是 `async Task`（返回即成功、抛出即失败、取消走 token）；`ConcurrentTask` 语义保留在 `TaskWork.RunAllAsync`（子项失败不中断兄弟、排空后聚合） |

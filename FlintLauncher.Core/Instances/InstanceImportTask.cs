@@ -29,8 +29,6 @@
 //   */instance.cfg           -> plain MultiMC folder import (NullInstance + rename)
 //
 // Deviations from the C++:
-//  - The platform marker scan runs directly over the zip entries (the ArchiveReader/
-//    ExtractZipTask pair becomes MMCZip.ExtractDir).
 //  - The icon import (IconUtils/IconList application layer) is not ported; the pack icon
 //    detection is skipped and the icon key is passed through unchanged.
 //  - Remote downloads use MetaCache when set (APPLICATION->metacache()), otherwise a plain
@@ -189,8 +187,7 @@ public sealed partial class InstanceImportTask(
         EmitStatus("Extracting modpack");
 
         // make sure we extract just the pack
-        var extracted = MmcZip.ExtractDir(_archivePath, root, extractDir);
-        if (extracted is null)
+        if (!ZipExtraction.TryExtractSubDir(_archivePath, root, extractDir.Value))
         {
             throw new InvalidOperationException("Failed to extract the modpack zip.");
         }

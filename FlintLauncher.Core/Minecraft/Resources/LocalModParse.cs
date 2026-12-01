@@ -13,8 +13,6 @@
 //    Process* calls and fill ModDetails directly (see ModFolderModel.Update).
 //  - processIconPNG/loadIconFile (the QPixmap icon extraction) are not ported — the icon is
 //    kept data-level as the inner archive path on ModDetails.IconFile.
-//  - Zip inspection uses System.IO.Compression (like MMCZip.cs) instead of the ArchiveReader;
-//    the parse-callback loop is mirrored with a plain entry iteration and a stop flag.
 //  - The INIFile (QSettings IniFormat) reader of ReadForgeInfo is approximated with a minimal
 //    "key=value" properties parse (sections/comments skipped); forgeversion.properties only
 //    needs the flat forge.*.*.number keys.

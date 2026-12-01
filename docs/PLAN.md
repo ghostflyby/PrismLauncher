@@ -24,7 +24,7 @@ FlintLauncher.Tests/                # xUnit；夹具复制自原 tests/testdata
 | 阶段 | 内容 | 退出标准 |
 |---|---|---|
 | **P0 骨架** ✅ | slnx + FlintLauncher.Core/FlintLauncher.Web/FlintLauncher.Tests；FlintConfig（BuildConfig 移植）；`/healthz`；AOT publish 冒烟 | `dotnet build`、`dotnet test`、AOT 发布 + 本地跑通 healthz |
-| **P1 基础设施** | 移植 utils：`Version`(版本序)、`FileSystem`、`GZip`、`Json`、`StringUtils`、`MMCZip`、`Markdown`；INI(QSettings 兼容) + Settings 框架（Setting/Override/gate）；Task 框架异步化；Net 栈（HttpClient + HttpMetaCache + Validator） | 对应 C++ 单测全部移植并通过；AOT publish 通过 |
+| **P1 基础设施** | 移植 utils：`Version`(版本序)、`FileSystem`、`GZip`、`Json`、`StringUtils`、ZIP（BCL `System.IO.Compression`）、`Markdown`；INI(QSettings 兼容) + Settings 框架（Setting/Override/gate）；Task 框架异步化；Net 栈（HttpClient + HttpMetaCache + Validator） | 对应 C++ 单测全部移植并通过；AOT publish 通过 |
 | **P2 元数据与版本模型** | `meta/`（Index/VersionList/Version/BaseEntity sha256 缓存）；`MojangVersionFormat`/`OneSixVersionFormat`/`Library`/`GradleSpecifier`/`Rule`/`LaunchProfile`/`Component`/`PackProfile`/`ComponentUpdateTask`；`VersionFilterData` | 能对任意 MC 版本离线/在线构建 LaunchProfile；MetaComponentParse/Library/MojangVersionFormat 测试通过 |
 | **P3 实例域** | `NbtSharp`（NuGet，源生成 DTO）；`BaseInstance`/`MinecraftInstance`/`InstanceList`/instance.cfg；Vanilla 创建/复制/删除/分组/图标文件；World(level.dat)/servers.dat 读写；资源模型（mod/respack/shader/texture/datapack 解析） | 指向现有 Prism 数据目录可枚举实例并读出设置；WorldSaveParse/ResourcePackParse 等测试通过 |
 | **P4 账户** | AuthFlow（device-code 优先，后补本地回调授权码）；token 刷新；AccountList/accounts.json 互操作；皮肤/披风 API；离线账号 | device-code 登录→刷新→accounts.json 与原版互通 |

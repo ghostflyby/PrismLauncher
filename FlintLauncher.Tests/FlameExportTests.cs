@@ -12,7 +12,6 @@ using System.Security.Cryptography;
 using System.Text.Json.Nodes;
 using FlintLauncher.Core.Config;
 using FlintLauncher.Core.Instances;
-using FlintLauncher.Core.IO;
 using FlintLauncher.Core.ModPlatform.Flame;
 using FlintLauncher.ExternalApi.Flame;
 using FlintLauncher.ExternalApi.Modrinth;
@@ -70,7 +69,7 @@ public class FlameExportTests : IDisposable
         Assert.True(pack.WriteZip(zipPath));
         var staging = TempPath($"staging-{name}");
         Directory.CreateDirectory(staging);
-        Assert.NotNull(MmcZip.ExtractDir(new AbsolutePath(zipPath), "", new AbsolutePath(staging)));
+        ZipFile.ExtractToDirectory(zipPath, staging, overwriteFiles: true);
 
         var task = new FlameCreationTask(new AbsolutePath(staging), trustedSource: true, _global, _modrinth, _http, flame: _flameApi);
         task.SetName(name);

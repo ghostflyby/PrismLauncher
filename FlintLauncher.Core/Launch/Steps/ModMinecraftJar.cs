@@ -20,9 +20,8 @@
 //     See the License for the specific language governing permissions and
 //     limitations under the License.
 //
-// Port of launcher/minecraft/launch/ModMinecraftJar.{h,cpp} plus the MMCZip::createModdedJar
-// helper it is the only consumer of (launcher/MMCZip.cpp). createModdedJar lives here instead
-// of IO/MMCZip.cs because it depends on the minecraft/mod Mod model.
+// Port of launcher/minecraft/launch/ModMinecraftJar.{h,cpp} plus createModdedJar from
+// launcher/MMCZip.cpp.
 
 using System.IO.Compression;
 using FlintLauncher.Core.IO;
@@ -98,7 +97,7 @@ public sealed class ModMinecraftJar(LaunchTask parent) : LaunchStep(parent)
         return true;
     }
 
-    /// <summary>Port of MMCZip::createModdedJar: merge the jar mods into a copy of the source
+    /// <summary>Port of createModdedJar: merge the jar mods into a copy of the source
     /// jar at targetJarPath. Reverse order respects the loading order of the components.</summary>
     public static bool CreateModdedJar(string sourceJarPath, string targetJarPath, IReadOnlyList<Mod> mods)
     {
@@ -125,7 +124,7 @@ public sealed class ModMinecraftJar(LaunchTask parent) : LaunchStep(parent)
 
                 if (mod.Type == ResourceType.ZipFile)
                 {
-                    if (!MmcZip.MergeZipFiles(zipOut, mod.Fileinfo.FullName, addedFiles))
+                    if (!MergeZipEntries(zipOut, mod.Fileinfo.FullName, addedFiles))
                     {
                         zipOut.Dispose();
                         FileOps.DeletePath(new AbsolutePath(targetJarPath));
@@ -146,12 +145,8 @@ public sealed class ModMinecraftJar(LaunchTask parent) : LaunchStep(parent)
                     var filename = mod.Fileinfo;
                     var whatToZip = filename.FullName;
                     var parentDir = Path.GetDirectoryName(Path.GetFullPath(whatToZip)) ?? "";
-                    var files = new List<string>();
-                    MmcZip.CollectFileListRecursively(new AbsolutePath(whatToZip), null, files);
 
-                    files.RemoveAll(file => addedFiles.Contains(file));
-
-                    if (!MmcZip.CompressDirFiles(zipOut, parentDir, files))
+                    if (!AddDirectoryFilesToZip(zipOut, parentDir, whatToZip, addedFiles))
                     {
                         zipOut.Dispose();
                         FileOps.DeletePath(new AbsolutePath(targetJarPath));
@@ -169,7 +164,7 @@ public sealed class ModMinecraftJar(LaunchTask parent) : LaunchStep(parent)
 
             // finally add the minecraft.jar contents (everything except META-INF, so the jar
             // keeps the mod-added manifest entries)
-            if (!MmcZip.MergeZipFiles(zipOut, sourceJarPath, addedFiles,
+            if (!MergeZipEntries(zipOut, sourceJarPath, addedFiles,
                     key => !key.Contains("META-INF", StringComparison.Ordinal)))
             {
                 zipOut.Dispose();
@@ -203,9 +198,73 @@ public sealed class ModMinecraftJar(LaunchTask parent) : LaunchStep(parent)
         }
     }
 
-    /// <summary>Port of MMCZip::ArchiveWriter::addFile: store one file under the given name.</summary>
+    /// <summary>Port of ArchiveWriter::addFile: store one file under the given name.</summary>
     private static void AddFileToZip(ZipArchive zip, string filePath, string entryName)
     {
         zip.CreateEntryFromFile(filePath, entryName.Replace('\\', '/'), CompressionLevel.Optimal);
+    }
+
+    /// <summary>Copies the entries of <paramref name="from"/> into <paramref name="into"/>.</summary>
+    private static bool MergeZipEntries(ZipArchive into, string from, HashSet<string> contained,
+        Func<string, bool>? filter = null)
+    {
+        try
+        {
+            using var source = ZipFile.OpenRead(from);
+            foreach (var entry in source.Entries)
+            {
+                var filename = entry.FullName;
+                if (filter is not null && !filter(filename))
+                {
+                    continue;
+                }
+
+                if (!contained.Add(filename))
+                {
+                    continue;
+                }
+
+                var newEntry = into.CreateEntry(filename);
+                using var input = entry.Open();
+                using var output = newEntry.Open();
+                input.CopyTo(output);
+            }
+
+            return true;
+        }
+        catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException
+                                      or ArgumentException or NotSupportedException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>Adds every file below <paramref name="subDir"/> under its path relative to <paramref name="dir"/>.</summary>
+    private static bool AddDirectoryFilesToZip(ZipArchive zip, string dir, string subDir, HashSet<string> addedFiles)
+    {
+        try
+        {
+            foreach (var file in Directory.EnumerateFiles(subDir, "*", new EnumerationOptions
+            {
+                RecurseSubdirectories = true,
+                IgnoreInaccessible = true,
+            }))
+            {
+                if (addedFiles.Contains(file))
+                {
+                    continue;
+                }
+
+                var entryName = Path.GetRelativePath(dir, file).Replace('\\', '/');
+                zip.CreateEntryFromFile(file, entryName, CompressionLevel.Optimal);
+            }
+
+            return true;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException
+                                      or NotSupportedException)
+        {
+            return false;
+        }
     }
 }

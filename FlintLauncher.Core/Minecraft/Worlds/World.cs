@@ -29,16 +29,12 @@
 //    port therefore additionally accepts uncompressed level.dat files.
 //  - read_string/read_long/read_int logged qWarning on missing/mistyped tags; the port
 //    returns null silently (callers fall back exactly like the C++ did).
-//  - World::install used MMCZip::extractSubDir as `ok = !extractSubDir(...)`, inverting
-//    its success value (upstream quirk): the port treats a successful extraction as
-//    success.
 //  - trash-based deletion (FS::trash) is not ported (no desktop trash in the core);
 //    destroy() deletes directly.
 //  - rename() updates the in-memory container path after the folder rename succeeds;
 //    the C++ left the stale path behind (callers re-listed the directory instead).
 //  - QDateTime members are DateTimeOffset; there is no translation layer, so
 //    GameType::toTranslatedString == toLogString here.
-//  - Zip metadata comes from System.IO.Compression (like MMCZip.cs), not libarchive.
 //
 // Note on playtime: this checkout of World.{h,cpp} carries no playtime field — the
 // level.dat keys read are exactly LevelName, LastPlayed, GameType, WorldGenSettings.seed
@@ -316,10 +312,9 @@ public sealed class World
         bool ok;
         if (File.Exists(ContainerPath) && Path.GetExtension(ContainerPath) == ".zip")
         {
-            // NOTE: upstream World.cpp writes `ok = !MMCZip::extractSubDir(...)`, which
+            // NOTE: upstream World.cpp writes `ok = !extractSubDir(...)`, which
             // inverts the result; this port uses the intended semantics.
-            using var zip = ZipFile.OpenRead(ContainerPath);
-            ok = MmcZip.ExtractSubDir(zip, ContainerOffsetPath, finalPath) != null;
+            ok = ZipExtraction.TryExtractSubDir(new AbsolutePath(ContainerPath), ContainerOffsetPath, finalPath.Value);
         }
         else if (Directory.Exists(ContainerPath))
         {

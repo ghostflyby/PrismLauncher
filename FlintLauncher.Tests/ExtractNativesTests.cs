@@ -372,7 +372,7 @@ public class ExtractNativesTests
     }
 }
 
-/// <summary> MMCZip test helper: add an entry from an in-memory payload.</summary>
+/// <summary>Zip test helper: add an entry from an in-memory payload.</summary>
 public static class ZipArchiveTestExtensions
 {
     public static void CreateEntryFromBytes(this ZipArchive zip, string content, string name)

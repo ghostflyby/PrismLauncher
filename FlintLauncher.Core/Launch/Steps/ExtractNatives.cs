@@ -105,7 +105,7 @@ public sealed class ExtractNatives(LaunchTask parent) : LaunchStep(parent)
                 }
 
                 var absFilePath = new AbsolutePath(directory) / name;
-                // zip-slip guard (same invariant as MMCZip::ExtractSubDir)
+                // zip-slip guard (same invariant as the other archive extractors)
                 if (!absFilePath.Value.StartsWith(directory, OperatingSystem.IsWindows()
                         ? StringComparison.OrdinalIgnoreCase
                         : StringComparison.Ordinal))

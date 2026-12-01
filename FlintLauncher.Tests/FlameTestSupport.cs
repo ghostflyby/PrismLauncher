@@ -6,12 +6,11 @@
 // payload builders (manifest.json + overrides) and the file/project/fingerprint JSON
 // templates shared by the tests.
 
+using System.IO.Compression;
 using System.Net;
 using System.Text;
 using System.Text.Json.Nodes;
-using FlintLauncher.Core.IO;
 using FlintLauncher.Core.ModPlatform.Hashing;
-using TruePath;
 using Xunit;
 
 namespace FlintLauncher.Tests;
@@ -310,7 +309,6 @@ internal static class FlamePayloads
 
 /// <summary>
 /// Builds a synthetic CurseForge manifest.zip payload: manifest.json + overrides/ content.
-/// Written through MMCZip like the MrPackBuilder.
 /// </summary>
 internal sealed class FlamePackBuilder
 {
@@ -363,7 +361,8 @@ internal sealed class FlamePackBuilder
             File.WriteAllText(Path.Combine(dir, "overrides", "options.txt"), OptionsTxt);
             File.WriteAllText(Path.Combine(dir, "overrides", "config", "settings.txt"), ConfigTxt);
             File.WriteAllBytes(Path.Combine(dir, "overrides", "mods", "override.jar"), ModBytes);
-            return MmcZip.CompressDir(new AbsolutePath(path), new AbsolutePath(dir));
+            ZipFile.CreateFromDirectory(dir, path, CompressionLevel.Optimal, includeBaseDirectory: false);
+            return true;
         }
         finally
         {
