@@ -71,7 +71,9 @@ public sealed class LogModel : IReadOnlyList<(MessageLevel Level, string Line)>
     private int _numLines;
     private bool _suspended;
     public bool StopOnOverflow { get; init; }
-    public string OverflowMessage { get; set; } = "";
+
+    /// <summary>the message reported on overflow; null when none was set.</summary>
+    public string? OverflowMessage { get; set; }
 
     public LogModel()
     {
@@ -143,7 +145,7 @@ public sealed class LogModel : IReadOnlyList<(MessageLevel Level, string Line)>
         else if (_numLines == MaxLines - 1 && StopOnOverflow)
         {
             level = MessageLevel.Fatal;
-            line = OverflowMessage;
+            line = OverflowMessage ?? "";
         }
 
         _numLines++;

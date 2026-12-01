@@ -243,7 +243,7 @@ public sealed class AuthFlow
         {
             case AccountTaskState.Created:
                 Log.LogDebug("auth flow created, waiting");
-                Data.ErrorString = "";
+                Data.ErrorString = null;
                 return true;
             case AccountTaskState.Working:
                 if (_currentStep is null)

@@ -47,12 +47,12 @@ public sealed class ModrinthCreationTask : InstanceTask
 {
     public sealed class File
     {
-        public string Path { get; set; } = "";
+        public required string Path { get; set; }
 
         public HashAlgorithmName HashAlgorithm { get; set; } = HashAlgorithmName.SHA512;
 
         /// <summary>Hex-encoded hash, as stored in modrinth.index.json.</summary>
-        public string Hash { get; set; } = "";
+        public required string Hash { get; set; }
 
         public Queue<string> Downloads { get; } = new();
         public bool Required { get; set; } = true;
@@ -81,14 +81,16 @@ public sealed class ModrinthCreationTask : InstanceTask
 
     private readonly ModrinthClient _modrinth;
     private readonly HttpClient _http;
-    private string _minecraftVersion = "";
-    private string _fabricVersion = "";
-    private string _quiltVersion = "";
-    private string _forgeVersion = "";
-    private string _neoForgeVersion = "";
+
+    /// <summary>the loader versions discovered from the index dependencies; null until found.</summary>
+    private string? _minecraftVersion;
+    private string? _fabricVersion;
+    private string? _quiltVersion;
+    private string? _forgeVersion;
+    private string? _neoForgeVersion;
     private readonly string _managedId;
-    private string _managedVersionId;
-    private string _managedName = "";
+    private string? _managedVersionId;
+    private string? _managedName;
 
     private readonly List<File> _files = [];
     private readonly Dictionary<string, Resource> _resources = new(StringComparer.Ordinal);
@@ -173,36 +175,36 @@ public sealed class ModrinthCreationTask : InstanceTask
 
         var components = newInstance.GetPackProfile();
         components.BuildingFromScratch();
-        await components.SetComponentVersion("net.minecraft", _minecraftVersion, important: true, cancellationToken);
+        await components.SetComponentVersion("net.minecraft", _minecraftVersion ?? "", important: true, cancellationToken);
 
         string loader = "";
-        if (_fabricVersion.Length != 0)
+        if (_fabricVersion is { Length: > 0 } fabricVersion)
         {
-            await components.SetComponentVersion("net.fabricmc.fabric-loader", _fabricVersion, important: false, cancellationToken);
+            await components.SetComponentVersion("net.fabricmc.fabric-loader", fabricVersion, important: false, cancellationToken);
             loader = ModIndex.GetModLoaderAsString(ModLoaderType.Fabric);
         }
 
-        if (_quiltVersion.Length != 0)
+        if (_quiltVersion is { Length: > 0 } quiltVersion)
         {
-            await components.SetComponentVersion("org.quiltmc.quilt-loader", _quiltVersion, important: false, cancellationToken);
+            await components.SetComponentVersion("org.quiltmc.quilt-loader", quiltVersion, important: false, cancellationToken);
             loader = ModIndex.GetModLoaderAsString(ModLoaderType.Quilt);
         }
 
-        if (_forgeVersion.Length != 0)
+        if (_forgeVersion is { Length: > 0 } forgeVersion)
         {
-            await components.SetComponentVersion("net.minecraftforge", _forgeVersion, important: false, cancellationToken);
+            await components.SetComponentVersion("net.minecraftforge", forgeVersion, important: false, cancellationToken);
             loader = ModIndex.GetModLoaderAsString(ModLoaderType.Forge);
         }
 
-        if (_neoForgeVersion.Length != 0)
+        if (_neoForgeVersion is { Length: > 0 } neoForgeVersion)
         {
-            await components.SetComponentVersion("net.neoforged", _neoForgeVersion, important: false, cancellationToken);
+            await components.SetComponentVersion("net.neoforged", neoForgeVersion, important: false, cancellationToken);
             loader = ModIndex.GetModLoaderAsString(ModLoaderType.NeoForge);
         }
 
         if (Icon != "default")
         {
-            newInstance.SetIconKey(Icon);
+            newInstance.SetIconKey(Icon ?? "");
         }
         else if (_managedId.Length != 0)
         {
@@ -246,8 +248,8 @@ public sealed class ModrinthCreationTask : InstanceTask
                 throw new InvalidOperationException($"The file '{fileName}' is missing a download link. This is invalid in the pack format.");
             }
 
-            var meta = new ModrinthDownloadMeta(Reason: "modpack", GameVersion: _minecraftVersion, Loader: loader,
-                DependentOn: _managedId.Length != 0 ? _managedVersionId : "");
+            var meta = new ModrinthDownloadMeta(Reason: "modpack", GameVersion: _minecraftVersion ?? "", Loader: loader,
+                DependentOn: _managedId.Length != 0 ? _managedVersionId ?? "" : "");
 
             downloads.Add(new ModDownloadTask(file, filePath, meta, _modrinth, _http));
         }
@@ -294,12 +296,8 @@ public sealed class ModrinthCreationTask : InstanceTask
 
                 if (setInternalData)
                 {
-                    if (_managedVersionId.Length == 0)
-                    {
-                        _managedVersionId = obj.VersionId ?? "";
-                    }
-
-                    _managedName = obj.Name ?? "";
+                    _managedVersionId ??= obj.VersionId;
+                    _managedName = obj.Name;
                 }
 
                 var jsonFiles = obj.Files ?? throw new JsonException("'files' is not an array");
@@ -309,6 +307,7 @@ public sealed class ModrinthCreationTask : InstanceTask
                     var file = new File
                     {
                         Path = ModrinthRequire.String(modInfo.Path, "path").Replace("\\", "/"),
+                        Hash = "",
                     };
 
                     // 'env' field is optional (an object with no members behaves like an absent one)
@@ -507,7 +506,7 @@ public sealed class ModrinthCreationTask : InstanceTask
         // Don't add managed info to packs without an ID (most likely imported from ZIP)
         if (_managedId.Length != 0)
         {
-            instance.SetManagedPack("modrinth", _managedId, _managedName, _managedVersionId, Version());
+            instance.SetManagedPack("modrinth", _managedId, _managedName ?? "", _managedVersionId ?? "", Version());
         }
         else
         {

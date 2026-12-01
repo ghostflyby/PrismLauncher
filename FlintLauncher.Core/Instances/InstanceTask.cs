@@ -53,13 +53,14 @@ public abstract class InstanceTask
 {
     private readonly List<AbsolutePath> _filesToRemove = [];
 
-    private string _originalName = "";
-    private string _originalVersion = "";
-    private string _modifiedName = "";
+    /// <summary>the source-descriptor members; null until a task set them.</summary>
+    private string? _originalName;
+    private string? _originalVersion;
+    private string? _modifiedName;
 
     private bool _overrideExisting;
     private bool _confirmUpdate = true;
-    private string _originalInstanceId = "";
+    private string? _originalInstanceId;
 
     /// <summary>The typed instance-layer environment: user flint.json store + the
     /// instance.json/instance-state.json type infos. Set through
@@ -67,11 +68,11 @@ public abstract class InstanceTask
     /// task runs); the creation tasks build their staged instances with it.</summary>
     protected InstanceEnvironment? Environment { get; private set; }
 
-    /// <summary>C++ m_instIcon + setIcon().</summary>
-    public string Icon { get; set; } = "";
+    /// <summary>C++ m_instIcon + setIcon(); null when the task set no icon.</summary>
+    public string? Icon { get; set; }
 
-    /// <summary>C++ m_instGroup + setGroup()/group().</summary>
-    public string Group { get; set; } = "";
+    /// <summary>C++ m_instGroup + setGroup()/group(); null when the task set no group.</summary>
+    public string? Group { get; set; }
 
     /// <summary>C++ m_targetDir + setTargetDir()/targetDir().</summary>
     public AbsolutePath TargetDir { get; init; }
@@ -94,30 +95,30 @@ public abstract class InstanceTask
     public bool ShouldOverride => _overrideExisting;
 
     /// <summary>C++ originalInstanceID().</summary>
-    public string OriginalInstanceId => _originalInstanceId;
+    public string OriginalInstanceId => _originalInstanceId ?? "";
 
-    public string OriginalName() => _originalName;
+    public string OriginalName() => _originalName ?? "";
 
-    public string ModifiedName() => _modifiedName.Length != 0 ? _modifiedName : _originalName;
+    public string ModifiedName() => _modifiedName is { Length: > 0 } modified ? modified : OriginalName();
 
     /// <summary>C++ name(): the display name the created instance will get.</summary>
     public string Name()
     {
-        if (_modifiedName.Length != 0)
+        if (_modifiedName is { Length: > 0 })
         {
             return ModifiedName();
         }
 
-        if (_originalVersion.Length != 0)
+        if (_originalVersion is { Length: > 0 } originalVersion)
         {
-            return _originalName + " " + _originalVersion;
+            return OriginalName() + " " + originalVersion;
         }
 
-        return _originalName;
+        return OriginalName();
     }
 
     /// <summary>C++ version().</summary>
-    public string Version() => _originalVersion;
+    public string Version() => _originalVersion ?? "";
 
     public void SetName(string name) => _modifiedName = name;
 

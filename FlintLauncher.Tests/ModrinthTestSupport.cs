@@ -85,7 +85,7 @@ internal sealed class StubModrinthServer : IDisposable
     public List<string> Requests { get; } = [];
 
     // last request info (single-request tests only)
-    public string LastPath { get; private set; } = "";
+    public string? LastPath { get; private set; } = "";
     public Dictionary<string, string> LastQuery { get; } = new(StringComparer.Ordinal);
     public Dictionary<string, string> LastHeaders { get; } = new(StringComparer.Ordinal);
     public Dictionary<string, string> LastDownloadHeaders { get; } = new(StringComparer.Ordinal);
@@ -245,11 +245,11 @@ internal sealed class StubModrinthServer : IDisposable
 internal sealed class MrPackBuilder
 {
     public byte[] ModBytes { get; set; } = "test mod jar content 0123456789"u8.ToArray();
-    public string ModSha1 { get; private set; } = "";
-    public string ModSha512 { get; private set; } = "";
+    public string? ModSha1 { get; private set; } = "";
+    public string? ModSha512 { get; private set; } = "";
     public byte[]? OptionalBytes { get; private set; }
     public string OptionsTxt { get; } = "soundCategory:music=0\n";
-    public string IndexJson { get; private set; } = "";
+    public string? IndexJson { get; private set; } = "";
 
     public static MrPackBuilder Create(string baseUrl, bool withOptionalMod = false,
         string modPath = "mods/test.jar", string? dependencies = null)

@@ -39,10 +39,13 @@ public class GetModDependenciesTask
     public class PackDependency
     {
         public Dependency? Dependency { get; init; }
-        public IndexedPack Pack { get; init; } = new();
-        public IndexedVersion Version { get; set; } = new();
+        public IndexedPack? Pack { get; set; }
+        public IndexedVersion? Version { get; set; }
 
-        public PackDependency() { }
+        public PackDependency(Dependency dependency)
+        {
+            Dependency = dependency;
+        }
 
         public PackDependency(IndexedPack pack, IndexedVersion version)
         {
@@ -83,14 +86,19 @@ public class GetModDependenciesTask
     {
         foreach (var sel in _selected)
         {
-            if (!CheckDependencies(sel, _version, _loaderType))
+            if (sel.Pack is not { } pack || sel.Version is not { } version)
             {
                 continue;
             }
 
-            foreach (var dep in GetDependenciesForVersion(sel.Version, sel.Pack.Provider))
+            if (!CheckDependencies(pack, version, _version, _loaderType))
             {
-                await PrepareDependencyAsync(dep, sel.Pack.Provider, 20, cancellationToken)
+                continue;
+            }
+
+            foreach (var dep in GetDependenciesForVersion(version, pack.Provider))
+            {
+                await PrepareDependencyAsync(dep, pack.Provider, 20, cancellationToken)
                     .ConfigureAwait(false);
             }
         }
@@ -143,16 +151,16 @@ public class GetModDependenciesTask
             var verDep = new Dependency { AddonId = verDepSource.AddonId, Type = verDepSource.Type, Version = verDepSource.Version };
             verDep = GetOverride(verDep, providerName);
 
-            // A Modrinth dependency can pin only a version, with an empty project id
-            var isOnlyVersion = providerName == ResourceProvider.Modrinth && verDep.AddonId.Length == 0;
+            // A Modrinth dependency can pin only a version, with an absent project id
+            var isOnlyVersion = providerName == ResourceProvider.Modrinth && verDep.AddonId is not { Length: > 0 };
 
             if (cDependencies.Exists(i => IsSameDependency(i, verDep, isOnlyVersion)))
             {
                 continue; // check the current dependency list
             }
 
-            if (_selected.Exists(i => i.Pack.Provider == providerName &&
-                                      (isOnlyVersion ? i.Version.Version == verDep.Version : i.Pack.AddonId == verDep.AddonId)))
+            if (_selected.Exists(i => i.Pack?.Provider == providerName &&
+                                      (isOnlyVersion ? i.Version?.Version == verDep.Version : i.Pack?.AddonId == verDep.AddonId)))
             {
                 continue; // check the selected versions
             }
@@ -163,8 +171,8 @@ public class GetModDependenciesTask
                 continue; // check the existing mods
             }
 
-            if (_packDependencies.Exists(i => i.Pack.Provider == providerName &&
-                                              (isOnlyVersion ? i.Version.Version == verDep.Version : i.Pack.AddonId == verDep.AddonId)))
+            if (_packDependencies.Exists(i => i.Pack?.Provider == providerName &&
+                                              (isOnlyVersion ? i.Version?.Version == verDep.Version : i.Pack?.AddonId == verDep.AddonId)))
             {
                 continue; // check loaded dependencies
             }
@@ -180,20 +188,20 @@ public class GetModDependenciesTask
 
     /// <summary>The project-info step for one dependency pack: fetch, parse into the pack,
     /// and drop the pack (failing the step) when the fetch or the shape fails.</summary>
-    private async Task GetProjectInfoAsync(PackDependency pDep, CancellationToken cancellationToken)
+    private async Task GetProjectInfoAsync(PackDependency pDep, string addonId, ResourceProvider provider,
+        CancellationToken cancellationToken)
     {
-        var provider = pDep.Pack.Provider;
         try
         {
             if (provider == ResourceProvider.Flame)
             {
                 try
                 {
-                    var envelope = await _flame.Projects.ById(pDep.Pack.AddonId)
+                    var envelope = await _flame.Projects.ById(addonId)
                         .SendTo(_http, cancellationToken);
                     if (envelope.Data is { } project)
                     {
-                        FlameMod.LoadIndexedPack(pDep.Pack, project);
+                        pDep.Pack = FlameMod.LoadIndexedPack(project);
                     }
                     else
                     {
@@ -207,15 +215,15 @@ public class GetModDependenciesTask
             }
             else
             {
-                var dto = await _modrinth.Projects.ById(pDep.Pack.AddonId).SendTo(_http, cancellationToken);
-                ModrinthPackIndex.LoadIndexedPack(pDep.Pack, dto);
+                var dto = await _modrinth.Projects.ById(addonId).SendTo(_http, cancellationToken);
+                pDep.Pack = ModrinthPackIndex.LoadIndexedPack(dto);
             }
         }
         catch (Exception e) when (e is HttpRequestException or JsonException or ModrinthApiException
                                       or FlameApiException)
         {
             // (upstream logs the parse error / the error cause)
-            RemovePack(pDep.Pack.AddonId);
+            RemovePack(addonId);
             throw;
         }
     }
@@ -223,17 +231,13 @@ public class GetModDependenciesTask
     private async Task PrepareDependencyAsync(Dependency dep, ResourceProvider providerName, int level,
         CancellationToken cancellationToken)
     {
-        var pDep = new PackDependency
-        {
-            Dependency = dep,
-            Pack = new IndexedPack { AddonId = dep.AddonId, Provider = providerName },
-        };
+        var pDep = new PackDependency(dep);
 
         _packDependencies.Add(pDep);
 
-        if (dep.AddonId.Length != 0)
+        if (dep.AddonId is { Length: > 0 })
         {
-            await GetProjectInfoAsync(pDep, cancellationToken).ConfigureAwait(false);
+            await GetProjectInfoAsync(pDep, dep.AddonId, providerName, cancellationToken).ConfigureAwait(false);
         }
 
         await ResolveDependencyVersionAsync(dep, providerName, pDep, level, cancellationToken)
@@ -252,11 +256,16 @@ public class GetModDependenciesTask
         // single version document or a bare array
         var versions = new List<IndexedVersion>();
 
-        void Consider(IndexedVersion file)
+        void Consider(IndexedVersion? file)
         {
-            if (file.AddonId.Length == 0)
+            if (file is null)
             {
-                file.AddonId = dep.AddonId;
+                return;
+            }
+
+            if (file.AddonId.Length == 0 && dep.AddonId is { } depId)
+            {
+                file.AddonId = depId;
             }
 
             // Heuristic to check if the returned value is valid
@@ -277,10 +286,10 @@ public class GetModDependenciesTask
                     ?
                     [
                         (
-                            await _flame.Files.ById(dep.AddonId, pinnedFile).SendTo(_http, cancellationToken)).Data
+                            await _flame.Files.ById(dep.AddonId ?? "", pinnedFile).SendTo(_http, cancellationToken)).Data
                         ?? throw new JsonException("'data' is not an object"),
                     ]
-                    : (await _flame.Files.List(dep.AddonId,
+                    : (await _flame.Files.List(dep.AddonId ?? "",
                               gameVersion: _version.ToString(),
                               modLoaderType: _loaderType != 0 && ModIndex.HasSingleModLoaderSelected(_loaderType)
                                   ? FlameMod.GetMappedModLoader(_loaderType)
@@ -290,16 +299,16 @@ public class GetModDependenciesTask
             }
             catch (FlameApiException e) when (e.InnerException is HttpRequestException)
             {
-                RemovePack(pDep.Pack.AddonId);
+                RemovePack(pDep.Pack?.AddonId);
                 throw new HttpRequestException(e.Message, e);
             }
             catch (Exception e) when (e is FlameApiException or JsonException)
             {
-                // like the C++ kind-failure path: a broken body degrades to an empty
-                // best match, which the resolution step turns into an explicit
+                // like the C++ kind-failure path: a broken body degrades to no best
+                // match at all, which the resolution step turns into an explicit
                 // missing-dependency (RemovePack) instead of leaving a version-less
                 // pack dangling
-                await OnDependencyVersionResolvedAsync(dep, provider, pDep, level, new IndexedVersion(),
+                await OnDependencyVersionResolvedAsync(dep, provider, pDep, level, null,
                     cancellationToken).ConfigureAwait(false);
                 return;
             }
@@ -320,14 +329,14 @@ public class GetModDependenciesTask
             {
                 dtos = dep.Version is { } pinnedVersion
                     ? [await _modrinth.Versions.ById(pinnedVersion).SendTo(_http, cancellationToken)]
-                    : await _modrinth.Versions.Query(dep.AddonId,
+                    : await _modrinth.Versions.Query(dep.AddonId ?? "",
                         [ModrinthVersionFormat.ToWire(_version)],
                         ModIndex.ModLoaderTypesToList(_loaderType).Select(ModIndex.GetModLoaderAsString).ToList(),
                         includeChangelog: true).SendTo(_http, cancellationToken);
             }
             catch (Exception e) when (e is ModrinthApiException)
             {
-                RemovePack(pDep.Pack.AddonId);
+                RemovePack(pDep.Pack?.AddonId);
                 throw;
             }
 
@@ -346,17 +355,17 @@ public class GetModDependenciesTask
 
         // dates are in RFC 3339 format
         versions.Sort((a, b) => string.CompareOrdinal(b.Date, a.Date));
-        var bestMatch = versions.Count != 0 ? versions[0] : new IndexedVersion();
+        var bestMatch = versions.Count != 0 ? versions[0] : null;
         await OnDependencyVersionResolvedAsync(dep, provider, pDep, level, bestMatch, cancellationToken)
             .ConfigureAwait(false);
     }
 
     /// <summary>The onSucceed continuation of the C++ prepareDependencyTask.</summary>
     private async Task OnDependencyVersionResolvedAsync(Dependency dep, ResourceProvider provider,
-        PackDependency pDep, int level, IndexedVersion pack, CancellationToken cancellationToken)
+        PackDependency pDep, int level, IndexedVersion? pack, CancellationToken cancellationToken)
     {
         pDep.Version = pack;
-        if (pDep.Version.AddonId.Length == 0)
+        if (pDep.Version is not { } version || version.AddonId.Length == 0)
         {
             if ((_loaderType & ModLoaderType.Quilt) != 0)
             {
@@ -378,10 +387,7 @@ public class GetModDependenciesTask
             return;
         }
 
-        pDep.Version.IsCurrentlySelected = true;
-        pDep.Pack.Versions.Clear();
-        pDep.Pack.Versions.Add(pDep.Version);
-        pDep.Pack.VersionsLoaded = true;
+        version.IsCurrentlySelected = true;
 
         if (level == 0)
         {
@@ -390,39 +396,45 @@ public class GetModDependenciesTask
             return;
         }
 
-        if (dep.AddonId.Length == 0 && pDep.Version.AddonId.Length != 0 && pDep.Dependency is { } discovered)
+        if (dep.AddonId is not { Length: > 0 } && version.AddonId.Length != 0 && pDep.Dependency is { } discovered)
         {
-            pDep.Pack.AddonId = pDep.Version.AddonId;
-            var overrideDep = GetOverride(new Dependency { AddonId = pDep.Version.AddonId, Type = discovered.Type, Version = null },
+            var overrideDep = GetOverride(new Dependency { AddonId = version.AddonId, Type = discovered.Type, Version = null },
                 provider);
-            if (overrideDep.AddonId != pDep.Version.AddonId)
+            if (overrideDep.AddonId != version.AddonId)
             {
-                RemovePack(pDep.Version.AddonId);
+                RemovePack(version.AddonId);
                 await PrepareDependencyAsync(overrideDep, provider, level, cancellationToken)
                     .ConfigureAwait(false);
             }
             else
             {
-                await GetProjectInfoAsync(pDep, cancellationToken).ConfigureAwait(false);
+                await GetProjectInfoAsync(pDep, version.AddonId, provider, cancellationToken).ConfigureAwait(false);
             }
+        }
+
+        if (pDep.Pack is { } loadedPack)
+        {
+            loadedPack.Versions.Clear();
+            loadedPack.Versions.Add(version);
+            loadedPack.VersionsLoaded = true;
         }
 
         if (IsLocallyInstalled(pDep))
         {
-            RemovePack(pDep.Version.AddonId);
+            RemovePack(version.AddonId);
             return;
         }
 
-        foreach (var dependency in GetDependenciesForVersion(pDep.Version, provider))
+        foreach (var dependency in GetDependenciesForVersion(version, provider))
         {
             await PrepareDependencyAsync(dependency, provider, level - 1, cancellationToken)
                 .ConfigureAwait(false);
         }
     }
 
-    private void RemovePack(string addonId)
+    private void RemovePack(string? addonId)
     {
-        _packDependencies.RemoveAll(v => v.Pack.AddonId == addonId);
+        _packDependencies.RemoveAll(v => v.Pack?.AddonId == addonId);
     }
 
     public Dictionary<string, PackDependencyExtraInfo> GetExtraInfo()
@@ -431,23 +443,35 @@ public class GetModDependenciesTask
         var fullList = _selected.Concat(_packDependencies).ToList();
         foreach (var mod in fullList)
         {
-            var addonId = mod.Pack.AddonId;
-            var provider = mod.Pack.Provider;
-            var version = mod.Version.FileId;
+            if (mod.Pack is not { } pack || mod.Version is not { } version)
+            {
+                continue;
+            }
+
+            var addonId = pack.AddonId;
+            var provider = pack.Provider;
+            var versionId = version.FileId;
             var reqIds = new List<string>();
             foreach (var smod in fullList)
             {
-                if (provider != smod.Pack.Provider)
+                if (provider != smod.Pack?.Provider)
                 {
                     continue;
                 }
 
-                var deps = smod.Version.Dependencies;
-                var isRequiredByOther = deps.Any(d => d.Type.Value == DependencyTypeValue.Required &&
-                                                      (provider == ResourceProvider.Modrinth && d.AddonId.Length == 0 ? version == d.Version : d.AddonId == addonId));
+                if (smod.Version is not { } source)
+                {
+                    continue;
+                }
+
+                var isRequiredByOther = source.Dependencies.Any(d =>
+                    d.Type.Value == DependencyTypeValue.Required &&
+                    (provider == ResourceProvider.Modrinth && d.AddonId is not { Length: > 0 }
+                        ? versionId == d.Version
+                        : d.AddonId == addonId));
                 if (isRequiredByOther)
                 {
-                    reqIds.Add(smod.Version.FileId);
+                    reqIds.Add(source.FileId);
                 }
             }
 
@@ -459,11 +483,17 @@ public class GetModDependenciesTask
 
     private bool IsLocallyInstalled(PackDependency pDep)
     {
-        return pDep.Version.FileName.Length == 0 ||
-               _selected.Exists(i => i.Version.FileName.Length != 0 && LaxCompare(i.Version.FileName, pDep.Version.FileName)) ||
-               _modsFileNames.Exists(i => i.Length != 0 && LaxCompare(i, pDep.Version.FileName)) ||
-               _packDependencies.Exists(i => pDep.Pack.AddonId != i.Pack.AddonId && i.Version.FileName.Length != 0 &&
-                                             LaxCompare(pDep.Version.FileName, i.Version.FileName));
+        if (pDep.Version is not { } version || version.FileName.Length == 0)
+        {
+            return true;
+        }
+
+        return _selected.Exists(i => i.Version is { } selected && selected.FileName.Length != 0 &&
+                                     LaxCompare(selected.FileName, version.FileName)) ||
+               _modsFileNames.Exists(i => i.Length != 0 && LaxCompare(i, version.FileName)) ||
+               _packDependencies.Exists(i => pDep.Pack?.AddonId != i.Pack?.AddonId &&
+                                             i.Version is { } dependency && dependency.FileName.Length != 0 &&
+                                             LaxCompare(version.FileName, dependency.FileName));
     }
 
     /// <summary>
@@ -500,10 +530,11 @@ public class GetModDependenciesTask
         return string.Join(' ', s.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
     }
 
-    private static bool CheckDependencies(PackDependency sel, McVersion mcVersion, ModLoaderType loaders)
+    private static bool CheckDependencies(IndexedPack pack, IndexedVersion version, McVersion mcVersion,
+        ModLoaderType loaders)
     {
-        return (sel.Pack.Versions.Count == 0 || sel.Version.McVersion.Contains(mcVersion.ToString())) &&
-               (loaders == ModLoaderType.None || sel.Version.Loaders == ModLoaderType.None ||
-                (sel.Version.Loaders & loaders) != 0);
+        return (pack.Versions.Count == 0 || version.McVersion.Contains(mcVersion.ToString())) &&
+               (loaders == ModLoaderType.None || version.Loaders == ModLoaderType.None ||
+                (version.Loaders & loaders) != 0);
     }
 }

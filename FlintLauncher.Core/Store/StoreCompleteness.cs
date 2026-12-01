@@ -125,8 +125,8 @@ public static class StoreCompleteness
             return null;
         }
 
-        var index = new AssetsIndex();
-        if (!AssetsUtils.LoadAssetsIndexJson(assetsId, indexPath, index))
+        var index = AssetsUtils.LoadAssetsIndexJson(assetsId, indexPath);
+        if (index is null)
         {
             return null;
         }
@@ -135,7 +135,12 @@ public static class StoreCompleteness
         long bytes = 0;
         foreach (var (objectName, assetObject) in index.Objects)
         {
-            var file = new FileInfo(assetObject.GetAbsolutePath(assetsRoot));
+            if (assetObject is not { } asset)
+            {
+                continue;
+            }
+
+            var file = new FileInfo(asset.GetAbsolutePath(assetsRoot));
             // the GetDownloadAction re-download condition: absent OR wrong size
             if (!file.Exists || file.Length != assetObject.Size)
             {

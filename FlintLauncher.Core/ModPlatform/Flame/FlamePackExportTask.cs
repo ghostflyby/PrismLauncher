@@ -67,14 +67,16 @@ public static class FlamePackExportTask
         public long Version { get; init; }
         public bool Enabled { get; init; }
         public bool IsMod { get; init; }
-        public string Name { get; init; } = "";
-        public string Slug { get; init; } = "";
-        public string Authors { get; init; } = "";
+
+        // filled by the later project-info pass; null until that pass ran
+        public string? Name { get; init; }
+        public string? Slug { get; init; }
+        public string? Authors { get; init; }
     }
 
     private sealed class HashInfo
     {
-        public string Path { get; init; } = "";
+        public required string Path { get; init; }
         public bool Enabled { get; init; }
         public bool IsMod { get; init; }
     }
@@ -260,7 +262,7 @@ public static class FlamePackExportTask
         {
             progress?.Report(new TaskProgress(3, 5));
             var addonIds = resolvedFiles.Values
-                .Where(resolved => resolved.Slug.Length == 0)
+                .Where(resolved => resolved.Slug is not { Length: > 0 })
                 .Select(resolved => resolved.AddonId.ToString(CultureInfo.InvariantCulture))
                 .ToList();
 
@@ -305,8 +307,7 @@ public static class FlamePackExportTask
                             continue;
                         }
 
-                        var pack = new IndexedPack();
-                        FlameMod.LoadIndexedPack(pack, entryObj);
+                        var pack = FlameMod.LoadIndexedPack(entryObj);
                         foreach (var (key, val) in resolvedFiles)
                         {
                             if (val.AddonId.ToString(CultureInfo.InvariantCulture) == pack.AddonId)
@@ -478,11 +479,11 @@ public static class FlamePackExportTask
             {
                 if (mod.IsMod)
                 {
-                    var authors = mod.Authors.Length != 0
-                        ? WebUtility.HtmlEncode($" (by {mod.Authors})")
+                    var authors = mod.Authors is { Length: > 0 } authorList
+                        ? WebUtility.HtmlEncode($" (by {authorList})")
                         : "";
                     content += Template
-                        .Replace("{name}", WebUtility.HtmlEncode(mod.Name))
+                        .Replace("{name}", WebUtility.HtmlEncode(mod.Name ?? ""))
                         .Replace("{url}", WebUtility.HtmlEncode(ModIndex.GetMetaUrl(ResourceProvider.Flame,
                             mod.AddonId.ToString(CultureInfo.InvariantCulture))))
                         .Replace("{authors}", authors);

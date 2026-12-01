@@ -69,11 +69,11 @@ public sealed class Token
     public DateTimeOffset? NotAfter;
 
     /// <summary>C++ member token (named Value: NO member — field or property — may carry
-    /// the name of its enclosing type Token, CS0542).</summary>
-    public string Value { get; set; } = "";
+    /// the name of its enclosing type Token, CS0542); null when no token was issued.</summary>
+    public string? Value { get; set; }
 
-    /// <summary>C++ member refresh_token.</summary>
-    public string RefreshToken = "";
+    /// <summary>C++ member refresh_token; null when there is none.</summary>
+    public string? RefreshToken;
 
     /// <summary>QVariantMap extra; values are owned immutable JSON values (strings/numbers/
     /// objects). Storing <see cref="JsonElement"/>s (not nodes) keeps the bag a value bag:
@@ -100,22 +100,24 @@ public sealed class Token
     }
 }
 
-/// <summary>Port of AccountData::Skin.</summary>
+/// <summary>Port of AccountData::Skin. The texture metadata members are null when the
+/// format did not carry them.</summary>
 public sealed class Skin
 {
-    public string Id = "";
-    public string Url = "";
-    public string Variant = "";
+    public string? Id;
+    public string? Url;
+    public string? Variant;
 
     public byte[] Data = [];
 }
 
-/// <summary>Port of AccountData::Cape.</summary>
+/// <summary>Port of AccountData::Cape. The texture metadata members are null when the
+/// format did not carry them.</summary>
 public sealed class Cape
 {
-    public string Id = "";
-    public string Url = "";
-    public string Alias = "";
+    public string? Id;
+    public string? Url;
+    public string? Alias;
 
     public byte[] Data = [];
 }
@@ -130,13 +132,14 @@ public sealed class MinecraftEntitlement
     public Validity Validity = Validity.None;
 }
 
-/// <summary>Port of AccountData::MinecraftProfile. Capes keep the QMap ordering (sorted by id).</summary>
+/// <summary>Port of AccountData::MinecraftProfile. Capes keep the QMap ordering (sorted by
+/// id). The members are null while no profile has been fetched.</summary>
 public sealed class MinecraftProfile
 {
-    public string Id = "";
-    public string Name = "";
+    public string? Id;
+    public string? Name;
     public Skin SkinField = new();
-    public string CurrentCape = "";
+    public string? CurrentCape;
     public SortedDictionary<string, Cape> Capes { get; } = new(StringComparer.Ordinal);
     public Validity Validity = Validity.None;
 }
@@ -207,8 +210,8 @@ public sealed class AccountData
 
         if (Type == AccountType.Msa)
         {
-            // an absent/empty client id stays empty (the C++ left msaClientID untouched)
-            MsaClientId = wire.MsaClientId ?? "";
+            // an absent client id stays absent (the C++ left msaClientID untouched)
+            MsaClientId = wire.MsaClientId;
             MsaToken = TokenFromWire(wire.Msa);
             UserToken = TokenFromWire(wire.Utoken);
             MojangServicesToken = TokenFromWire(wire.XrpMc);
@@ -236,18 +239,19 @@ public sealed class AccountData
         return true;
     }
 
-    /// <summary>Yggdrasil access token, as passed to the game.</summary>
-    public string AccessToken() => YggdrasilToken.Value;
+    /// <summary>Yggdrasil access token, as passed to the game; null when none was issued.</summary>
+    public string? AccessToken() => YggdrasilToken.Value;
 
-    public string ProfileId() => MinecraftProfile.Id;
+    public string? ProfileId() => MinecraftProfile.Id;
 
-    public string ProfileName() => MinecraftProfile.Name.Length == 0 ? "No Minecraft profile" : MinecraftProfile.Name;
+    public string ProfileName() => string.IsNullOrEmpty(MinecraftProfile.Name) ? "No Minecraft profile" : MinecraftProfile.Name;
 
-    public string LastError() => ErrorString;
+    public string? LastError() => ErrorString;
 
     public AccountType Type = AccountType.Msa;
 
-    public string MsaClientId = "";
+    /// <summary>the MSA client id; null for offline accounts and before it is known.</summary>
+    public string? MsaClientId;
     public Token MsaToken = new();
     public Token UserToken = new();
     public Token MojangServicesToken = new();
@@ -257,9 +261,9 @@ public sealed class AccountData
     public MinecraftEntitlement MinecraftEntitlement = new();
     public Validity Validity = Validity.None;
 
-    // runtime only information (not saved with the account)
-    public string InternalId = "";
-    public string ErrorString = "";
+    // runtime only information (not saved with the account); null until assigned / until an error occurred
+    public string? InternalId;
+    public string? ErrorString;
 
     /// <summary>networkError: the status the auth service answered with when the account last went
     /// offline (a 5xx), or null when no answer arrived at all (timeout, transport failure).</summary>
@@ -303,8 +307,8 @@ public sealed class AccountData
         {
             Iat = t.IssueInstant?.ToUnixTimeSeconds(),
             Exp = t.NotAfter?.ToUnixTimeSeconds(),
-            Token = t.Value.Length != 0 ? t.Value : null,
-            RefreshToken = t.RefreshToken.Length != 0 ? t.RefreshToken : null,
+            Token = t.Value,
+            RefreshToken = t.RefreshToken,
             Extra = t.Extra.Count != 0 ? new Dictionary<string, JsonElement>(t.Extra) : null,
         };
         return wire.Token is not null || wire.RefreshToken is not null || wire.Extra is not null
@@ -361,7 +365,7 @@ public sealed class AccountData
     /// saves nothing; capes keep the QMap ordering (sorted by id, the SortedDictionary).</summary>
     internal static ProfileJson? ProfileToWire(MinecraftProfile p)
     {
-        if (p.Id.Length == 0)
+        if (p.Id is null)
         {
             return null;
         }
@@ -371,9 +375,11 @@ public sealed class AccountData
         {
             capes.Add(new CapeJson
             {
-                Id = cape.Id,
-                Url = cape.Url,
-                Alias = cape.Alias,
+                // the wire requires the texture trio; an absent member saves as the empty
+                // string, like the C++ QString write did
+                Id = cape.Id ?? "",
+                Url = cape.Url ?? "",
+                Alias = cape.Alias ?? "",
                 Data = cape.Data.Length != 0 ? Convert.ToBase64String(cape.Data) : null,
             });
         }
@@ -381,13 +387,13 @@ public sealed class AccountData
         return new ProfileJson
         {
             Id = p.Id,
-            Name = p.Name,
-            Cape = p.CurrentCape.Length != 0 ? p.CurrentCape : null,
+            Name = p.Name ?? "",
+            Cape = p.CurrentCape,
             Skin = new SkinJson
             {
-                Id = p.SkinField.Id,
-                Url = p.SkinField.Url,
-                Variant = p.SkinField.Variant,
+                Id = p.SkinField.Id ?? "",
+                Url = p.SkinField.Url ?? "",
+                Variant = p.SkinField.Variant ?? "",
                 Data = p.SkinField.Data.Length != 0 ? Convert.ToBase64String(p.SkinField.Data) : null,
             },
             Capes = capes.ToArray(),

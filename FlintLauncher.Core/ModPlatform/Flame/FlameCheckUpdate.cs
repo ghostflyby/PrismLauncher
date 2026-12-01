@@ -42,7 +42,10 @@ public sealed class FlameCheckUpdate(
         public required string OldVersion { get; init; }
         public required string NewVersion { get; init; }
         public IndexedVersionType NewVersionType { get; init; } = IndexedVersionType.Invalid;
-        public string Changelog { get; init; } = "";
+
+        /// <summary>The changelog of the available version; null when it could not be fetched
+        /// or the version has none.</summary>
+        public string? Changelog { get; init; }
         public required ResourceProvider Provider { get; init; }
         public required IndexedVersion Version { get; init; }
     }
@@ -85,17 +88,11 @@ public sealed class FlameCheckUpdate(
                 continue; // no update provider id means there is nothing to query
             }
 
-            // Fake pack with the necessary info to pass to the download task :)
-            var project = new IndexedPack
-            {
-                AddonId = projectId,
-            };
-
             FlameFileList versionsDoc;
             try
             {
                 versionsDoc = await flame.Files
-                    .List(project.AddonId, gameVersion: mcVersions.Count != 0 ? mcVersions[0].ToString() : null)
+                    .List(projectId, gameVersion: mcVersions.Count != 0 ? mcVersions[0].ToString() : null)
                     .SendTo(http, cancellationToken);
             }
             catch (FlameApiException)
@@ -129,7 +126,9 @@ public sealed class FlameCheckUpdate(
         };
         try
         {
-            FlameMod.LoadIndexedPackVersions(pack, versionsDoc.Data);
+            pack.Versions.Clear();
+            pack.Versions.AddRange(FlameMod.LoadIndexedPackVersions(projectId, versionsDoc.Data));
+            pack.VersionsLoaded = true;
         }
         catch (JsonException e)
         {
@@ -252,8 +251,7 @@ public sealed class FlameCheckUpdate(
 
                 try
                 {
-                    var pack = new IndexedPack();
-                    FlameMod.LoadIndexedPack(pack, entryObj);
+                    var pack = FlameMod.LoadIndexedPack(entryObj);
                     var recoverUrl = $"{pack.WebsiteUrl}/download/{_blocked[resource]}";
                     _failures.Add((resource,
                         "Resource has a new update available, but is not downloadable using CurseForge.",

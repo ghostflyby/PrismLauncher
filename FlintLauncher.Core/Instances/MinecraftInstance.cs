@@ -101,14 +101,14 @@ public class MinecraftInstance : BaseInstance, IPackProfileEnv
     }
 
     // Application-singleton hooks (see the file header)
-    /// <summary>C++ APPLICATION->m_detectedOpenALPath; used by extraArguments().</summary>
-    public string DetectedOpenAlPath { get; set; } = "";
+    /// <summary>C++ APPLICATION->m_detectedOpenALPath; used by extraArguments(); null until detected.</summary>
+    public string? DetectedOpenAlPath { get; set; }
 
-    /// <summary>C++ APPLICATION->m_detectedGLFWPath; used by extraArguments().</summary>
-    public string DetectedGlfwPath { get; set; } = "";
+    /// <summary>C++ APPLICATION->m_detectedGLFWPath; used by extraArguments(); null until detected.</summary>
+    public string? DetectedGlfwPath { get; set; }
 
-    /// <summary>C++ APPLICATION->m_detectedSDLPath; used by extraArguments().</summary>
-    public string DetectedSdlPath { get; set; } = "";
+    /// <summary>C++ APPLICATION->m_detectedSDLPath; used by extraArguments(); null until detected.</summary>
+    public string? DetectedSdlPath { get; set; }
 
     /// <summary>C++ APPLICATION->metacache(); used for the library_directory profile variable,
     /// the library/asset-index download caches and the metadata entities. Wiring: setting
@@ -391,21 +391,21 @@ public class MinecraftInstance : BaseInstance, IPackProfileEnv
         }
 
         var appletClass = profile.GetAppletClass();
-        if (appletClass.Length != 0)
+        if (appletClass is { Length: > 0 })
         {
             launchScript += "appletClass " + appletClass + "\n";
         }
 
         if (targetToJoin is not null)
         {
-            if (targetToJoin.Address.Length != 0)
+            if (targetToJoin.Address is { Length: > 0 } address)
             {
-                launchScript += "serverAddress " + targetToJoin.Address + "\n";
+                launchScript += "serverAddress " + address + "\n";
                 launchScript += "serverPort " + targetToJoin.Port.ToString(CultureInfo.InvariantCulture) + "\n";
             }
-            else if (targetToJoin.World.Length != 0)
+            else if (targetToJoin.World is { Length: > 0 } world)
             {
-                launchScript += "worldName " + targetToJoin.World + "\n";
+                launchScript += "worldName " + world + "\n";
             }
         }
 
@@ -514,7 +514,7 @@ public class MinecraftInstance : BaseInstance, IPackProfileEnv
                 var temp2 = new List<AbsolutePath>();
                 var temp3 = new List<AbsolutePath>();
                 agent.Library.GetApplicableFiles(RuntimeContext, jar, temp1, temp2, temp3, GetLocalLibraryPath());
-                list.Add("-javaagent:" + jar[0] + (agent.Argument.Length == 0 ? "" : "=" + agent.Argument));
+                list.Add("-javaagent:" + jar[0] + (agent.Argument is { Length: > 0 } argument ? "=" + argument : ""));
             }
         }
 
@@ -525,7 +525,7 @@ public class MinecraftInstance : BaseInstance, IPackProfileEnv
 
             if (Variant.AsBool(Settings.Get("UseNativeOpenAL")))
             {
-                openAlPath = DetectedOpenAlPath;
+                openAlPath = DetectedOpenAlPath ?? "";
                 var customPath = Variant.AsString(Settings.Get("CustomOpenALPath"));
                 if (customPath.Length != 0)
                 {
@@ -535,7 +535,7 @@ public class MinecraftInstance : BaseInstance, IPackProfileEnv
 
             if (Variant.AsBool(Settings.Get("UseNativeGLFW")))
             {
-                glfwPath = DetectedGlfwPath;
+                glfwPath = DetectedGlfwPath ?? "";
                 var customPath = Variant.AsString(Settings.Get("CustomGLFWPath"));
                 if (customPath.Length != 0)
                 {
@@ -545,7 +545,7 @@ public class MinecraftInstance : BaseInstance, IPackProfileEnv
 
             if (Variant.AsBool(Settings.Get("UseNativeSDL")))
             {
-                sdlPath = DetectedSdlPath;
+                sdlPath = DetectedSdlPath ?? "";
                 var customPath = Variant.AsString(Settings.Get("CustomSDLPath"));
                 if (customPath.Length != 0)
                 {
@@ -756,7 +756,7 @@ public class MinecraftInstance : BaseInstance, IPackProfileEnv
             return [];
         }
 
-        var args = profile.GetMinecraftArguments()
+        var args = (profile.GetMinecraftArguments() ?? "")
             .Split(' ', StringSplitOptions.RemoveEmptyEntries)
             .ToList();
         foreach (var tweaker in profile.GetTweakers())
@@ -767,25 +767,25 @@ public class MinecraftInstance : BaseInstance, IPackProfileEnv
 
         if (targetToJoin is not null)
         {
-            if (targetToJoin.Address.Length != 0)
+            if (targetToJoin.Address is { Length: > 0 } address)
             {
                 if (profile.HasTrait("feature:is_quick_play_multiplayer"))
                 {
                     args.Add("--quickPlayMultiplayer");
-                    args.Add(targetToJoin.Address + ':' + targetToJoin.Port.ToString(CultureInfo.InvariantCulture));
+                    args.Add(address + ':' + targetToJoin.Port.ToString(CultureInfo.InvariantCulture));
                 }
                 else
                 {
                     args.Add("--server");
-                    args.Add(targetToJoin.Address);
+                    args.Add(address);
                     args.Add("--port");
                     args.Add(targetToJoin.Port.ToString(CultureInfo.InvariantCulture));
                 }
             }
-            else if (targetToJoin.World.Length != 0 && profile.HasTrait("feature:is_quick_play_singleplayer"))
+            else if (targetToJoin.World is { Length: > 0 } world && profile.HasTrait("feature:is_quick_play_singleplayer"))
             {
                 args.Add("--quickPlaySingleplayer");
-                args.Add(targetToJoin.World);
+                args.Add(world);
             }
         }
 
@@ -795,12 +795,12 @@ public class MinecraftInstance : BaseInstance, IPackProfileEnv
         if (session is not null)
         {
             // token_mapping["auth_username"] = session->username;
-            tokenMapping["auth_session"] = session.Session;
-            tokenMapping["auth_access_token"] = session.AccessToken;
-            tokenMapping["auth_player_name"] = session.PlayerName;
-            tokenMapping["auth_uuid"] = session.Uuid;
+            tokenMapping["auth_session"] = session.Session ?? "";
+            tokenMapping["auth_access_token"] = session.AccessToken ?? "";
+            tokenMapping["auth_player_name"] = session.PlayerName ?? "";
+            tokenMapping["auth_uuid"] = session.Uuid ?? "";
             tokenMapping["user_properties"] = session.SerializeUserProperties();
-            tokenMapping["user_type"] = session.UserType;
+            tokenMapping["user_type"] = session.UserType ?? "";
 
             if (session.LaunchMode == LaunchMode.Demo)
             {
@@ -1021,15 +1021,15 @@ public class MinecraftInstance : BaseInstance, IPackProfileEnv
 
         if (session.Session != "-")
         {
-            AddToFilter(session.Session, "<SESSION ID>");
+            AddToFilter(session.Session ?? "", "<SESSION ID>");
         }
 
         if (session.AccessToken != "0")
         {
-            AddToFilter(session.AccessToken, "<ACCESS TOKEN>");
+            AddToFilter(session.AccessToken ?? "", "<ACCESS TOKEN>");
         }
 
-        AddToFilter(session.Uuid, "<PROFILE ID>");
+        AddToFilter(session.Uuid ?? "", "<PROFILE ID>");
 
         return filter;
     }
@@ -1039,8 +1039,8 @@ public class MinecraftInstance : BaseInstance, IPackProfileEnv
         var result = new SortedDictionary<string, string>(StringComparer.Ordinal)
         {
             ["profile_name"] = Name(),
-            ["version_name"] = profile.GetMinecraftVersion(),
-            ["version_type"] = profile.GetMinecraftVersionType(),
+            ["version_name"] = profile.GetMinecraftVersion() ?? "",
+            ["version_type"] = profile.GetMinecraftVersionType() ?? "",
         };
 
         var absRootDir = GameRoot;

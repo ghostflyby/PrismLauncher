@@ -253,7 +253,7 @@ public sealed record WorldCopyRequest(string Name);
 
 /// <summary>GET /instances/{id}/worlds/{folderName}: the WorldView fields plus the parsed
 /// level.dat seed (WorldGenSettings.seed / RandomSeed, 0 when absent) and the icon.png path
-/// (empty when the world has no icon).</summary>
+/// (null when the world has no icon).</summary>
 public sealed record WorldDetailView(
     string Name,
     string FolderName,
@@ -262,7 +262,7 @@ public sealed record WorldDetailView(
     string ContainerPath,
     long SizeBytes,
     long Seed,
-    string IconPath);
+    string? IconPath);
 
 /// <summary>One entry of the instance's servers.dat (GET /instances/{id}/servers).</summary>
 public sealed record ServerEntryView(

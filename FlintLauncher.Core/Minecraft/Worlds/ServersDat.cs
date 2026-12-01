@@ -54,8 +54,8 @@ public sealed class ServerEntry
     /// <summary>Default like Server() with QObject::tr("Minecraft Server") (no i18n here).</summary>
     public string Name { get; set; } = "Minecraft Server";
 
-    /// <summary>"host:port" address (Server::m_address).</summary>
-    public string Address { get; set; } = "";
+    /// <summary>"host:port" address (Server::m_address); null when the file carried none.</summary>
+    public string? Address { get; set; }
 
     public AcceptsTextures AcceptsTextures { get; set; } = AcceptsTextures.Ask;
 
@@ -109,7 +109,7 @@ public sealed class ServerEntry
         return new ServerDocument
         {
             Name = Name.Trim(),
-            Address = Address.Trim(),
+            Address = Address?.Trim() ?? "",
             Icon = Icon is { Length: > 0 } ? Convert.ToBase64String(Icon) : null,
             AcceptsTextures = acceptTextures,
             Extra = Extra,

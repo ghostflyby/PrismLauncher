@@ -20,7 +20,7 @@ public sealed class XboxUserStep(AccountData data, AuthEndpointsOptions? auth = 
         try
         {
             Data.UserToken = (await AuthStepHttp.SendAsync(
-                    _auth.Mojang.Xbox.UserAuthenticate(Data.MsaToken.Value),
+                    _auth.Mojang.Xbox.UserAuthenticate(Data.MsaToken.Value ?? ""),
                     _auth.Http, autoRetry: true, cancellationToken).ConfigureAwait(false))
                 .ToToken();
         }

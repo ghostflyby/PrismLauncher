@@ -266,7 +266,7 @@ public static class ModPlatformEndpoints
                 return ApiJson.Error("unknown_provider", "provider must be 'modrinth' or 'flame'", 400);
             }
 
-            var pack = new IndexedPack { AddonId = projectId, Provider = parsedProvider };
+            var versions = new List<IndexedVersion>();
             if (parsedProvider == ResourceProvider.Flame)
             {
                 FlameFileList doc;
@@ -284,7 +284,7 @@ public static class ModPlatformEndpoints
                 {
                     // loads + validates every file, sorted newest first (a broken body
                     // surfaces as the invalid-response error below)
-                    FlameMod.LoadIndexedPackVersionsFromResponse(pack, doc);
+                    versions.AddRange(FlameMod.LoadIndexedPackVersions(projectId, doc.Data));
                 }
                 catch (JsonException e)
                 {
@@ -309,10 +309,14 @@ public static class ModPlatformEndpoints
                 {
                     try
                     {
-                        var version = ModrinthPackIndex.LoadIndexedPackVersion(dto);
+                        if (ModrinthPackIndex.LoadIndexedPackVersion(dto) is not { } version)
+                        {
+                            continue;
+                        }
+
                         if (version.FileId.Length != 0)
                         {
-                            pack.Versions.Add(version);
+                            versions.Add(version);
                         }
                     }
                     catch (JsonException)
@@ -322,7 +326,7 @@ public static class ModPlatformEndpoints
                 }
             }
 
-            return Results.Ok(pack.Versions.Select(VersionView).ToArray());
+            return Results.Ok(versions.Select(VersionView).ToArray());
         }).Produces<ProviderVersionView[]>();
 
         // ------------------------------------------------------ instances/{id}/mods
@@ -649,10 +653,10 @@ public static class ModPlatformEndpoints
             }
 
             // map the hit through the core loader, like the C++ search page does
-            var pack = new IndexedPack();
+            IndexedPack pack;
             try
             {
-                FlameMod.LoadIndexedPack(pack, hitDto);
+                pack = FlameMod.LoadIndexedPack(hitDto);
             }
             catch (JsonException)
             {
@@ -661,9 +665,9 @@ public static class ModPlatformEndpoints
 
             results.Add(new FlameSearchResult(
                 pack.AddonId,
-                pack.Slug,
+                pack.Slug ?? "",
                 pack.Name,
-                pack.LogoUrl,
+                pack.LogoUrl ?? "",
                 pack.Authors.Count != 0 ? pack.Authors[0].Name : "",
                 hitDto.DownloadCount));
         }

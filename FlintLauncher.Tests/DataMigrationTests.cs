@@ -191,7 +191,7 @@ public class DataMigrationTests : IDisposable
         Assert.NotNull(record);
         Assert.Equal(MigrationDecisionRecord.Declined, record.Decision);
         Assert.Equal(MigrationDecisionRecord.UnknownAt, record.At);
-        Assert.Equal("", record.Mode);
+        Assert.Null(record.Mode);
 
         // the upgraded record carries the decision from here on
         var current2 = MakeDir();

@@ -30,7 +30,8 @@ namespace FlintLauncher.Core.Launch.Steps;
 
 public sealed class LookupServerAddress(LaunchTask parent, MinecraftTarget output) : LaunchStep(parent)
 {
-    public string LookupAddress { get; init; } = "";
+    /// <summary>the address to look up; null when the target names no server.</summary>
+    public string? LookupAddress { get; init; }
 
     internal override async Task RunAsync(CancellationToken cancellationToken)
     {
@@ -64,7 +65,7 @@ public sealed class LookupServerAddress(LaunchTask parent, MinecraftTarget outpu
         Resolve(record.Target, record.Port);
     }
 
-    private void Resolve(string address, ushort port)
+    private void Resolve(string? address, ushort port)
     {
         output.Address = address;
         output.Port = port;

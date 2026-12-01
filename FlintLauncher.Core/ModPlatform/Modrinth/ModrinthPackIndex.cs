@@ -25,24 +25,25 @@ public static class ModrinthPackIndex
     /// <summary>Port of Modrinth::loadIndexedPack. The search-only members (author,
     /// all_project_types) are not on the full Project shape and no longer read; the datapack
     /// detection rides on the project's loader list alone.</summary>
-    public static void LoadIndexedPack(IndexedPack pack, ModrinthProject dto)
+    public static IndexedPack LoadIndexedPack(ModrinthProject dto)
     {
-        pack.AddonId = dto.Id;
-        pack.Provider = ResourceProvider.Modrinth;
-        pack.Name = dto.Title;
+        var pack = new IndexedPack
+        {
+            AddonId = dto.Id,
+            Provider = ResourceProvider.Modrinth,
+            Name = dto.Title,
+            WebsiteUrl = dto.Slug.Length != 0 ? "https://modrinth.com/mod/" + dto.Slug : null,
+            Slug = dto.Slug,
+            Description = dto.Description,
+            LogoUrl = dto.IconUrl,
+            LogoName = $"{dto.Slug}.{UrlPathSuffix(dto.IconUrl ?? "")}",
+        };
+
         pack.ResourceType = GetResourceType(dto.ProjectType);
         if (dto.Loaders?.Contains("datapack") == true)
         {
             pack.ResourceType = ResourceType.DataPack;
         }
-
-        pack.Slug = dto.Slug;
-        pack.WebsiteUrl = pack.Slug.Length != 0 ? "https://modrinth.com/mod/" + pack.Slug : "";
-
-        pack.Description = dto.Description;
-
-        pack.LogoUrl = dto.IconUrl ?? "";
-        pack.LogoName = $"{dto.Slug}.{UrlPathSuffix(pack.LogoUrl)}";
 
         var client = ShouldDownloadOnSide(dto.ClientSide);
         var server = ShouldDownloadOnSide(dto.ServerSide);
@@ -62,6 +63,7 @@ public static class ModrinthPackIndex
 
         // Modrinth can have more data than what's provided by the basic search :)
         pack.ExtraDataLoaded = false;
+        return pack;
     }
 
     /// <summary>The wire project_type → the launcher resource type (the C++
@@ -90,20 +92,70 @@ public static class ModrinthPackIndex
     }
 
     /// <summary>Port of Modrinth::loadIndexedPackVersion. The wire's required members are
-    /// enforced by the model itself (a missing key fails the decode).</summary>
-    public static IndexedVersion LoadIndexedPackVersion(ModrinthVersion dto, string preferredHashType = "sha512",
+    /// enforced by the model itself (a missing key fails the decode); a version payload with
+    /// no game versions or no files resolves to null instead of an empty version.</summary>
+    public static IndexedVersion? LoadIndexedPackVersion(ModrinthVersion dto, string preferredHashType = "sha512",
         string preferredFileName = "")
     {
+        if (dto.GameVersions.Count == 0)
+        {
+            return null;
+        }
+
+        // the context's nullability checks are property-level, so a null file element can
+        // still bind into the list
+        var files = new List<ModrinthVersionFile>(dto.Files.Count);
+        foreach (var entry in dto.Files)
+        {
+            if (entry is not null)
+            {
+                files.Add(entry);
+            }
+        }
+
+        var fileCount = files.Count;
+
+        if (fileCount == 0)
+        {
+            // This should not happen normally, but check just in case
+            return null;
+        }
+
+        // Find correct file (needed in cases where one version may have multiple files)
+        // Will default to the last one if there's no primary (though I think Modrinth requires that
+        // at least one file is primary, idk)
+        var parent = files[fileCount - 1];
+        for (var i = 0; i < fileCount - 1; i++)
+        {
+            var candidate = files[i];
+
+            if (preferredFileName.Length != 0 &&
+                candidate.Filename.Contains(preferredFileName, StringComparison.Ordinal))
+            {
+                parent = candidate;
+                break;
+            }
+
+            // Grab the primary file, if available
+            if (candidate.Primary)
+            {
+                parent = candidate;
+                break;
+            }
+        }
+
         var file = new IndexedVersion
         {
             AddonId = dto.ProjectId,
             FileId = dto.Id,
             Date = dto.DatePublished,
+            Version = dto.Name,
+            VersionNumber = dto.VersionNumber,
+            VersionType = IndexedVersionType.FromString(dto.VersionType),
+            DownloadUrl = parent.Url,
+            FileName = FileNaming.RemoveInvalidPathChars(parent.Filename),
+            IsPreferred = parent.Primary || fileCount == 1,
         };
-        if (dto.GameVersions.Count == 0)
-        {
-            return new IndexedVersion();
-        }
 
         foreach (var raw in dto.GameVersions)
         {
@@ -125,15 +177,11 @@ public static class ModrinthPackIndex
             }
         }
 
-        file.Version = dto.Name;
-        file.VersionNumber = dto.VersionNumber;
-        file.VersionType = IndexedVersionType.FromString(dto.VersionType);
-
         foreach (var d in dto.Dependencies ?? [])
         {
             var dependency = new Dependency
             {
-                AddonId = d.ProjectId ?? "",
+                AddonId = d.ProjectId,
                 Version = d.VersionId,
             };
 
@@ -149,52 +197,6 @@ public static class ModrinthPackIndex
             file.Dependencies.Add(dependency);
         }
 
-        // the context's nullability checks are property-level, so a null file element can
-        // still bind into the list
-        var files = new List<ModrinthVersionFile>(dto.Files.Count);
-        foreach (var entry in dto.Files)
-        {
-            if (entry is not null)
-            {
-                files.Add(entry);
-            }
-        }
-
-        var fileCount = files.Count;
-
-        if (fileCount == 0)
-        {
-            // This should not happen normally, but check just in case
-            return new IndexedVersion();
-        }
-
-        // Find correct file (needed in cases where one version may have multiple files)
-        // Will default to the last one if there's no primary (though I think Modrinth requires that
-        // at least one file is primary, idk)
-        var parent = files[fileCount - 1];
-        for (var i = 0; i < fileCount - 1; i++)
-        {
-            var candidate = files[i];
-
-            if (preferredFileName.Length != 0 &&
-                candidate.Filename.Contains(preferredFileName, StringComparison.Ordinal))
-            {
-                file.IsPreferred = true;
-                parent = candidate;
-                break;
-            }
-
-            // Grab the primary file, if available
-            if (candidate.Primary)
-            {
-                parent = candidate;
-                break;
-            }
-        }
-
-        file.DownloadUrl = parent.Url;
-        file.FileName = FileNaming.RemoveInvalidPathChars(parent.Filename);
-        file.IsPreferred = parent.Primary || fileCount == 1;
         var hashList = parent.Hashes;
 
         if (hashList.TryGetValue(preferredHashType, out var preferredHash) && preferredHash is not null)

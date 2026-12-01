@@ -84,7 +84,7 @@ public class FtbTests : IDisposable
     public async Task Modpack_ParsesDescription()
     {
         var fixture = FtbPackFixture.Create();
-        _server.Modpacks[FtbPackFixture.PackId.ToString()] = fixture.PackJson;
+        _server.Modpacks[FtbPackFixture.PackId.ToString()] = fixture.PackJson ?? "";
 
         var pack = await _ftbApi.Packs.ById(FtbPackFixture.PackId).SendTo(TestNet.Http);
 
@@ -234,7 +234,7 @@ public class FtbTests : IDisposable
         SetupFlameResolution();
 
         var list = CreateList();
-        var task = new FtbPackInstallTask(FtbJson.LoadModpack(fixture.PackJson), "1.0.0", _modrinthApi, _http, _flameApi, _ftbApi);
+        var task = new FtbPackInstallTask(FtbJson.LoadModpack(fixture.PackJson!), "1.0.0", _modrinthApi, _http, _flameApi, _ftbApi);
         task.SetName("FTB Imported");
         task.Icon = "ftb_logo";
         var wrapped = list.WrapInstanceTask(task);
@@ -275,7 +275,7 @@ public class FtbTests : IDisposable
         _server.Downloads["testmod.jar"] = "corrupted payload!!"u8.ToArray();
 
         var list = CreateList();
-        var task = new FtbPackInstallTask(FtbJson.LoadModpack(fixture.PackJson), "1.0.0", _modrinthApi, _http, _flameApi, _ftbApi);
+        var task = new FtbPackInstallTask(FtbJson.LoadModpack(fixture.PackJson!), "1.0.0", _modrinthApi, _http, _flameApi, _ftbApi);
         task.SetName("FTB Sha1");
         var wrapped = list.WrapInstanceTask(task);
         await Assert.ThrowsAnyAsync<Exception>(() => wrapped(TestContext.Current.CancellationToken));
@@ -293,7 +293,7 @@ public class FtbTests : IDisposable
         SetupFlameResolution(downloadUrlPath: null);
 
         var list = CreateList();
-        var task = new FtbPackInstallTask(FtbJson.LoadModpack(fixture.PackJson), "1.0.0", _modrinthApi, _http, _flameApi, _ftbApi);
+        var task = new FtbPackInstallTask(FtbJson.LoadModpack(fixture.PackJson!), "1.0.0", _modrinthApi, _http, _flameApi, _ftbApi);
         task.SetName("FTB Blocked");
         var wrapped = list.WrapInstanceTask(task);
         var ex = await Assert.ThrowsAnyAsync<Exception>(() => wrapped(TestContext.Current.CancellationToken));
@@ -315,7 +315,7 @@ public class FtbTests : IDisposable
         await File.WriteAllBytesAsync(localPath, _cfBytes);
 
         var list = CreateList();
-        var task = new FtbPackInstallTask(FtbJson.LoadModpack(fixture.PackJson), "1.0.0", _modrinthApi, _http, _flameApi, _ftbApi)
+        var task = new FtbPackInstallTask(FtbJson.LoadModpack(fixture.PackJson!), "1.0.0", _modrinthApi, _http, _flameApi, _ftbApi)
         {
             BlockedModLocalFileResolver = _ => localPath,
         };
@@ -337,7 +337,7 @@ public class FtbTests : IDisposable
         fixture.Register(_server);
 
         var list = CreateList();
-        var task = new FtbPackInstallTask(FtbJson.LoadModpack(fixture.PackJson), "no-such-version", modrinth: _modrinthApi, http: _http, ftb: _ftbApi);
+        var task = new FtbPackInstallTask(FtbJson.LoadModpack(fixture.PackJson!), "no-such-version", modrinth: _modrinthApi, http: _http, ftb: _ftbApi);
         task.SetName("FTB UnknownVersion");
         var wrapped = list.WrapInstanceTask(task);
         var ex = await Assert.ThrowsAnyAsync<Exception>(() => wrapped(TestContext.Current.CancellationToken));

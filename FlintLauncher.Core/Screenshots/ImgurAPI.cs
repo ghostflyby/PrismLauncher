@@ -36,11 +36,11 @@ using TruePath.SystemIo;
 
 namespace FlintLauncher.Core.Screenshots;
 
-/// <summary>Port of ImgurAPI::AlbumResult.</summary>
+/// <summary>Port of ImgurAPI::AlbumResult. The members are null when the reply carried none.</summary>
 public sealed record ImgurAlbumResult
 {
-    public string DeleteHash { get; set; } = "";
-    public string Id { get; set; } = "";
+    public string? DeleteHash { get; set; }
+    public string? Id { get; set; }
 }
 
 /// <summary>The upload half of ImgurAPI::makeUpload (the Net::Request + RPC::Sink&lt;QString&gt;
@@ -86,12 +86,12 @@ public sealed class ImgurAlbumCreation(
     /// failure surfaces as <see cref="ImgurApiException"/>.</summary>
     public async Task CreateAsync(CancellationToken cancellationToken = default)
     {
-        var hashes = screenshots.Select(shot => shot.ImgurDeleteHash).ToArray();
+        var hashes = screenshots.Select(shot => shot.ImgurDeleteHash ?? "").ToArray();
         var data = await imgur.Albums.Create(hashes).SendOnceAsync(http, cancellationToken).ConfigureAwait(false);
         if (data is not null)
         {
-            result.DeleteHash = data.DeleteHash ?? "";
-            result.Id = data.Id ?? "";
+            result.DeleteHash = data.DeleteHash;
+            result.Id = data.Id;
         }
     }
 }

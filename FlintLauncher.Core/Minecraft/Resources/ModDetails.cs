@@ -86,38 +86,39 @@ public sealed class ModLicense
                              && string.IsNullOrEmpty(Url) && string.IsNullOrEmpty(Description);
 }
 
-/// <summary>Port of the ModDetails struct: the mod-specific details resolved by a parse task.</summary>
+/// <summary>Port of the ModDetails struct: the mod-specific details resolved by a parse
+/// task. The string members are null when the mod's metadata did not carry them.</summary>
 public sealed class ModDetails
 {
     /// <summary>Mod ID as defined in the ModLoader-specific metadata.</summary>
-    public string ModId { get; set; } = "";
+    public string? ModId { get; set; }
 
     /// <summary>Human-readable name.</summary>
-    public string Name { get; set; } = "";
+    public string? Name { get; set; }
 
     /// <summary>Human-readable mod version.</summary>
-    public string Version { get; set; } = "";
+    public string? Version { get; set; }
 
     /// <summary>Human-readable minecraft version.</summary>
-    public string McVersion { get; set; } = "";
+    public string? McVersion { get; set; }
 
     /// <summary>URL for mod's home page.</summary>
-    public string Homeurl { get; set; } = "";
+    public string? Homeurl { get; set; }
 
     /// <summary>Human-readable description.</summary>
-    public string Description { get; set; } = "";
+    public string? Description { get; set; }
 
     /// <summary>List of the author's names.</summary>
     public List<string> Authors { get; set; } = [];
 
     /// <summary>Issue tracker URL.</summary>
-    public string IssueTracker { get; set; } = "";
+    public string? IssueTracker { get; set; }
 
     /// <summary>License.</summary>
     public List<ModLicense> Licenses { get; set; } = [];
 
     /// <summary>Path of mod logo.</summary>
-    public string IconFile { get; set; } = "";
+    public string? IconFile { get; set; }
 
     public List<string> Dependencies { get; set; } = [];
 }

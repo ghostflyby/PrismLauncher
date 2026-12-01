@@ -350,7 +350,7 @@ public static class ComponentEndpoints
 
         return new ComponentView(
             component.GetId(),
-            component.GetVersion().Length != 0 ? component.GetVersion() : null,
+            component.GetVersion(),
             component.GetName(),
             component.Important,
             component.IsCustom(),

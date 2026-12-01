@@ -140,7 +140,7 @@ public static class SkinLibraryEndpoints
 
             var account = accounts[index];
             var variant = ParseVariant(request.Model) ?? (skin.Model == SkinModelKind.Slim ? "slim" : "classic");
-            var upload = SkinUpload.Make(account.AccessToken(), texture, variant, auth, http);
+            var upload = SkinUpload.Make(account.AccessToken() ?? "", texture, variant, auth, http);
             try
             {
                 await upload.SendAsync();

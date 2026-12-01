@@ -49,7 +49,7 @@ public static class LocalResourceUpdateTask
         if (oldMetadata is { IsValid: true })
         {
             previous = (oldMetadata.Name, oldMetadata.Filename);
-            if (target.Slug.Length == 0)
+            if (target.Slug is not { Length: > 0 })
             {
                 target.Slug = oldMetadata.Slug;
             }

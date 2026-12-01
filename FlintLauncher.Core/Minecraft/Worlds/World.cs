@@ -112,17 +112,18 @@ public sealed class World
 
     /// <summary>
     /// For zip worlds: the path prefix inside the archive that holds the world
-    /// (everything before "level.dat" of the first matching entry), e.g. "world/".
+    /// (everything before "level.dat" of the first matching entry), e.g. "world/";
+    /// null for folder worlds.
     /// </summary>
-    public string ContainerOffsetPath { get; private set; } = "";
+    public string? ContainerOffsetPath { get; private set; }
 
     public string FolderName { get; private set; } = "";
 
     /// <summary>The human readable name (level.dat Data.LevelName); falls back to FolderName.</summary>
     public string Name { get; private set; } = "";
 
-    /// <summary>Path of the world's icon.png; empty when there is none.</summary>
-    public string IconFile { get; private set; } = "";
+    /// <summary>Path of the world's icon.png; null when there is none.</summary>
+    public string? IconFile { get; private set; }
 
     public DateTimeOffset LevelDatTime { get; private set; }
 
@@ -149,12 +150,11 @@ public sealed class World
         var full = Path.GetFullPath(file);
         ContainerPath = full;
         FolderName = Path.GetFileName(full.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
-        ContainerOffsetPath = "";
+        ContainerOffsetPath = null;
         _metadataLoaded = false;
-        IconFile = "";
+        IconFile = null;
         if (File.Exists(full) && Path.GetExtension(full) == ".zip")
         {
-            IconFile = "";
             IsValid = true;
         }
         else if (Directory.Exists(full))
@@ -196,15 +196,15 @@ public sealed class World
     /// <summary>Port of World::resetIcon: remove the icon file, if any.</summary>
     public bool ResetIcon()
     {
-        if (IconFile.Length == 0)
+        if (IconFile is not { } iconFile)
         {
             return false;
         }
 
         try
         {
-            File.Delete(IconFile);
-            IconFile = "";
+            File.Delete(iconFile);
+            IconFile = null;
             return true;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
@@ -314,7 +314,7 @@ public sealed class World
         {
             // NOTE: upstream World.cpp writes `ok = !extractSubDir(...)`, which
             // inverts the result; this port uses the intended semantics.
-            ok = ZipExtraction.TryExtractSubDir(new AbsolutePath(ContainerPath), ContainerOffsetPath, finalPath.Value);
+            ok = ZipExtraction.TryExtractSubDir(new AbsolutePath(ContainerPath), ContainerOffsetPath ?? "", finalPath.Value);
         }
         else if (Directory.Exists(ContainerPath))
         {

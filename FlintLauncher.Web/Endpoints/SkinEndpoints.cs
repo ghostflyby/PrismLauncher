@@ -43,7 +43,7 @@ public static class SkinEndpoints
             // the profile skin data the login flow stored on the account
             // (AccountData::MinecraftProfile::skin)
             var skin = account.AccountData.MinecraftProfile.SkinField;
-            return Results.Ok(new AccountSkinView(skin.Url, skin.Variant));
+            return Results.Ok(new AccountSkinView(skin.Url ?? "", skin.Variant ?? ""));
         }).Produces<AccountSkinView>();
 
         // ------------------------------------------------- accounts/{id}/skin (upload)
@@ -76,7 +76,7 @@ public static class SkinEndpoints
 
             using var body = new MemoryStream();
             await file.CopyToAsync(body);
-            var upload = SkinUpload.Make(account.AccessToken(), body.ToArray(), model, auth, http);
+            var upload = SkinUpload.Make(account.AccessToken() ?? "", body.ToArray(), model, auth, http);
             try
             {
                 await upload.SendAsync();
@@ -100,7 +100,7 @@ public static class SkinEndpoints
 
             try
             {
-                await SkinDelete.DeleteAsync(account.AccessToken(), auth);
+                await SkinDelete.DeleteAsync(account.AccessToken() ?? "", auth);
             }
             catch (MojangApiException e)
             {
@@ -131,7 +131,7 @@ public static class SkinEndpoints
 
             try
             {
-                await CapeChange.ChangeAsync(account.AccessToken(), capeId, auth);
+                await CapeChange.ChangeAsync(account.AccessToken() ?? "", capeId, auth);
             }
             catch (MojangApiException e)
             {
@@ -154,7 +154,7 @@ public static class SkinEndpoints
 
             try
             {
-                await CapeChange.ChangeAsync(account.AccessToken(), "", auth);
+                await CapeChange.ChangeAsync(account.AccessToken() ?? "", "", auth);
             }
             catch (MojangApiException e)
             {

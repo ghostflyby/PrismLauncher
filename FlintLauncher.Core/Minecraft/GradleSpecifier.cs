@@ -47,7 +47,7 @@ public readonly struct GradleSpecifier : IEquatable<GradleSpecifier>
 
     public GradleSpecifier()
     {
-        // default constructed: not valid, everything empty
+        // default constructed: not valid, everything null
     }
 
     public GradleSpecifier(string? value)
@@ -63,7 +63,7 @@ public readonly struct GradleSpecifier : IEquatable<GradleSpecifier>
         GroupId = match.Groups[1].Value;
         ArtifactId = match.Groups[2].Value;
         Version = match.Groups[3].Value;
-        Classifier = match.Groups[4].Success ? match.Groups[4].Value : "";
+        Classifier = match.Groups[4].Success ? match.Groups[4].Value : null;
         // match.lastCapturedIndex() >= 5: the extension group participated
         if (match.Groups[5].Success)
         {
@@ -71,16 +71,20 @@ public readonly struct GradleSpecifier : IEquatable<GradleSpecifier>
         }
     }
 
-    /// <summary>The raw unparsable input, returned by <see cref="Serialize"/> for invalid specifiers.</summary>
-    public string InvalidValue { get; private init; } = "";
+    /// <summary>The raw unparsable input of an invalid specifier, returned by
+    /// <see cref="Serialize"/>; null when the specifier is valid (the default struct is
+    /// invalid with everything null).</summary>
+    public string? InvalidValue { get; private init; }
 
-    public string GroupId { get; private init; } = "";
+    /// <summary>The coordinate parts; null unless the specifier is valid.</summary>
+    public string? GroupId { get; private init; }
 
-    public string ArtifactId { get; private init; } = "";
+    public string? ArtifactId { get; private init; }
 
-    public string Version { get; private init; } = "";
+    public string? Version { get; private init; }
 
-    public string Classifier { get; private init; } = "";
+    /// <summary>the ":classifier" part; null when the valid specifier carries none.</summary>
+    public string? Classifier { get; private init; }
 
     /// <summary>Present only when the "@extension" part was given (std::optional&lt;QString&gt; upstream).</summary>
     public string? Extension { get; private init; }
@@ -105,11 +109,11 @@ public readonly struct GradleSpecifier : IEquatable<GradleSpecifier>
     {
         if (!IsValid)
         {
-            return InvalidValue;
+            return InvalidValue ?? "";
         }
 
         var retval = GroupId + ":" + ArtifactId + ":" + Version;
-        if (Classifier.Length != 0)
+        if (Classifier is { Length: > 0 })
         {
             retval += ":" + Classifier;
         }
@@ -127,7 +131,7 @@ public readonly struct GradleSpecifier : IEquatable<GradleSpecifier>
     private readonly string BuildFileName()
     {
         var filename = ArtifactId + '-' + Version;
-        if (Classifier.Length != 0)
+        if (Classifier is { Length: > 0 })
         {
             filename += "-" + Classifier;
         }
@@ -137,16 +141,18 @@ public readonly struct GradleSpecifier : IEquatable<GradleSpecifier>
     }
 
     /// <summary>Port of toPath(); returns null for invalid specifiers (QString() upstream).</summary>
-    public readonly string? ToPath(string filenameOverride = "")
+    public readonly string? ToPath(string? filenameOverride = "")
     {
-        if (!IsValid)
+        if (!IsValid || GroupId is not { } groupId || ArtifactId is not { } artifactId || Version is not { } version)
         {
             return null;
         }
 
-        var filename = filenameOverride.Length == 0 ? BuildFileName() : filenameOverride;
-        var path = GroupId.Replace('.', '/');
-        path += '/' + ArtifactId + '/' + Version + '/' + filename;
+        var filename = filenameOverride is { Length: > 0 } overrideName
+            ? overrideName
+            : BuildFileName();
+        var path = groupId.Replace('.', '/');
+        path += '/' + artifactId + '/' + version + '/' + filename;
         return path;
     }
 

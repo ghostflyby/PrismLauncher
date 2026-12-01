@@ -23,8 +23,8 @@ public sealed class VanillaCreationTask : InstanceTask
 {
     private readonly string _version;
     private readonly bool _usingLoader;
-    private readonly string _loader = "";
-    private readonly string _loaderVersion = "";
+    private readonly string? _loader;
+    private readonly string? _loaderVersion;
 
     public VanillaCreationTask(string version)
     {
@@ -58,11 +58,11 @@ public sealed class VanillaCreationTask : InstanceTask
             await components.SetComponentVersion("net.minecraft", _version, important: true, cancellationToken);
             if (_usingLoader)
             {
-                await components.SetComponentVersion(_loader, _loaderVersion);
+                await components.SetComponentVersion(_loader ?? "", _loaderVersion ?? "");
             }
 
             instance.SetName(Name());
-            instance.SetIconKey(Icon);
+            instance.SetIconKey(Icon ?? "");
 
             components.SaveNow();
         }

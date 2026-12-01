@@ -30,6 +30,6 @@ public sealed class PasteClientOptions
 {
     public PasteType Type { get; set; } = PasteType.Mclogs;
 
-    /// <summary>The provider base; "" selects the provider's default base.</summary>
-    public string BaseUrl { get; set; } = "";
+    /// <summary>The provider base; null selects the provider's default base.</summary>
+    public string? BaseUrl { get; set; }
 }

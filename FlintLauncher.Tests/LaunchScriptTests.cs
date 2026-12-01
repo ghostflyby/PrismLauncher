@@ -145,7 +145,7 @@ public class LaunchScriptTests
             "--gameDir", instance.GameRoot.Value,
             "--assetsDir", instance.AssetsRoot.Value,
             "--assetIndex", "5",
-            "--uuid", session.Uuid,
+            "--uuid", session.Uuid!,
             "--accessToken", "0",
             "--userType", "offline",
             "--userProperties", "{}",
@@ -193,9 +193,9 @@ public class LaunchScriptTests
         // MinecraftInstance::createCensorFilterFromSession shape
         var filter = new SortedDictionary<string, string>(StringComparer.Ordinal)
         {
-            [session.Session] = "<SESSION ID>", // "-" is filtered upstream; offline session is "-"
-            ["0"] = "<ACCESS TOKEN>",           // "0" would be filtered upstream
-            [session.Uuid] = "<PROFILE ID>",
+            [session.Session!] = "<SESSION ID>", // "-" is filtered upstream; offline session is "-"
+            ["0"] = "<ACCESS TOKEN>",            // "0" would be filtered upstream
+            [session.Uuid!] = "<PROFILE ID>",
             ["super-secret-token"] = "<ACCESS TOKEN>",
         };
         task.SetCensorFilter(filter);

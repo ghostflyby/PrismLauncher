@@ -39,9 +39,9 @@ public sealed record MigrationDecisionRecord
     /// legacy markers.</summary>
     public required string At { get; init; }
 
-    /// <summary>The import mode of an `imported` decision: "cow" | "move" | "copy"; empty
+    /// <summary>The import mode of an `imported` decision: "cow" | "move" | "copy"; null
     /// for `declined` (nothing was imported).</summary>
-    public string Mode { get; init; } = "";
+    public string? Mode { get; init; }
 
     /// <summary>Instance count observed for the import (planned basis — the planned figure
     /// is the reproducible one).</summary>

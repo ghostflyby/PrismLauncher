@@ -17,9 +17,20 @@ public class FlameResourceClassificationTests
     private static FlameFile ManifestFile(string fileName, ResourceType declared)
     {
         var file = new FlameFile { ProjectId = 1, FileId = 2 };
-        file.Pack.AddonId = "1";
-        file.Pack.ResourceType = declared;
-        file.Version = new IndexedVersion { FileName = fileName };
+        file.Pack = new IndexedPack
+        {
+            AddonId = "1",
+            Name = "Test Mod",
+            ResourceType = declared,
+        };
+        file.Version = new IndexedVersion
+        {
+            AddonId = "1",
+            FileId = "2",
+            Version = "1.0",
+            Date = "2024-01-01T00:00:00Z",
+            FileName = fileName,
+        };
         return file;
     }
 

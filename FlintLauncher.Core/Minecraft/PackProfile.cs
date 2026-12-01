@@ -399,8 +399,8 @@ public sealed class PackProfile(IPackProfileEnv env, Index? metadataIndex = null
         return requires.Select(require => new RequireOutJson
         {
             Uid = require.Uid,
-            EqualsVersion = require.EqualsVersion.Length != 0 ? require.EqualsVersion : null,
-            Suggests = require.Suggests.Length != 0 ? require.Suggests : null,
+            EqualsVersion = require.EqualsVersion,
+            Suggests = require.Suggests,
         }).ToList();
     }
 
@@ -410,13 +410,13 @@ public sealed class PackProfile(IPackProfileEnv env, Index? metadataIndex = null
         {
             // critical
             Uid = component.Uid,
-            Version = component.Version.Length != 0 ? component.Version : null,
+            Version = component.Version is { Length: > 0 } version ? version : null,
             DependencyOnly = component.DependencyOnly ? true : null,
             Important = component.Important ? true : null,
             Disabled = component.Disabled ? true : null,
             // cached
-            CachedVersion = component.CachedVersion.Length != 0 ? component.CachedVersion : null,
-            CachedName = component.CachedName.Length != 0 ? component.CachedName : null,
+            CachedVersion = component.CachedVersion is { Length: > 0 } cachedVersion ? cachedVersion : null,
+            CachedName = component.CachedName is { Length: > 0 } cachedName ? cachedName : null,
             CachedRequires = RequiresToWire(component.CachedRequires),
             CachedConflicts = RequiresToWire(component.CachedConflicts),
             CachedVolatile = component.CachedVolatile ? true : null,
@@ -473,13 +473,13 @@ public sealed class PackProfile(IPackProfileEnv env, Index? metadataIndex = null
         var component = new Component(parent,
             (wire ?? throw new JsonException("Component must be an object.")).Uid)
         {
-            Version = wire.Version,
+            Version = wire.Version is { Length: > 0 } version ? version : null,
             DependencyOnly = wire.DependencyOnly,
             Important = wire.Important,
             // cached
             // TODO upstream @RESILIENCE: ignore invalid values/structure here?
-            CachedVersion = wire.CachedVersion,
-            CachedName = wire.CachedName,
+            CachedVersion = wire.CachedVersion is { Length: > 0 } cachedVersion ? cachedVersion : null,
+            CachedName = wire.CachedName is { Length: > 0 } cachedName ? cachedName : null,
         };
 
         MetaJsonFormat.ParseRequires(wire.CachedRequires, component.CachedRequires, "cachedRequires");
@@ -783,7 +783,7 @@ public sealed class PackProfile(IPackProfileEnv env, Index? metadataIndex = null
                 continue;
             }
 
-            AppendComponent(new Component(this, versionFile.Uid, versionFile));
+            AppendComponent(new Component(this, versionFile.Uid ?? "", versionFile));
         }
 
         ScheduleSave();
@@ -823,7 +823,7 @@ public sealed class PackProfile(IPackProfileEnv env, Index? metadataIndex = null
             return false;
         }
 
-        AppendComponent(new Component(this, f.Uid, f));
+        AppendComponent(new Component(this, f.Uid ?? "", f));
         ScheduleSave();
         InvalidateLaunchProfile();
         return true;
@@ -919,7 +919,7 @@ public sealed class PackProfile(IPackProfileEnv env, Index? metadataIndex = null
                 return false;
             }
 
-            AppendComponent(new Component(this, f.Uid, f));
+            AppendComponent(new Component(this, f.Uid ?? "", f));
         }
 
         ScheduleSave();
@@ -943,7 +943,7 @@ public sealed class PackProfile(IPackProfileEnv env, Index? metadataIndex = null
 
         var specifier = new GradleSpecifier("custom:customjar:1");
         var targetFilename = specifier.GetFileName() ?? "";
-        var targetId = specifier.ArtifactId;
+        var targetId = specifier.ArtifactId ?? "";
         var targetName = CompleteBaseName(filepath.Value) + " (custom jar)";
         var finalPath = libDir / targetFilename;
 
@@ -979,7 +979,7 @@ public sealed class PackProfile(IPackProfileEnv env, Index? metadataIndex = null
             return false;
         }
 
-        AppendComponent(new Component(this, f.Uid, f));
+        AppendComponent(new Component(this, targetId, f));
 
         ScheduleSave();
         InvalidateLaunchProfile();
@@ -1023,7 +1023,7 @@ public sealed class PackProfile(IPackProfileEnv env, Index? metadataIndex = null
                 Hint = "local",
             };
 
-            versionFile.Agents.Add(new Agent(agent, ""));
+            versionFile.Agents.Add(new Agent(agent, null));
             versionFile.Name = targetName;
             versionFile.Uid = targetId;
 
@@ -1038,7 +1038,7 @@ public sealed class PackProfile(IPackProfileEnv env, Index? metadataIndex = null
                 return false;
             }
 
-            AppendComponent(new Component(this, versionFile.Uid, versionFile));
+            AppendComponent(new Component(this, versionFile.Uid ?? "", versionFile));
         }
 
         ScheduleSave();
@@ -1120,7 +1120,7 @@ public sealed class PackProfile(IPackProfileEnv env, Index? metadataIndex = null
 
     public string GetComponentVersion(string uid)
     {
-        return _componentIndex.TryGetValue(uid, out var component) ? component.GetVersion() : "";
+        return _componentIndex.TryGetValue(uid, out var component) ? component.GetVersion() ?? "" : "";
     }
 
     // ---------------------------------------------------------------- mod loaders

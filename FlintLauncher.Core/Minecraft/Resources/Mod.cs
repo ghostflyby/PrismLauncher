@@ -77,8 +77,8 @@ public class Mod : Resource
                 return base.Compare(other, type);
             case SortType.Version:
             {
-                var thisVer = new McVersion(Version);
-                var otherVer = new McVersion(castOther.Version);
+                var thisVer = new McVersion(Version ?? "");
+                var otherVer = new McVersion(castOther.Version ?? "");
                 if (thisVer > otherVer)
                 {
                     return 1;
@@ -200,7 +200,7 @@ public class Mod : Resource
 
     public override bool ApplyFilter(Regex filter)
     {
-        if (filter.IsMatch(Description()))
+        if (Description() is { } description && filter.IsMatch(description))
         {
             return true;
         }
@@ -217,12 +217,12 @@ public class Mod : Resource
     }
 
     /// <summary>Port of Mod::name (details name falling back to the file-derived name).</summary>
-    public override string Name => Details.Name.Length != 0 ? Details.Name : base.Name;
+    public override string Name => Details.Name is { Length: > 0 } detailsName ? detailsName : base.Name;
 
     public string ModId()
     {
         var dModId = Details.ModId;
-        if (dModId.Length != 0)
+        if (dModId is { Length: > 0 })
         {
             return dModId;
         }
@@ -230,17 +230,17 @@ public class Mod : Resource
         return Name;
     }
 
-    public string Version => Details.Version;
+    public string? Version => Details.Version;
 
-    public override string Homepage() => Details.Homeurl;
+    public override string? Homepage() => Details.Homeurl;
 
-    public string Description() => Details.Description;
+    public string? Description() => Details.Description;
 
     public List<string> Authors() => Details.Authors;
 
     public List<ModLicense> Licenses() => Details.Licenses;
 
-    public string IssueTracker() => Details.IssueTracker;
+    public string? IssueTracker() => Details.IssueTracker;
 
     /// <summary>Without the metadata layer this returns the same empty default as the C++.</summary>
     public string Loaders() => "";
@@ -256,9 +256,9 @@ public class Mod : Resource
     public string ReleaseType() => "Unknown";
 
     /// <summary>Internal path to the mod's icon file.</summary>
-    public string IconPath => _localDetails.IconFile;
+    public string? IconPath => _localDetails.IconFile;
 
-    public override bool Valid => _localDetails.ModId.Length != 0;
+    public override bool Valid => _localDetails.ModId is { Length: > 0 };
 
     public List<string> Dependencies() => Details.Dependencies;
 

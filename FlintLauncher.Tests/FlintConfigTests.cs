@@ -26,7 +26,7 @@ public class FlintConfigTests
     {
         // Upstream's key is issued specifically to Prism Launcher and must not be reused
         // by derivative works (upstream CMakeLists.txt comment). Users supply their own.
-        Assert.Equal(string.Empty, FlintConfig.Default.FlameApiKey);
+        Assert.Null(FlintConfig.Default.FlameApiKey);
     }
 
     [Fact]

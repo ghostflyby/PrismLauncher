@@ -53,8 +53,8 @@ public sealed class PasteUpload
         _http = http;
     }
 
-    /// <summary>Port of pasteLink().</summary>
-    public string PasteLink { get; private set; } = "";
+    /// <summary>Port of pasteLink(); null until an upload produced it.</summary>
+    public string? PasteLink { get; private set; }
 
     /// <summary>The resolved request URL (m_url): base + provider endpoint path.</summary>
     public string EndpointUrl => _query.Url;

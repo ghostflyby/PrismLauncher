@@ -34,32 +34,32 @@ public class VersionFile : ProblemContainer
     /// Prism Launcher: order hint for this version file if no explicit order is set
     public int Order { get; set; }
 
-    /// Prism Launcher: human readable name of this package
-    public string Name { get; set; } = "";
+    /// Prism Launcher: human readable name of this package; null until a format carried it
+    public string? Name { get; set; }
 
-    /// Prism Launcher: package ID of this package
-    public string Uid { get; set; } = "";
+    /// Prism Launcher: package ID of this package; null until a loader assigns it
+    public string? Uid { get; set; }
 
-    /// Prism Launcher: version of this package
-    public string Version { get; set; } = "";
+    /// Prism Launcher: version of this package; null until a format carried it
+    public string? Version { get; set; }
 
     /// Prism Launcher: DEPRECATED dependency on a Minecraft version
-    public string DependsOnMinecraftVersion { get; set; } = "";
+    public string? DependsOnMinecraftVersion { get; set; }
 
     /// Mojang: DEPRECATED used to version the Mojang version format
     public int MinimumLauncherVersion { get; set; } = -1;
 
     /// Mojang: DEPRECATED version of Minecraft this is
-    public string MinecraftVersion { get; set; } = "";
+    public string? MinecraftVersion { get; set; }
 
     /// Mojang: class to launch Minecraft with
-    public string MainClass { get; set; } = "";
+    public string? MainClass { get; set; }
 
     /// Prism Launcher: class to launch legacy Minecraft with (embed in a custom window)
-    public string AppletClass { get; set; } = "";
+    public string? AppletClass { get; set; }
 
     /// Mojang: Minecraft launch arguments (may contain placeholders for variable substitution)
-    public string MinecraftArguments { get; set; } = "";
+    public string? MinecraftArguments { get; set; }
 
     /// Prism Launcher: Additional JVM launch arguments
     public List<string> AddnJvmArguments { get; } = [];
@@ -68,10 +68,10 @@ public class VersionFile : ProblemContainer
     public List<int> CompatibleJavaMajors { get; } = [];
 
     /// Mojang: the name of recommended java version
-    public string CompatibleJavaName { get; set; } = "";
+    public string? CompatibleJavaName { get; set; }
 
     /// Mojang: type of the Minecraft version
-    public string Type { get; set; } = "";
+    public string? Type { get; set; }
 
     /// Mojang: the time this version was actually released by Mojang (null = invalid QDateTime)
     public DateTimeOffset? ReleaseTime { get; set; }
@@ -80,7 +80,7 @@ public class VersionFile : ProblemContainer
     public DateTimeOffset? UpdateTime { get; set; }
 
     /// Mojang: DEPRECATED asset group to be used with Minecraft
-    public string Assets { get; set; } = "";
+    public string? Assets { get; set; }
 
     /// Prism Launcher: list of tweaker mod arguments for launchwrapper
     public List<string> AddTweakers { get; } = [];
@@ -129,7 +129,7 @@ public class VersionFile : ProblemContainer
     // Mojang: extended asset index download information
     public MojangAssetIndexInfo? MojangAssetIndex { get; set; }
 
-    private static bool IsMinecraftVersion(string uid)
+    private static bool IsMinecraftVersion(string? uid)
     {
         return uid == "net.minecraft";
     }

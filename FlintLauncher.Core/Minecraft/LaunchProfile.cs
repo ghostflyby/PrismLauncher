@@ -30,10 +30,11 @@ namespace FlintLauncher.Core.Minecraft;
 
 public class LaunchProfile : ProblemProvider
 {
-    private string _minecraftVersion = "";
+    /// <summary>Merged-string members are null until a patch provided a value.</summary>
+    private string? _minecraftVersion;
 
     /// Release type - "release" or "snapshot"
-    private string _minecraftVersionType = "";
+    private string? _minecraftVersionType;
 
     /// Assets type - "legacy" or a version ID
     private MojangAssetIndexInfo? _minecraftAssets;
@@ -44,7 +45,7 @@ public class LaunchProfile : ProblemProvider
      * ex: "--username ${auth_player_name} --session ${auth_session}
      *      --version ${version_name} --gameDir ${game_directory} --assetsDir ${game_assets}"
      */
-    private string _minecraftArguments = "";
+    private string? _minecraftArguments;
 
     /**
      * Additional arguments to pass to the JVM in addition to those the user has configured,
@@ -56,10 +57,10 @@ public class LaunchProfile : ProblemProvider
     private List<string> _tweakers = [];
 
     /// The main class to load first
-    private string _mainClass = "";
+    private string? _mainClass;
 
     /// The applet class, for some very old minecraft releases
-    private string _appletClass = "";
+    private string? _appletClass;
 
     /// the list of libraries
     private readonly List<Library> _libraries = [];
@@ -88,21 +89,21 @@ public class LaunchProfile : ProblemProvider
     /// compatible java major versions
     private readonly List<int> _compatibleJavaMajors = [];
 
-    private string _compatibleJavaName = "";
+    private string? _compatibleJavaName;
 
     private ProblemSeverity _problemSeverity = ProblemSeverity.None;
 
     /// <summary>clear the profile</summary>
     public void Clear()
     {
-        _minecraftVersion = "";
-        _minecraftVersionType = "";
+        _minecraftVersion = null;
+        _minecraftVersionType = null;
         _minecraftAssets = null;
-        _minecraftArguments = "";
+        _minecraftArguments = null;
         _addnJvmArguments.Clear();
         _tweakers.Clear();
-        _mainClass = "";
-        _appletClass = "";
+        _mainClass = null;
+        _appletClass = null;
         _libraries.Clear();
         _mavenFiles.Clear();
         _agents.Clear();
@@ -114,9 +115,9 @@ public class LaunchProfile : ProblemProvider
         _problemSeverity = ProblemSeverity.None;
     }
 
-    private static void ApplyString(string from, ref string to)
+    private static void ApplyString(string? from, ref string? to)
     {
-        if (from.Length == 0)
+        if (string.IsNullOrEmpty(from))
         {
             return;
         }
@@ -126,17 +127,17 @@ public class LaunchProfile : ProblemProvider
 
     // ------------------------------------------------------------- application of patches
 
-    public void ApplyMinecraftVersion(string id) => ApplyString(id, ref _minecraftVersion);
+    public void ApplyMinecraftVersion(string? id) => ApplyString(id, ref _minecraftVersion);
 
-    public void ApplyAppletClass(string appletClass) => ApplyString(appletClass, ref _appletClass);
+    public void ApplyAppletClass(string? appletClass) => ApplyString(appletClass, ref _appletClass);
 
-    public void ApplyMainClass(string mainClass) => ApplyString(mainClass, ref _mainClass);
+    public void ApplyMainClass(string? mainClass) => ApplyString(mainClass, ref _mainClass);
 
-    public void ApplyMinecraftArguments(string minecraftArguments) => ApplyString(minecraftArguments, ref _minecraftArguments);
+    public void ApplyMinecraftArguments(string? minecraftArguments) => ApplyString(minecraftArguments, ref _minecraftArguments);
 
     public void ApplyAddnJvmArguments(IReadOnlyList<string> addnJvmArguments) => _addnJvmArguments.AddRange(addnJvmArguments);
 
-    public void ApplyMinecraftVersionType(string type) => ApplyString(type, ref _minecraftVersionType);
+    public void ApplyMinecraftVersionType(string? type) => ApplyString(type, ref _minecraftVersionType);
 
     public void ApplyMinecraftAssets(MojangAssetIndexInfo? assets)
     {
@@ -209,7 +210,7 @@ public class LaunchProfile : ProblemProvider
 
             var existingLibrary = _mods[index];
             // if we are higher it means we should update
-            if (new McVersion(mod.Version()) > new McVersion(existingLibrary.Version()))
+            if (new McVersion(mod.Version() ?? "") > new McVersion(existingLibrary.Version() ?? ""))
             {
                 _mods[index] = modCopy;
             }
@@ -218,9 +219,9 @@ public class LaunchProfile : ProblemProvider
 
     public void ApplyCompatibleJavaMajors(IReadOnlyList<int> javaMajor) => _compatibleJavaMajors.AddRange(javaMajor);
 
-    public void ApplyCompatibleJavaName(string javaName)
+    public void ApplyCompatibleJavaName(string? javaName)
     {
-        if (javaName.Length != 0)
+        if (javaName is { Length: > 0 })
         {
             _compatibleJavaName = javaName;
         }
@@ -248,7 +249,7 @@ public class LaunchProfile : ProblemProvider
 
         var existingLibrary = list[index];
         // if we are higher it means we should update
-        if (new McVersion(library.Version()) > new McVersion(existingLibrary.Version()))
+        if (new McVersion(library.Version() ?? "") > new McVersion(existingLibrary.Version() ?? ""))
         {
             list[index] = libraryCopy;
         }
@@ -304,13 +305,13 @@ public class LaunchProfile : ProblemProvider
 
     // ---------------------------------------------------------------- getters
 
-    public string GetMinecraftVersion() => _minecraftVersion;
+    public string? GetMinecraftVersion() => _minecraftVersion;
 
-    public string GetMainClass() => _mainClass;
+    public string? GetMainClass() => _mainClass;
 
-    public string GetAppletClass() => _appletClass;
+    public string? GetAppletClass() => _appletClass;
 
-    public string GetMinecraftVersionType() => _minecraftVersionType;
+    public string? GetMinecraftVersionType() => _minecraftVersionType;
 
     public MojangAssetIndexInfo GetMinecraftAssets()
     {
@@ -322,7 +323,7 @@ public class LaunchProfile : ProblemProvider
         return _minecraftAssets;
     }
 
-    public string GetMinecraftArguments() => _minecraftArguments;
+    public string? GetMinecraftArguments() => _minecraftArguments;
 
     public IReadOnlyList<string> GetAddnJvmArguments() => _addnJvmArguments;
 
@@ -342,7 +343,7 @@ public class LaunchProfile : ProblemProvider
 
     public IReadOnlyList<int> GetCompatibleJavaMajors() => _compatibleJavaMajors;
 
-    public string GetCompatibleJavaName() => _compatibleJavaName;
+    public string? GetCompatibleJavaName() => _compatibleJavaName;
 
     public Library? GetMainJar() => _mainJar;
 

@@ -47,27 +47,26 @@ public static class FlameMod
     // ------------------------------------------------------------------ pack loading
 
     /// <summary>Port of FlameMod::loadIndexedPack.</summary>
-    public static void LoadIndexedPack(IndexedPack pack, FlameProject dto)
+    public static IndexedPack LoadIndexedPack(FlameProject dto)
     {
-        pack.AddonId = Require(dto.Id, "id").ToString(CultureInfo.InvariantCulture);
-        pack.Provider = ResourceProvider.Flame;
-        pack.Name = Require(dto.Name, "name");
-        pack.Slug = Require(dto.Slug, "slug");
-        pack.WebsiteUrl = dto.Links?.WebsiteUrl ?? "";
-        pack.Description = dto.Summary ?? "";
-
         // a missing/junk logo reads as the empty-logo fallback chain (title/thumbnail/url)
         var logo = dto.Logo;
-        pack.LogoName = logo?.Title ?? "";
-        pack.LogoUrl = logo?.ThumbnailUrl ?? "";
-        if (pack.LogoUrl.Length == 0)
+        var pack = new IndexedPack
         {
-            pack.LogoUrl = logo?.Url ?? "";
-        }
+            AddonId = Require(dto.Id, "id").ToString(CultureInfo.InvariantCulture),
+            Provider = ResourceProvider.Flame,
+            Name = Require(dto.Name, "name"),
+            Slug = Require(dto.Slug, "slug"),
+            WebsiteUrl = dto.Links?.WebsiteUrl,
+            Description = dto.Summary,
+            LogoName = logo?.Title,
+            LogoUrl = logo?.ThumbnailUrl is { Length: > 0 } thumbnail ? thumbnail : logo?.Url,
+            ResourceType = GetResourceType(dto.ClassId ?? 0),
+            ExtraDataLoaded = false,
+        };
 
         if (dto.Authors is { Count: > 0 } authors)
         {
-            pack.Authors.Clear();
             foreach (var author in authors)
             {
                 // upstream requires both name and url; the port has no reader for the
@@ -78,9 +77,8 @@ public static class FlameMod
             }
         }
 
-        pack.ResourceType = GetResourceType(dto.ClassId ?? 0);
-        pack.ExtraDataLoaded = false;
         MapUrls(dto.Links, pack);
+        return pack;
     }
 
     /// <summary>Port of FlameMod::loadURLs.</summary>
@@ -100,22 +98,10 @@ public static class FlameMod
 
     // --------------------------------------------------------------- version loading
 
-    /// <summary>The typed version-list load: fills the pack from the {"data": [...]}
-    /// response (validated files, newest first). Returns false when the data member is
-    /// absent (the caller's "no data array" face).</summary>
-    public static bool LoadIndexedPackVersionsFromResponse(IndexedPack pack, FlameFileList doc)
-    {
-        if (doc.Data is null)
-        {
-            return false;
-        }
-
-        LoadIndexedPackVersions(pack, doc.Data);
-        return true;
-    }
-
-    /// <summary>Port of FlameMod::loadIndexedPackVersions (sorts by file date, newest first).</summary>
-    public static void LoadIndexedPackVersions(IndexedPack pack, List<FlameModFile>? files)
+    /// <summary>Port of FlameMod::loadIndexedPackVersions: loads and validates every file of
+    /// the {"data": [...]} response, newest first. The caller attaches the result to its
+    /// pack (an absent data member reads as no versions).</summary>
+    public static List<IndexedVersion> LoadIndexedPackVersions(string addonId, List<FlameModFile>? files)
     {
         var unsortedVersions = new List<IndexedVersion>();
         foreach (var versionIter in files ?? [])
@@ -128,7 +114,7 @@ public static class FlameMod
             var file = LoadIndexedPackVersion(versionIter);
             if (file.AddonId.Length == 0)
             {
-                file.AddonId = pack.AddonId;
+                file.AddonId = addonId;
             }
 
             if (file.FileId.Length != 0)
@@ -140,9 +126,7 @@ public static class FlameMod
 
         // dates are in RFC 3339 format
         unsortedVersions.Sort((a, b) => string.CompareOrdinal(b.Date, a.Date));
-        pack.Versions.Clear();
-        pack.Versions.AddRange(unsortedVersions);
-        pack.VersionsLoaded = true;
+        return unsortedVersions;
     }
 
     /// <summary>Port of FlameMod::loadIndexedPackVersion.</summary>
@@ -153,7 +137,22 @@ public static class FlameMod
             throw new JsonException("'gameVersions' is not an array");
         }
 
-        var file = new IndexedVersion();
+        var file = new IndexedVersion
+        {
+            AddonId = Require(dto.ModId, "modId").ToString(CultureInfo.InvariantCulture),
+            FileId = Require(dto.Id, "id").ToString(CultureInfo.InvariantCulture),
+            Date = Require(dto.FileDate, "fileDate"),
+            Version = Require(dto.DisplayName, "displayName"),
+            DownloadUrl = dto.DownloadUrl,
+            FileName = FileNaming.RemoveInvalidPathChars(Require(dto.FileName, "fileName")),
+            VersionType = Require(dto.ReleaseType, "releaseType") switch
+            {
+                1 => new IndexedVersionType(IndexedVersionTypeValue.Release),
+                2 => new IndexedVersionType(IndexedVersionTypeValue.Beta),
+                3 => new IndexedVersionType(IndexedVersionTypeValue.Alpha),
+                _ => IndexedVersionType.Invalid,
+            },
+        };
         foreach (var str in gameVersions)
         {
             if (str is null) continue;
@@ -203,21 +202,6 @@ public static class FlameMod
                 }
             }
         }
-
-        file.AddonId = Require(dto.ModId, "modId").ToString(CultureInfo.InvariantCulture);
-        file.FileId = Require(dto.Id, "id").ToString(CultureInfo.InvariantCulture);
-        file.Date = Require(dto.FileDate, "fileDate");
-        file.Version = Require(dto.DisplayName, "displayName");
-        file.DownloadUrl = dto.DownloadUrl;
-        file.FileName = FileNaming.RemoveInvalidPathChars(Require(dto.FileName, "fileName"));
-
-        file.VersionType = Require(dto.ReleaseType, "releaseType") switch
-        {
-            1 => new IndexedVersionType(IndexedVersionTypeValue.Release),
-            2 => new IndexedVersionType(IndexedVersionTypeValue.Beta),
-            3 => new IndexedVersionType(IndexedVersionTypeValue.Alpha),
-            _ => IndexedVersionType.Invalid,
-        };
 
         foreach (var hashEntry in dto.Hashes ?? [])
         {

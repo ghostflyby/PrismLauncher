@@ -271,7 +271,8 @@ public abstract class BaseInstance : INotifyPropertyChanged
     /// </summary>
     public string Id() => InstanceRoot.FileName;
 
-    public string Uuid { get; private set; } = "";
+    /// <summary>the instance uuid; null until generated.</summary>
+    public string? Uuid { get; private set; }
 
     public void RegenerateUuid()
     {

@@ -40,20 +40,20 @@ internal sealed record McModInfoObject
 internal sealed record McModEntryJson
 {
     [JsonPropertyName("modid")]
-    [JsonConverter(typeof(QtCoercingStringConverter))]
-    public string ModId { get; set; } = "";
+    [JsonConverter(typeof(QtCoercingNullableStringConverter))]
+    public string? ModId { get; set; }
 
-    [JsonConverter(typeof(QtCoercingStringConverter))]
-    public string Name { get; set; } = "";
+    [JsonConverter(typeof(QtCoercingNullableStringConverter))]
+    public string? Name { get; set; }
 
-    [JsonConverter(typeof(QtCoercingStringConverter))]
-    public string Version { get; set; } = "";
+    [JsonConverter(typeof(QtCoercingNullableStringConverter))]
+    public string? Version { get; set; }
 
-    [JsonConverter(typeof(QtCoercingStringConverter))]
-    public string Url { get; set; } = "";
+    [JsonConverter(typeof(QtCoercingNullableStringConverter))]
+    public string? Url { get; set; }
 
-    [JsonConverter(typeof(QtCoercingStringConverter))]
-    public string Description { get; set; } = "";
+    [JsonConverter(typeof(QtCoercingNullableStringConverter))]
+    public string? Description { get; set; }
 
     /// <summary>Presence-checked upstream (a present-but-junk logoFile sets IconFile "");
     /// the nullable-coercing read makes a wrong-kind value null and the mapper leaves the
@@ -510,27 +510,27 @@ internal sealed class TolerantQuiltDependsConverter : JsonConverter<List<QuiltDe
 
 internal sealed record LiteModJson
 {
-    [JsonConverter(typeof(QtCoercingStringConverter))]
-    public string Name { get; set; } = "";
+    [JsonConverter(typeof(QtCoercingNullableStringConverter))]
+    public string? Name { get; set; }
 
-    [JsonConverter(typeof(QtCoercingStringConverter))]
-    public string Version { get; set; } = "";
+    [JsonConverter(typeof(QtCoercingNullableStringConverter))]
+    public string? Version { get; set; }
 
-    [JsonConverter(typeof(QtCoercingStringConverter))]
-    public string Revision { get; set; } = "";
+    [JsonConverter(typeof(QtCoercingNullableStringConverter))]
+    public string? Revision { get; set; }
 
     [JsonPropertyName("mcversion")]
-    [JsonConverter(typeof(QtCoercingStringConverter))]
-    public string McVersion { get; set; } = "";
+    [JsonConverter(typeof(QtCoercingNullableStringConverter))]
+    public string? McVersion { get; set; }
 
-    [JsonConverter(typeof(QtCoercingStringConverter))]
-    public string Author { get; set; } = "";
+    [JsonConverter(typeof(QtCoercingNullableStringConverter))]
+    public string? Author { get; set; }
 
-    [JsonConverter(typeof(QtCoercingStringConverter))]
-    public string Description { get; set; } = "";
+    [JsonConverter(typeof(QtCoercingNullableStringConverter))]
+    public string? Description { get; set; }
 
-    [JsonConverter(typeof(QtCoercingStringConverter))]
-    public string Url { get; set; } = "";
+    [JsonConverter(typeof(QtCoercingNullableStringConverter))]
+    public string? Url { get; set; }
 }
 
 [JsonSourceGenerationOptions(RespectNullableAnnotations = true,

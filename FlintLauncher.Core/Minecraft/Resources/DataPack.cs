@@ -24,8 +24,8 @@ public class DataPack(FileInfo fileInfo) : Resource(fileInfo)
     private (int Major, int Minor) _minFormat;
     private (int Major, int Minor) _maxFormat;
 
-    /** The data pack's description, as defined in the pack.mcmeta file. */
-    private string _description = "";
+    /** The data pack's description, as defined in the pack.mcmeta file; null when it defines none. */
+    private string? _description;
 
     /* The pack image header info (port of the pixmap cache slot). */
     private PngImage _image;
@@ -35,8 +35,8 @@ public class DataPack(FileInfo fileInfo) : Resource(fileInfo)
     /// <summary>Gets the numerical ID of the pack format.</summary>
     public int PackFormat => _packFormat;
 
-    /// <summary>Gets the description of the data pack.</summary>
-    public string Description => _description;
+    /// <summary>Gets the description of the data pack; null when pack.mcmeta defines none.</summary>
+    public string? Description => _description;
 
     /// <summary>The pack image header info, when a valid pack.png has been processed.</summary>
     public PngImage Image => _image;
@@ -91,7 +91,7 @@ public class DataPack(FileInfo fileInfo) : Resource(fileInfo)
 
     public override bool ApplyFilter(Regex filter)
     {
-        if (filter.IsMatch(Description))
+        if (Description is { } description && filter.IsMatch(description))
         {
             return true;
         }

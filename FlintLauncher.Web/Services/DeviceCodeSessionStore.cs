@@ -27,13 +27,18 @@ public sealed class DeviceCodeSessionStore
         public required string DeviceId { get; init; }
         public required MinecraftAccount Account { get; init; }
         public required AuthFlow Flow { get; init; }
-        public string UserCode { get; set; } = "";
-        public string VerificationUri { get; set; } = "";
+
+        /// <summary>the device code once Microsoft issued it; null until then.</summary>
+        public string? UserCode { get; set; }
+
+        /// <summary>the verification URI once Microsoft issued it; null until then.</summary>
+        public string? VerificationUri { get; set; }
+
         public int ExpiresInSeconds { get; set; }
         public bool CodeIssued { get; set; }
 
-        /// <summary>The flow's failure reason once it settled without authenticating.</summary>
-        public string FailReason { get; set; } = "";
+        /// <summary>The flow's failure reason once it settled without authenticating; null while no failure occurred.</summary>
+        public string? FailReason { get; set; }
     }
 
     private readonly object _lock = new();
@@ -120,7 +125,7 @@ public sealed class DeviceCodeSessionStore
         {
             if (flow.TaskState == AccountTaskState.Succeeded)
             {
-                if (accounts.FindAccountByProfileId(session.Account.ProfileId()) == -1)
+                if (accounts.FindAccountByProfileId(session.Account.ProfileId() ?? "") == -1)
                 {
                     accounts.AddAccount(session.Account);
                 }
@@ -135,7 +140,7 @@ public sealed class DeviceCodeSessionStore
     }
 
     public static AccountView ToView(MinecraftAccount account) => new(
-        account.ProfileId(),
+        account.ProfileId() ?? "",
         account.ProfileName(),
         account.TypeString(),
         IsDefault: false);

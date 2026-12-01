@@ -156,7 +156,7 @@ public class InstanceCopyTests : IDisposable
         Assert.Equal("Source Copy", copy.Name());
         Assert.Equal("flint-icon", copy.IconKey());
         Assert.NotEqual(source.Uuid, copy.Uuid);
-        Assert.Equal(32, copy.Uuid.Length);
+        Assert.Equal(32, copy.Uuid!.Length);
         Assert.Equal("Copied", list.GetInstanceGroup("Source Copy"));
 
         // keepPlaytime=true: the copied playtime survives (the source's read-only cfg seed

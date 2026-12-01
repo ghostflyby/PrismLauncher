@@ -533,7 +533,8 @@ public sealed partial class AtLauncherPackInstallTask(
                 if (libSpecifier.MatchName(existingLib))
                 {
                     // If the pack specifies a newer version of the lib, use that!
-                    libExempt = new McVersion(libSpecifier.Version).CompareTo(new McVersion(existingLib.Version)) >= 0;
+                    libExempt = new McVersion(libSpecifier.Version ?? "")
+                        .CompareTo(new McVersion(existingLib.Version ?? "")) >= 0;
                 }
             }
 
@@ -626,9 +627,9 @@ public sealed partial class AtLauncherPackInstallTask(
             var componentData = ComponentDataFor(componentUid);
             if (componentData is not null)
             {
-                if (componentData.MainClass.Length != 0)
+                if (componentData.MainClass is { Length: > 0 } componentMainClass)
                 {
-                    mainClasses.Add(componentData.MainClass);
+                    mainClasses.Add(componentMainClass);
                 }
 
                 tweakers.AddRange(componentData.AddTweakers);
@@ -662,7 +663,7 @@ public sealed partial class AtLauncherPackInstallTask(
             previous = arg;
         }
 
-        if (f.MainClass.Length == 0 && f.AddTweakers.Count == 0)
+        if (f.MainClass is null && f.AddTweakers.Count == 0)
         {
             return true;
         }
@@ -795,8 +796,6 @@ public sealed partial class AtLauncherPackInstallTask(
                     {
                         Name = mod.File,
                         WebsiteUrl = mod.Url,
-                        Matched = false,
-                        LocalPath = "",
                     }));
                     continue;
                 }
@@ -1131,7 +1130,7 @@ public sealed partial class AtLauncherPackInstallTask(
             components.SaveNow();
 
             instance.SetName(Name());
-            instance.SetIconKey(Icon);
+            instance.SetIconKey(Icon ?? "");
             instance.SetManagedPack("atlauncher", PackSafeName, PackName, VersionName, VersionName);
 
             _jarMods.Clear();

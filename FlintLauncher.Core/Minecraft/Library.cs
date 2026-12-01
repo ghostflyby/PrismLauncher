@@ -33,6 +33,7 @@
 //  - This checkout has no ".pack.xz" handling in Library::getDownloads (older MultiMC branches
 //    rewrote forge URLs to .pack.xz); nothing to port there.
 
+using System.Diagnostics.CodeAnalysis;
 using System.Security.Cryptography;
 using FlintLauncher.Core.IO;
 using FlintLauncher.Core.Net;
@@ -43,28 +44,28 @@ namespace FlintLauncher.Core.Minecraft;
 public class Library
 {
     /// the basic gradle dependency specifier.
-    public GradleSpecifier Name { get; set; } = new();
+    public required GradleSpecifier Name { get; set; }
 
-    /// DEPRECATED URL prefix of the maven repo where the file can be downloaded
-    public string RepositoryUrl { get; set; } = "";
+    /// DEPRECATED URL prefix of the maven repo where the file can be downloaded; null when the format did not carry it
+    public string? RepositoryUrl { get; set; }
 
     /// DEPRECATED: Prism Launcher-specific absolute URL. takes precedence over the implicit maven repo URL, if defined
-    public string AbsoluteUrl { get; set; } = "";
+    public string? AbsoluteUrl { get; set; }
 
     /// Prism Launcher extension - filename override
-    public string FilenameOverride { get; set; } = "";
+    public string? FilenameOverride { get; set; }
 
     /// DEPRECATED Prism Launcher extension - display name
-    public string DisplayNameValue { get; set; } = "";
+    public string? DisplayNameValue { get; set; }
 
     /// Prism Launcher-specific type hint - modifies how the library is treated
-    public string Hint { get; set; } = "";
+    public string? Hint { get; set; }
 
     /**
      * storage - by default the local libraries folder in Prism Launcher, but could be elsewhere
      * Prism Launcher specific, because of FTB.
      */
-    public string StoragePrefixValue { get; init; } = "";
+    public string? StoragePrefixValue { get; init; }
 
     /// true if the library had an extract/excludes section (even empty)
     public bool HasExcludes { get; set; }
@@ -86,6 +87,7 @@ public class Library
 
     public Library() { }
 
+    [SetsRequiredMembers]
     public Library(string name)
     {
         Name = new GradleSpecifier(name);
@@ -127,10 +129,10 @@ public class Library
     public string ArtifactPrefix() => Name.ArtifactPrefix();
 
     /// <summary>get the artifact ID</summary>
-    public string ArtifactId() => Name.ArtifactId;
+    public string? ArtifactId() => Name.ArtifactId;
 
     /// <summary>get the artifact version</summary>
-    public string Version() => Name.Version;
+    public string? Version() => Name.Version;
 
     /// <summary>Returns true if the library is native</summary>
     public bool IsNative() => NativeClassifiers.Count != 0;
@@ -290,7 +292,7 @@ public class Library
             }
         }
 
-        void AddDownload(string storage, string url, string sha1)
+        void AddDownload(string storage, string url, string? sha1)
         {
             if (local)
             {
@@ -322,7 +324,7 @@ public class Library
             options |= RequestOptions.AddApiHeaders;
 
             var dl = HttpDownloadTask.Cached(cache, new Uri(url), entry, options);
-            if (sha1.Length != 0)
+            if (sha1 is { Length: > 0 })
             {
                 dl.RequireChecksum(HashAlgorithmName.SHA1, sha1);
             }
@@ -378,30 +380,30 @@ public class Library
         {
             string RawDl()
             {
-                if (AbsoluteUrl.Length != 0)
+                if (AbsoluteUrl is { Length: > 0 } absoluteUrl)
                 {
-                    return AbsoluteUrl;
+                    return absoluteUrl;
                 }
 
-                if (RepositoryUrl.Length == 0)
+                if (RepositoryUrl is not { Length: > 0 } repositoryUrl)
                 {
                     return FlintConfig.Default.LibraryBase + rawStorage;
                 }
 
-                return RepositoryUrl.EndsWith('/')
-                    ? RepositoryUrl + rawStorage
-                    : RepositoryUrl + '/' + rawStorage;
+                return repositoryUrl.EndsWith('/')
+                    ? repositoryUrl + rawStorage
+                    : repositoryUrl + '/' + rawStorage;
             }
 
             var rawDl = RawDl();
             if (rawStorage.Contains("${arch}", StringComparison.Ordinal))
             {
-                AddDownload(rawStorage.Replace("${arch}", "32"), rawDl.Replace("${arch}", "32"), "");
-                AddDownload(rawStorage.Replace("${arch}", "64"), rawDl.Replace("${arch}", "64"), "");
+                AddDownload(rawStorage.Replace("${arch}", "32"), rawDl.Replace("${arch}", "32"), null);
+                AddDownload(rawStorage.Replace("${arch}", "64"), rawDl.Replace("${arch}", "64"), null);
             }
             else
             {
-                AddDownload(rawStorage, rawDl, "");
+                AddDownload(rawStorage, rawDl, null);
             }
         }
 
@@ -411,9 +413,9 @@ public class Library
     /// <summary>Get the file name of the library</summary>
     public string Filename(RuntimeContext runtimeContext)
     {
-        if (FilenameOverride.Length != 0)
+        if (FilenameOverride is { Length: > 0 } filenameOverride)
         {
-            return FilenameOverride;
+            return filenameOverride;
         }
 
         // non-native? use only the gradle specifier
@@ -430,9 +432,9 @@ public class Library
     /// <summary>Get the display name of the library (defaults to the filename)</summary>
     public string DisplayName(RuntimeContext runtimeContext)
     {
-        if (DisplayNameValue.Length != 0)
+        if (DisplayNameValue is { Length: > 0 } displayName)
         {
-            return DisplayNameValue;
+            return displayName;
         }
 
         return Filename(runtimeContext);
@@ -448,7 +450,8 @@ public class Library
     private static string DefaultStoragePrefix() => "libraries/";
 
     /// <summary>Get the prefix - root of the storage to be used</summary>
-    private string StoragePrefix() => StoragePrefixValue.Length == 0 ? DefaultStoragePrefix() : StoragePrefixValue;
+    private string StoragePrefix() =>
+        string.IsNullOrEmpty(StoragePrefixValue) ? DefaultStoragePrefix() : StoragePrefixValue;
 
     /// <summary>Get the relative file path where the library should be saved</summary>
     private string StorageSuffix(RuntimeContext runtimeContext)

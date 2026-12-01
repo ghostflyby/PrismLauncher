@@ -131,8 +131,8 @@ public static class FlintConfigImporter
                 },
                 UserAskedAboutAutomaticJavaDownload = userAskedAboutAutomaticJavaDownload ||
                                                       current.UserAskedAboutAutomaticJavaDownload,
-                LastOfflinePlayerName = current.LastOfflinePlayerName.Length != 0
-                    ? current.LastOfflinePlayerName
+                LastOfflinePlayerName = current.LastOfflinePlayerName is { Length: > 0 } lastRecorded
+                    ? lastRecorded
                     : lastOfflinePlayerName,
             });
         }

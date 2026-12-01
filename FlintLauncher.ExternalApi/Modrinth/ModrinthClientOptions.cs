@@ -9,6 +9,6 @@ public sealed class ModrinthClientOptions
 {
     public string BaseUrl { get; set; } = "https://api.modrinth.com/v2";
 
-    /// <summary>Optional user PAT; "" disables the Authorization header.</summary>
-    public string ApiToken { get; set; } = "";
+    /// <summary>Optional user PAT; null disables the Authorization header.</summary>
+    public string? ApiToken { get; set; }
 }

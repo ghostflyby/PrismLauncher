@@ -403,8 +403,8 @@ public static class InstanceContentEndpoints
 
                 try
                 {
-                    var result = await ServerStatusPing.PingAsync(servers[index].Address);
-                    return Results.Ok(new ServerPingView(servers[index].Address, result.ResolvedPort,
+                    var result = await ServerStatusPing.PingAsync(servers[index].Address ?? "");
+                    return Results.Ok(new ServerPingView(servers[index].Address ?? "", result.ResolvedPort,
                         result.ResolvedIp, result.ResolvedPort, result.OnlinePlayers, result.MaxPlayers,
                         result.Version, result.Motd, result.LatencyMs));
                 }
@@ -838,7 +838,7 @@ public static class InstanceContentEndpoints
     private static ServerEntryView ToServerView(int index, ServerEntry entry) => new(
         index,
         entry.Name,
-        entry.Address,
+        entry.Address ?? "",
         entry.AcceptsTextures switch
         {
             AcceptsTextures.Always => "always",

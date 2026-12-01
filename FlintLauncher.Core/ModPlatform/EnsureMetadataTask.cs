@@ -93,7 +93,14 @@ public sealed class EnsureMetadataTask(
                     continue;
                 }
 
-                _tempVersions[hash] = ModrinthPackIndex.LoadIndexedPackVersion(entry);
+                var version = ModrinthPackIndex.LoadIndexedPackVersion(entry);
+                if (version is null)
+                {
+                    EmitMetadataFailed(hash, resource, "Invalid version data returned from the API.");
+                    continue;
+                }
+
+                _tempVersions[hash] = version;
             }
         }
 
@@ -125,8 +132,7 @@ public sealed class EnsureMetadataTask(
             IndexedPack pack;
             try
             {
-                pack = new IndexedPack();
-                ModrinthPackIndex.LoadIndexedPack(pack, dto);
+                pack = ModrinthPackIndex.LoadIndexedPack(dto);
             }
             catch (JsonException)
             {
@@ -266,10 +272,10 @@ public sealed class EnsureMetadataTask(
                 continue;
             }
 
-            var pack = new IndexedPack();
+            IndexedPack pack;
             try
             {
-                FlameMod.LoadIndexedPack(pack, entry);
+                pack = FlameMod.LoadIndexedPack(entry);
             }
             catch (JsonException)
             {
@@ -303,7 +309,7 @@ public sealed class EnsureMetadataTask(
         }
 
         var oldMetadata = MetadataHandler.Get(indexDir, pack.AddonId);
-        if (oldMetadata is { IsValid: true } && pack.Slug.Length == 0)
+        if (oldMetadata is { IsValid: true } && pack.Slug is not { Length: > 0 })
         {
             pack.Slug = oldMetadata.Slug;
         }

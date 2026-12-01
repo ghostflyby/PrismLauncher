@@ -34,25 +34,27 @@ public sealed class MinecraftTarget
 {
     public MinecraftTarget() { }
 
-    public MinecraftTarget(string address, ushort port, string world)
+    public MinecraftTarget(string? address, ushort port, string? world)
     {
         Address = address;
         Port = port;
         World = world;
     }
 
-    public string Address { get; set; } = "";
+    /// <summary>the server address to join; null when the target names no server.</summary>
+    public string? Address { get; set; }
 
     public ushort Port { get; set; }
 
-    public string World { get; set; } = "";
+    /// <summary>the world to join; null when the target names no world.</summary>
+    public string? World { get; set; }
 
     public static MinecraftTarget Parse(string fullAddress, bool useWorld)
     {
         if (useWorld)
         {
             // C++ default-constructs the target (port 0) and only fills the world
-            return new MinecraftTarget("", 0, fullAddress);
+            return new MinecraftTarget(null, 0, fullAddress);
         }
 
         var split = fullAddress.Split(':').ToList();
@@ -97,6 +99,6 @@ public sealed class MinecraftTarget
             }
         }
 
-        return new MinecraftTarget(realAddress, realPort, "");
+        return new MinecraftTarget(realAddress, realPort, null);
     }
 }

@@ -287,9 +287,9 @@ public sealed partial class InstanceImportTask(
         // (the C++ gate is !m_instIcon.isEmpty() — an unspecified icon is the empty string,
         // and treating it as a choice would clobber the converted payload's icon)
         // (the icon file import itself needs the icon list layer and is not ported)
-        if (Icon.Length != 0)
+        if (Icon is { Length: > 0 } icon)
         {
-            instance.SetIconKey(Icon);
+            instance.SetIconKey(icon);
         }
     }
 

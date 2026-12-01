@@ -47,8 +47,8 @@ public sealed class WorldSave(string file)
     /// <summary>Single (a bare world) or Multi (an archive/folder of saves).</summary>
     public WorldSaveFormat SaveFormat { get; set; } = WorldSaveFormat.Invalid;
 
-    /// <summary>The name of the save dir (the first one found in multi mode).</summary>
-    public string SaveDirName { get; set; } = "";
+    /// <summary>The name of the save dir (the first one found in multi mode); null when the format gave none.</summary>
+    public string? SaveDirName { get; set; }
 
     /// <summary>Port of WorldSave::valid.</summary>
     public bool Valid() => SaveFormat != WorldSaveFormat.Invalid;

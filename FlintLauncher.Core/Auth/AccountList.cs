@@ -114,7 +114,7 @@ public sealed class AccountList : IReadOnlyList<MinecraftAccount>
 
         // override/replace existing account with the same profileId
         var profileId = account.ProfileId();
-        if (profileId.Length != 0)
+        if (profileId is { Length: > 0 })
         {
             var existingAccount = FindAccountByProfileId(profileId);
             if (existingAccount != -1)
@@ -302,7 +302,7 @@ public sealed class AccountList : IReadOnlyList<MinecraftAccount>
             if (account is not null)
             {
                 var profileId = account.ProfileId();
-                if (profileId.Length != 0)
+                if (profileId is { Length: > 0 })
                 {
                     if (FindAccountByProfileId(profileId) != -1)
                     {

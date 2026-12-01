@@ -339,7 +339,7 @@ public static class ModUtils
         }
 
         details.Version = firstObj.Version;
-        var homeurl = firstObj.Url.Trim();
+        var homeurl = firstObj.Url?.Trim() ?? "";
         if (homeurl.Length != 0)
         {
             // fix up url.
@@ -351,7 +351,7 @@ public static class ModUtils
             }
         }
 
-        details.Homeurl = homeurl;
+        details.Homeurl = homeurl.Length != 0 ? homeurl : null;
         details.Description = firstObj.Description;
         var authors = firstObj.AuthorList is { Count: > 0 } authorList ? authorList : firstObj.Authors;
         if (firstObj.LogoFile is not null)
@@ -364,7 +364,7 @@ public static class ModUtils
             details.Authors.AddRange(authors);
         }
 
-        if (details.ModId.StartsWith("mod_", StringComparison.Ordinal))
+        if (details.ModId is not null && details.ModId.StartsWith("mod_", StringComparison.Ordinal))
         {
             details.ModId = details.ModId[4..];
         }
@@ -448,10 +448,10 @@ public static class ModUtils
         var modsTable = tomlMods[0];
 
         // mandatory properties - always in [[mods]]
-        details.ModId = modsTable.ModId ?? "";
-        details.Version = modsTable.Version ?? "";
-        details.Name = modsTable.DisplayName ?? "";
-        details.Description = modsTable.Description ?? "";
+        details.ModId = modsTable.ModId;
+        details.Version = modsTable.Version;
+        details.Name = modsTable.DisplayName;
+        details.Description = modsTable.Description;
 
         // optional properties - can be in the root table or [[mods]]
         var authors = !string.IsNullOrEmpty(file.Authors) ? file.Authors : modsTable.Authors;
@@ -482,7 +482,7 @@ public static class ModUtils
             details.Licenses.Add(new ModLicense(license));
         }
 
-        details.IconFile = !string.IsNullOrEmpty(file.LogoFile) ? file.LogoFile : modsTable.LogoFile ?? "";
+        details.IconFile = !string.IsNullOrEmpty(file.LogoFile) ? file.LogoFile : modsTable.LogoFile;
 
         void ParseDep(IReadOnlyList<ModsTomlDependency>? deps)
         {
@@ -517,7 +517,7 @@ public static class ModUtils
             }
             else if (dependencies.Table is { } depTable)
             {
-                var expectedKey = details.ModId;
+                var expectedKey = details.ModId ?? "";
                 if (!depTable.ContainsKey(expectedKey))
                 {
                     var firstKey = depTable.Keys.FirstOrDefault();
@@ -586,8 +586,8 @@ public static class ModUtils
 
             if (fabric.Contact is { } contact)
             {
-                details.Homeurl = contact.Homepage ?? "";
-                details.IssueTracker = contact.Issues ?? "";
+                details.Homeurl = contact.Homepage;
+                details.IssueTracker = contact.Issues;
             }
 
             AddLicenses(fabric.License, details);
@@ -621,7 +621,6 @@ public static class ModUtils
         {
             if (sizes.Count == 0)
             {
-                details.IconFile = "";
                 return;
             }
 
@@ -639,7 +638,8 @@ public static class ModUtils
             }
 
             // take the first when no size key parses
-            details.IconFile = bestIcon.Length != 0 ? bestIcon : sizes.First().Value;
+            var chosen = bestIcon.Length != 0 ? bestIcon : sizes.First().Value;
+            details.IconFile = chosen.Length != 0 ? chosen : null;
         }
         else if (icon is string single)
         {
@@ -664,8 +664,12 @@ public static class ModUtils
             details.Licenses.Add(entry switch
             {
                 string name => new ModLicense(name),
-                FabricLicenseObject obj => new ModLicense(obj.Name, obj.Id, obj.Url, obj.Description),
-                _ => new ModLicense(""),
+                FabricLicenseObject obj => new ModLicense(
+                    string.IsNullOrEmpty(obj.Name) ? null : obj.Name,
+                    string.IsNullOrEmpty(obj.Id) ? null : obj.Id,
+                    string.IsNullOrEmpty(obj.Url) ? null : obj.Url,
+                    string.IsNullOrEmpty(obj.Description) ? null : obj.Description),
+                _ => new ModLicense("", null, null, null),
             });
         }
     }
@@ -708,7 +712,7 @@ public static class ModUtils
 
         var modMetadata = loader.Metadata;
         details.Name = modMetadata?.Name ?? details.ModId;
-        details.Description = modMetadata?.Description ?? "";
+        details.Description = modMetadata?.Description;
 
         if (modMetadata?.Contributors is { } contributors)
         {
@@ -718,41 +722,36 @@ public static class ModUtils
 
         if (modMetadata?.Contact is { } contact)
         {
-            details.Homeurl = contact.Homepage ?? "";
-            details.IssueTracker = contact.Issues ?? "";
+            details.Homeurl = contact.Homepage;
+            details.IssueTracker = contact.Issues;
         }
 
         AddLicenses(modMetadata?.License, details);
 
-        if (modMetadata?.Icon is Dictionary<string, string> sizes)
+        if (modMetadata?.Icon is Dictionary<string, string> sizes && sizes.Count != 0)
         {
-            if (sizes.Count == 0)
+            // take the largest icon
+            var largest = 0;
+            foreach (var key in sizes.Keys)
             {
-                details.IconFile = "";
+                var size = ParseInt(key.Split('x')[0]);
+                if (size > largest)
+                {
+                    largest = size;
+                }
+            }
+
+            if (largest > 0)
+            {
+                var key = largest + "x" + largest;
+                var chosen = sizes.TryGetValue(key, out var value) ? value : "";
+                details.IconFile = chosen.Length != 0 ? chosen : null;
             }
             else
             {
-                // take the largest icon
-                var largest = 0;
-                foreach (var key in sizes.Keys)
-                {
-                    var size = ParseInt(key.Split('x')[0]);
-                    if (size > largest)
-                    {
-                        largest = size;
-                    }
-                }
-
-                if (largest > 0)
-                {
-                    var key = largest + "x" + largest;
-                    details.IconFile = sizes.TryGetValue(key, out var value) ? value : "";
-                }
-                else
-                {
-                    // parsing the sizes failed: take the first
-                    details.IconFile = sizes.First().Value;
-                }
+                // parsing the sizes failed: take the first
+                var first = sizes.First().Value;
+                details.IconFile = first.Length != 0 ? first : null;
             }
         }
         else if (modMetadata?.Icon is string iconPath)
@@ -820,16 +819,16 @@ public static class ModUtils
 
         var litemod = wire ?? new LiteModJson();
         var details = new ModDetails();
-        if (litemod.Name.Length != 0)
+        if (litemod.Name is { Length: > 0 } liteName)
         {
-            details.ModId = details.Name = litemod.Name;
+            details.ModId = details.Name = liteName;
         }
 
-        details.Version = litemod.Version.Length != 0 ? litemod.Version : litemod.Revision;
+        details.Version = litemod.Version ?? litemod.Revision;
         details.McVersion = litemod.McVersion;
-        if (litemod.Author.Length != 0)
+        if (litemod.Author is { Length: > 0 } liteAuthor)
         {
-            details.Authors.Add(litemod.Author);
+            details.Authors.Add(liteAuthor);
         }
 
         details.Description = litemod.Description;

@@ -9,7 +9,7 @@ public sealed class FlameClientOptions
 {
     public string BaseUrl { get; set; } = "https://api.curseforge.com/v1";
 
-    /// <summary>The CurseForge API key; "" sends no x-api-key header (Flint ships none —
+    /// <summary>The CurseForge API key; null sends no x-api-key header (Flint ships none —
     /// the host applies the user override from its own configuration).</summary>
-    public string ApiKey { get; set; } = "";
+    public string? ApiKey { get; set; }
 }

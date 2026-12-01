@@ -76,7 +76,7 @@ public class InstanceImportTaskTests : IDisposable
     {
         var pack = MrPackBuilder.Create(_server.Url);
         _server.Downloads["mod.bin"] = pack.ModBytes;
-        _server.VersionFiles[pack.ModSha512] = MrPackBuilder.VersionJson(_server.Url, pack);
+        _server.VersionFiles[pack.ModSha512!] = MrPackBuilder.VersionJson(_server.Url, pack);
         _server.Projects["projId1"] = MrPackBuilder.ProjectJson();
 
         var path = Path.Combine(_root, "pack.mrpack");

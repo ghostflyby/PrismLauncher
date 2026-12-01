@@ -38,9 +38,9 @@ namespace FlintLauncher.Core.Launch.Steps;
 
 public sealed class CheckJava(LaunchTask parent) : LaunchStep(parent)
 {
-    private string _javaPath = "";
-    private string _javaSignature = "";
-    private string _detectKey = "";
+    private string? _javaPath;
+    private string? _javaSignature;
+    private string? _detectKey;
 
     internal override async Task RunAsync(CancellationToken cancellationToken)
     {
@@ -145,7 +145,7 @@ public sealed class CheckJava(LaunchTask parent) : LaunchStep(parent)
             var detections = new Dictionary<string, JavaDetectEntry>(
                 state.Java.Detections, StringComparer.Ordinal)
             {
-                [_detectKey] = new(_javaSignature, executable),
+                [_detectKey ?? ""] = new(_javaSignature ?? "", executable),
             };
             return state with { Java = state.Java with { Detections = detections } };
         });

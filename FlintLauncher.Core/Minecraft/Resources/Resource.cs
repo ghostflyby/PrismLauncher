@@ -233,7 +233,7 @@ public partial class Resource
     public string Provider() => "Unknown";
 
     /// <summary>Port of Resource::homepage: without the metadata layer there is no meta URL.</summary>
-    public virtual string Homepage() => "";
+    public virtual string? Homepage() => null;
 
     /// <summary>
     /// Port of Resource::compare: compares two Resources, for sorting purposes, considering

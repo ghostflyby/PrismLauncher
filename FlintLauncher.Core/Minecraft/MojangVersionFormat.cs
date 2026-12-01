@@ -164,17 +164,17 @@ public static class MojangVersionFormat
     {
         var wire = new VersionFileOutJson
         {
-            Id = inInfo.MinecraftVersion.Length != 0 ? inInfo.MinecraftVersion : null,
-            MainClass = inInfo.MainClass.Length != 0 ? inInfo.MainClass : null,
-            MinecraftArguments = inInfo.MinecraftArguments.Length != 0 ? inInfo.MinecraftArguments : null,
-            Type = inInfo.Type.Length != 0 ? inInfo.Type : null,
+            Id = inInfo.MinecraftVersion is { Length: > 0 } minecraftVersion ? minecraftVersion : null,
+            MainClass = inInfo.MainClass is { Length: > 0 } mainClass ? mainClass : null,
+            MinecraftArguments = inInfo.MinecraftArguments is { Length: > 0 } minecraftArguments ? minecraftArguments : null,
+            Type = inInfo.Type is { Length: > 0 } type ? type : null,
             ReleaseTime = inInfo.ReleaseTime is { } releaseTime ? ParseUtils.TimeToS3Time(releaseTime) : null,
             Time = inInfo.UpdateTime is { } updateTime ? ParseUtils.TimeToS3Time(updateTime) : null,
             MinimumLauncherVersion = inInfo.MinimumLauncherVersion != -1 ? inInfo.MinimumLauncherVersion : null,
-            Assets = inInfo.Assets.Length != 0 ? inInfo.Assets : null,
+            Assets = inInfo.Assets is { Length: > 0 } assets ? assets : null,
             AssetIndex = inInfo.MojangAssetIndex is { Known: true } assetIndex ? AssetIndexToJson(assetIndex) : null,
             CompatibleJavaMajors = inInfo.CompatibleJavaMajors.Count != 0 ? [.. inInfo.CompatibleJavaMajors] : null,
-            CompatibleJavaName = inInfo.CompatibleJavaName.Length != 0 ? inInfo.CompatibleJavaName : null,
+            CompatibleJavaName = inInfo.CompatibleJavaName is { Length: > 0 } compatibleJavaName ? compatibleJavaName : null,
         };
         if (inInfo.MojangDownloads.Count != 0)
         {
@@ -212,7 +212,7 @@ public static class MojangVersionFormat
         return new LibraryOutJson
         {
             Name = library.Name.Serialize(),
-            Url = library.RepositoryUrl.Length != 0 ? library.RepositoryUrl : null,
+            Url = library.RepositoryUrl is { Length: > 0 } repositoryUrl ? repositoryUrl : null,
             Natives = library.IsNative()
                 ? new Dictionary<string, string>(library.NativeClassifiers, StringComparer.Ordinal)
                 : null,

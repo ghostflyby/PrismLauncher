@@ -45,8 +45,8 @@ public sealed class MsaDeviceCodeStep(AccountData data, AuthEndpointsOptions? au
     /// <summary>Port of the authorizeWithBrowser(QString url, QString code, int expiresIn) signal.</summary>
     public event Action<string, string, int>? AuthorizeWithBrowser;
 
-    private string _clientId = "";
-    private string _deviceCode = "";
+    private string? _clientId;
+    private string? _deviceCode;
     private bool _isAborted;
     private int _interval = 5;
     private DateTime? _expirationUtc; // stands in for m_expiration_timer
@@ -85,7 +85,7 @@ public sealed class MsaDeviceCodeStep(AccountData data, AuthEndpointsOptions? au
         try
         {
             var authorization = await AuthStepHttp.SendAsync(
-                _auth.Mojang.Microsoft.DeviceAuthorization(_clientId),
+                _auth.Mojang.Microsoft.DeviceAuthorization(_clientId ?? ""),
                 _auth.Http, autoRetry: true, cancellationToken).ConfigureAwait(false);
 
             // the loader rejects an answer without the codes and a positive expiry; a stated
@@ -121,7 +121,7 @@ public sealed class MsaDeviceCodeStep(AccountData data, AuthEndpointsOptions? au
         try
         {
             answer = await AuthStepHttp.SendAsync(
-                _auth.Mojang.Microsoft.DeviceToken(_clientId, _deviceCode),
+                _auth.Mojang.Microsoft.DeviceToken(_clientId ?? "", _deviceCode ?? ""),
                 _auth.Http, autoRetry: false, cancellationToken).ConfigureAwait(false);
         }
         catch (MojangApiException e)

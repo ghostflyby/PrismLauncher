@@ -63,9 +63,9 @@ public sealed class ComponentUpdateTask(ComponentUpdateTask.Mode mode, NetMode n
     {
         public required string Uid { get; init; }
 
-        public string EqualsVersion { get; init; } = "";
+        public string? EqualsVersion { get; init; }
 
-        public string Suggests { get; init; } = "";
+        public string? Suggests { get; init; }
 
         public int IndexOfFirstDependee { get; init; }
     }
@@ -127,7 +127,7 @@ public sealed class ComponentUpdateTask(ComponentUpdateTask.Mode mode, NetMode n
         }
         else
         {
-            var metaVersion = list.MetadataIndex.Get(component.Uid, component.Version);
+            var metaVersion = list.MetadataIndex.Get(component.Uid, component.Version ?? "");
             component.MetaVersion = metaVersion;
             if (metaVersion.IsLoaded)
             {
@@ -136,7 +136,7 @@ public sealed class ComponentUpdateTask(ComponentUpdateTask.Mode mode, NetMode n
             }
             else
             {
-                loadTask = token => list.MetadataIndex.LoadAsync(component.Uid, component.Version, netmode,
+                loadTask = token => list.MetadataIndex.LoadAsync(component.Uid, component.Version ?? "", netmode,
                     force: false, token);
                 // the C++ start()s the task here and waits for its signals below; the unit is
                 // started by AwaitRemoteLoadAsync, which is where the outcome is recorded
@@ -332,11 +332,11 @@ public sealed class ComponentUpdateTask(ComponentUpdateTask.Mode mode, NetMode n
             Uid = a.Uid,
             IndexOfFirstDependee = Math.Min(a.IndexOfFirstDependee, b.IndexOfFirstDependee),
         };
-        if (a.EqualsVersion.Length == 0)
+        if (a.EqualsVersion is null)
         {
             outcome = outcome with { EqualsVersion = b.EqualsVersion };
         }
-        else if (b.EqualsVersion.Length == 0)
+        else if (b.EqualsVersion is null)
         {
             outcome = outcome with { EqualsVersion = a.EqualsVersion };
         }
@@ -350,11 +350,11 @@ public sealed class ComponentUpdateTask(ComponentUpdateTask.Mode mode, NetMode n
             return (false, outcome);
         }
 
-        if (a.Suggests.Length == 0)
+        if (a.Suggests is null)
         {
             outcome = outcome with { Suggests = b.Suggests };
         }
-        else if (b.Suggests.Length == 0)
+        else if (b.Suggests is null)
         {
             outcome = outcome with { Suggests = a.Suggests };
         }
@@ -453,7 +453,7 @@ public sealed class ComponentUpdateTask(ComponentUpdateTask.Mode mode, NetMode n
         // list the composed requirements and say if they are met or unmet
         foreach (var req in input)
         {
-            if (req.EqualsVersion.Length == 0)
+            if (req.EqualsVersion is null)
             {
                 if (index.ContainsKey(req.Uid))
                 {
@@ -588,10 +588,10 @@ public sealed class ComponentUpdateTask(ComponentUpdateTask.Mode mode, NetMode n
             foreach (var add in toAdd)
             {
                 var component = new Component(list, add.Uid);
-                if (add.EqualsVersion.Length != 0)
+                if (add.EqualsVersion is { Length: > 0 } equalsVersion)
                 {
                     // exact version
-                    component.Version = add.EqualsVersion;
+                    component.Version = equalsVersion;
                 }
                 else
                 {
@@ -599,9 +599,9 @@ public sealed class ComponentUpdateTask(ComponentUpdateTask.Mode mode, NetMode n
                     // ####################################################################
                     // HACK HACK HACK HACK FIXME upstream: this is a placeholder for deciding
                     // what version to use. For now, it is hardcoded.
-                    if (add.Suggests.Length != 0)
+                    if (add.Suggests is { Length: > 0 } suggests)
                     {
-                        component.Version = add.Suggests;
+                        component.Version = suggests;
                     }
                     else
                     {
@@ -641,9 +641,9 @@ public sealed class ComponentUpdateTask(ComponentUpdateTask.Mode mode, NetMode n
             // change a version of something that exists
             foreach (var change in toChange)
             {
-                if (componentIndex.TryGetValue(change.Uid, out var component))
+                if (componentIndex.TryGetValue(change.Uid, out var component) && change.EqualsVersion is { } equalsVersion)
                 {
-                    component.SetVersion(change.EqualsVersion);
+                    component.SetVersion(equalsVersion);
                 }
             }
 
@@ -711,8 +711,8 @@ public sealed class ComponentUpdateTask(ComponentUpdateTask.Mode mode, NetMode n
                             }
                         }
 
-                        var recommended = versionList.GetRecommendedForParent(lrc.ParentUid, lrc.Version)
-                                          ?? versionList.GetLatestForParent(lrc.ParentUid, lrc.Version);
+                        var recommended = versionList.GetRecommendedForParent(lrc.ParentUid, lrc.Version ?? "")
+                                          ?? versionList.GetLatestForParent(lrc.ParentUid, lrc.Version ?? "");
                         if (recommended is not null)
                         {
                             component.SetVersion(recommended.Version);
@@ -732,9 +732,9 @@ public sealed class ComponentUpdateTask(ComponentUpdateTask.Mode mode, NetMode n
                     case UpdateAction.ImportantChanged ic:
                     {
                         // port of the blocking Index::getLoadedVersion()
-                        await list.MetadataIndex.LoadAsync(component.GetId(), ic.OldVersion, netmode,
+                        await list.MetadataIndex.LoadAsync(component.GetId(), ic.OldVersion ?? "", netmode,
                             force: false, cancellationToken).ConfigureAwait(false);
-                        var oldVersion = list.MetadataIndex.Get(component.GetId(), ic.OldVersion);
+                        var oldVersion = list.MetadataIndex.Get(component.GetId(), ic.OldVersion ?? "");
                         foreach (var oldReq in oldVersion.RequiredSet)
                         {
                             if (!component.CachedRequires.Contains(oldReq)
@@ -757,12 +757,10 @@ public sealed class ComponentUpdateTask(ComponentUpdateTask.Mode mode, NetMode n
                             var parentReq = component.CachedRequires.FirstOrDefault(req => req.Uid == compUid);
                             if (parentReq is not null)
                             {
-                                var newVersion = parentReq.EqualsVersion.Length == 0
-                                    ? parentReq.Suggests
-                                    : parentReq.EqualsVersion;
-                                if (newVersion.Length != 0)
+                                var newVersion = parentReq.EqualsVersion ?? parentReq.Suggests;
+                                if (newVersion is { Length: > 0 } targetVersion)
                                 {
-                                    comp.SetUpdateAction(new UpdateAction.ChangeVersion(newVersion));
+                                    comp.SetUpdateAction(new UpdateAction.ChangeVersion(targetVersion));
                                 }
                                 else
                                 {
@@ -803,7 +801,7 @@ public sealed class ComponentUpdateTask(ComponentUpdateTask.Mode mode, NetMode n
                 if (!componentIndex.TryGetValue(req.Uid, out var reqComp))
                 {
                     component.AddComponentProblem(ProblemSeverity.Error,
-                        $"{component.GetName()} is missing requirement {req.Uid} {(req.EqualsVersion.Length == 0 ? req.Suggests : req.EqualsVersion)}");
+                        $"{component.GetName()} is missing requirement {req.Uid} {req.EqualsVersion ?? req.Suggests}");
                 }
                 else
                 {
@@ -813,15 +811,15 @@ public sealed class ComponentUpdateTask(ComponentUpdateTask.Mode mode, NetMode n
                             $"{reqComp.GetName()}, a dependency of this component, has reported issues");
                     }
 
-                    if (req.EqualsVersion.Length != 0 && req.EqualsVersion != reqComp.GetVersion())
+                    if (req.EqualsVersion is { Length: > 0 } equalsVersion && equalsVersion != reqComp.GetVersion())
                     {
                         component.AddComponentProblem(ProblemSeverity.Error,
-                            $"{reqComp.GetName()}, a dependency of this component, is not the required version {req.EqualsVersion}");
+                            $"{reqComp.GetName()}, a dependency of this component, is not the required version {equalsVersion}");
                     }
-                    else if (req.Suggests.Length != 0 && req.Suggests != reqComp.GetVersion())
+                    else if (req.Suggests is { Length: > 0 } suggests && suggests != reqComp.GetVersion())
                     {
                         component.AddComponentProblem(ProblemSeverity.Warning,
-                            $"{reqComp.GetName()}, a dependency of this component, is not the suggested version {req.Suggests}");
+                            $"{reqComp.GetName()}, a dependency of this component, is not the suggested version {suggests}");
                     }
                 }
             }

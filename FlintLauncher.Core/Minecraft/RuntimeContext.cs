@@ -67,9 +67,10 @@ public static class SysInfo
 
 public struct RuntimeContext()
 {
-    public string JavaArchitecture = "";
+    /// <summary>the JVM-reported architecture; null until detected</summary>
+    public string? JavaArchitecture;
 
-    public string JavaRealArchitecture = "";
+    public string? JavaRealArchitecture;
 
     public string System = SysInfo.CurrentSystem();
 
@@ -87,6 +88,8 @@ public struct RuntimeContext()
             case "arm":
             case "armhf":
                 return "arm32";
+            case null:
+                return "";
             default:
                 return JavaRealArchitecture;
         }

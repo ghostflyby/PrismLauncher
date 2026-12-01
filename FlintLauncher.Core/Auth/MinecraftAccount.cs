@@ -188,14 +188,14 @@ public sealed class MinecraftAccount
                 case AccountTaskState.FailedHard:
                     if (AccountType == AccountType.Msa)
                     {
-                        Data.MsaToken.Value = "";
-                        Data.MsaToken.RefreshToken = "";
+                        Data.MsaToken.Value = null;
+                        Data.MsaToken.RefreshToken = null;
                         Data.MsaToken.Validity = Validity.None;
                         Data.Validity = Validity.None;
                     }
                     else
                     {
-                        Data.YggdrasilToken.Value = "";
+                        Data.YggdrasilToken.Value = null;
                         Data.YggdrasilToken.Validity = Validity.None;
                         Data.Validity = Validity.None;
                     }
@@ -236,7 +236,7 @@ public sealed class MinecraftAccount
 
     public bool OwnsMinecraft() => Data.Type != AccountType.Offline && Data.MinecraftEntitlement.OwnsMinecraft;
 
-    public bool HasProfile() => Data.ProfileId().Length != 0;
+    public bool HasProfile() => Data.ProfileId() is { Length: > 0 };
 
     public string TypeString() => Data.Type switch
     {
@@ -288,14 +288,14 @@ public sealed class MinecraftAccount
         session.PlayerName = Data.ProfileName();
         // profile ID
         session.Uuid = Data.ProfileId();
-        if (session.Uuid.Length == 0)
+        if (session.Uuid is not { Length: > 0 })
         {
             session.Uuid = UuidFromUsername(session.PlayerName).ToString("N");
         }
 
         // 'legacy' or 'mojang', depending on account type
         session.UserType = TypeString();
-        if (session.AccessToken.Length != 0)
+        if (session.AccessToken is { Length: > 0 })
         {
             session.Session = "token:" + Data.AccessToken() + ":" + Data.ProfileId();
         }
@@ -305,14 +305,14 @@ public sealed class MinecraftAccount
         }
     }
 
-    public string LastError() => Data.LastError();
+    public string? LastError() => Data.LastError();
 
     // queries
-    public string InternalId => Data.InternalId;
+    public string? InternalId => Data.InternalId;
 
-    public string AccessToken() => Data.AccessToken();
+    public string? AccessToken() => Data.AccessToken();
 
-    public string ProfileId() => Data.ProfileId();
+    public string? ProfileId() => Data.ProfileId();
 
     public string ProfileName() => Data.ProfileName();
 

@@ -57,12 +57,12 @@ public static class ServerStatusPing
         // ServersPage.cpp: MinecraftTarget::parse splits "host:port" (default 25565)
         var target = MinecraftTarget.Parse(serverAddress, useWorld: false);
 
-        var ip = await ResolveIpAsync(target.Address, cancellationToken).ConfigureAwait(false);
+        var ip = await ResolveIpAsync(target.Address ?? "", cancellationToken).ConfigureAwait(false);
 
         var stopwatch = Stopwatch.StartNew();
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromMilliseconds(PingTimeoutMs));
-        var json = await RequestStatusAsync(ip, target.Port, target.Address, timeout.Token)
+        var json = await RequestStatusAsync(ip, target.Port, target.Address ?? "", timeout.Token)
             .ConfigureAwait(false);
         stopwatch.Stop();
 

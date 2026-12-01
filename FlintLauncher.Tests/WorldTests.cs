@@ -366,9 +366,9 @@ public class WorldTests : IDisposable
     {
         var dir = MakeFolderWorld("IconWorld");
         var world = new World(dir);
-        Assert.NotEqual("", world.IconFile);
+        Assert.NotNull(world.IconFile);
         Assert.True(world.ResetIcon());
-        Assert.Equal("", world.IconFile);
+        Assert.Null(world.IconFile);
         Assert.False(File.Exists(Path.Combine(dir, "icon.png")));
         Assert.False(world.ResetIcon()); // nothing left to remove
     }

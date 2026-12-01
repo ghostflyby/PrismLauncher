@@ -207,7 +207,7 @@ public class ModrinthApiTests : IDisposable
         var mrpackPath = TempPath("pack.mrpack");
         Assert.True(pack.WriteZip(mrpackPath));
 
-        _server.VersionFiles[pack.ModSha512] = MrPackBuilder.VersionJson(_server.Url, pack);
+        _server.VersionFiles[pack.ModSha512!] = MrPackBuilder.VersionJson(_server.Url, pack);
         _server.Projects["projId1"] = MrPackBuilder.ProjectJson();
 
         UnpackInto(mrpackPath, staging);
@@ -274,7 +274,7 @@ public class ModrinthApiTests : IDisposable
         Assert.True(pack.WriteZip(mrpackPath));
         UnpackInto(mrpackPath, staging);
         _server.Projects["projId1"] = MrPackBuilder.ProjectJson();
-        _server.VersionFiles[pack.ModSha512] = MrPackBuilder.VersionJson(_server.Url, pack);
+        _server.VersionFiles[pack.ModSha512!] = MrPackBuilder.VersionJson(_server.Url, pack);
 
         var task = new ModrinthCreationTask(new AbsolutePath(staging), trustedSource: true, _global, modrinth: _modrinth, http: _http);
         task.SetName("Meta Pack");
@@ -304,7 +304,7 @@ public class ModrinthApiTests : IDisposable
         UnpackInto(mrpackPath, staging);
 
         _server.Projects["projId1"] = MrPackBuilder.ProjectJson();
-        _server.VersionFiles[pack.ModSha512] = MrPackBuilder.VersionJson(_server.Url, pack);
+        _server.VersionFiles[pack.ModSha512!] = MrPackBuilder.VersionJson(_server.Url, pack);
 
         var task = new ModrinthCreationTask(new AbsolutePath(staging), trustedSource: true, _global, modrinth: _modrinth, http: _http);
         task.SetName("Optional Pack");
@@ -327,7 +327,7 @@ public class ModrinthApiTests : IDisposable
         Assert.True(pack.WriteZip(mrpackPath));
         UnpackInto(mrpackPath, staging);
 
-        _server.VersionFiles[pack.ModSha512] = MrPackBuilder.VersionJson(_server.Url, pack);
+        _server.VersionFiles[pack.ModSha512!] = MrPackBuilder.VersionJson(_server.Url, pack);
 
         var task = new ModrinthCreationTask(new AbsolutePath(staging), trustedSource: true, _global, modrinth: _modrinth, http: _http);
         task.SetName("Bad Pack");
@@ -347,7 +347,7 @@ public class ModrinthApiTests : IDisposable
         Assert.True(pack.WriteZip(mrpackPath));
         UnpackInto(mrpackPath, staging);
 
-        _server.VersionFiles[pack.ModSha512] = MrPackBuilder.VersionJson(_server.Url, pack);
+        _server.VersionFiles[pack.ModSha512!] = MrPackBuilder.VersionJson(_server.Url, pack);
 
         var task = new ModrinthCreationTask(new AbsolutePath(staging), trustedSource: true, _global, modrinth: _modrinth, http: _http);
         task.SetName("Escape Pack");
@@ -402,7 +402,7 @@ public class ModrinthApiTests : IDisposable
         Assert.True(pack.WriteZip(mrpackPath));
         UnpackInto(mrpackPath, staging);
         _server.Downloads["mod.bin"] = pack.ModBytes;
-        _server.VersionFiles[pack.ModSha512] = MrPackBuilder.VersionJson(_server.Url, pack);
+        _server.VersionFiles[pack.ModSha512!] = MrPackBuilder.VersionJson(_server.Url, pack);
         _server.Projects["projId1"] = MrPackBuilder.ProjectJson();
 
         var import = new ModrinthCreationTask(new AbsolutePath(staging), trustedSource: true, _global, modrinth: _modrinth, http: _http);
@@ -549,7 +549,7 @@ public class ModrinthApiTests : IDisposable
         };
         PackwizModel.UpdateModIndex(new AbsolutePath(Path.Combine(modsDir, ".index")), metadata);
 
-        _server.VersionFiles[pack.ModSha512] = MrPackBuilder.VersionJson(_server.Url, pack);
+        _server.VersionFiles[pack.ModSha512!] = MrPackBuilder.VersionJson(_server.Url, pack);
 
         var mod = new Mod(new AbsolutePath(jarPath));
         var check = new ModrinthCheckUpdate([mod], [new McVersion("1.20.1")], [ModLoaderType.Fabric],

@@ -79,8 +79,8 @@ public static class AccountEndpoints
 
             return Results.Accepted($"/api/v1/accounts/msa/devicecode/{session.DeviceId}/poll",
                 new DeviceCodeStartResponse(
-                    session.UserCode,
-                    session.VerificationUri,
+                    session.UserCode ?? "",
+                    session.VerificationUri ?? "",
                     session.ExpiresInSeconds,
                     session.DeviceId));
         }).Produces<DeviceCodeStartResponse>(202);
@@ -98,7 +98,7 @@ public static class AccountEndpoints
 
     public static AccountView View(MinecraftAccount account,
         AccountList list) => new(
-        account.ProfileId(),
+        account.ProfileId() ?? "",
         account.ProfileName(),
         account.TypeString(),
         ReferenceEquals(list.DefaultAccount, account));

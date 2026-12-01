@@ -176,14 +176,14 @@ internal sealed class AtlPackFixture
     public byte[] JarModBytes { get; set; } = "atl legacy jar mod payload"u8.ToArray();
     public string ConfigTxt { get; set; } = "atlastest=1\n";
 
-    public string RequiredModMd5 { get; private set; } = "";
-    public string OptionalSelectedMd5 { get; private set; } = "";
-    public string OptionalUnselectedMd5 { get; private set; } = "";
-    public string JarModMd5 { get; private set; } = "";
-    public string ConfigsSha1 { get; private set; } = "";
+    public string? RequiredModMd5 { get; private set; } = "";
+    public string? OptionalSelectedMd5 { get; private set; } = "";
+    public string? OptionalUnselectedMd5 { get; private set; } = "";
+    public string? JarModMd5 { get; private set; } = "";
+    public string? ConfigsSha1 { get; private set; } = "";
     public byte[] ConfigsZipBytes { get; private set; } = [];
 
-    public string ConfigsJson { get; set; } = "";
+    public string? ConfigsJson { get; set; } = "";
 
     public static AtlPackFixture Create(string? loaderJson = null)
     {
@@ -297,7 +297,7 @@ internal sealed class AtlPackFixture
 
     public void Register(StubAtlServer server)
     {
-        server.ConfigsJson[$"{SafeName}/{VersionName}"] = ConfigsJson;
+        server.ConfigsJson[$"{SafeName}/{VersionName}"] = ConfigsJson ?? "";
         server.ConfigsZip[$"{SafeName}/{VersionName}"] = ConfigsZipBytes;
         server.Downloads["required.jar"] = RequiredModBytes;
         server.Downloads["optsel.jar"] = OptionalSelectedBytes;

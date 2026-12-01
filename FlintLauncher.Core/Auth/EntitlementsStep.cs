@@ -28,7 +28,7 @@ public sealed class EntitlementsStep(AccountData data, AuthEndpointsOptions? aut
         try
         {
             var entitlements = await AuthStepHttp.SendAsync(
-                _auth.Mojang.MinecraftServices.Entitlements(Data.YggdrasilToken.Value, entitlementsRequestId),
+                _auth.Mojang.MinecraftServices.Entitlements(Data.YggdrasilToken.Value ?? "", entitlementsRequestId),
                 _auth.Http, autoRetry: true, cancellationToken).ConfigureAwait(false);
             entitlements?.ApplyTo(Data.MinecraftEntitlement);
         }

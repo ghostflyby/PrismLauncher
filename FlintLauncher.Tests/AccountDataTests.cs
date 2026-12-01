@@ -244,7 +244,7 @@ public class AccountDataTests
                                                     }
                                                 }
                                                 """)));
-        Assert.Equal("", data.MinecraftProfile.CurrentCape);
+        Assert.Null(data.MinecraftProfile.CurrentCape);
     }
 
     [Fact]
@@ -342,9 +342,9 @@ public class AccountDataTests
     public void Accessors_On_Empty_Data()
     {
         var data = new AccountData();
-        Assert.Equal("", data.AccessToken());
-        Assert.Equal("", data.ProfileId());
+        Assert.Null(data.AccessToken());
+        Assert.Null(data.ProfileId());
         Assert.Equal("No Minecraft profile", data.ProfileName());
-        Assert.Equal("", data.LastError());
+        Assert.Null(data.LastError());
     }
 }

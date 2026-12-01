@@ -136,16 +136,16 @@ public class JsonNullToleranceTests
     // ------------------------------------------------------- assets index
 
     [Fact]
-    public void AssetsIndex_NullObjectEntry_KeepsAnEmptyAssetObject()
+    public void AssetsIndex_NullObjectEntry_KeepsANullEntry()
     {
         var path = Path.Combine(Path.GetTempPath(), $"flint-nullasset-{Guid.NewGuid():N}.json");
         File.WriteAllText(path, """{"objects": {"x": null}}""");
         try
         {
-            var index = new AssetsIndex();
-            Assert.True(AssetsUtils.LoadAssetsIndexJson("test", new AbsolutePath(path), index));
+            var index = AssetsUtils.LoadAssetsIndexJson("test", new AbsolutePath(path));
+            Assert.NotNull(index);
             Assert.True(index.Objects.ContainsKey("x"));
-            Assert.Equal("", index.Objects["x"].Hash);
+            Assert.Null(index.Objects["x"]);
         }
         finally
         {
