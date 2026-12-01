@@ -574,10 +574,12 @@ public class MinecraftInstance : BaseInstance, IPackProfileEnv
 
     public List<string> JavaArguments()
     {
-        var args = new List<string> { "-Duser.language=en" };
-
         // custom args go first. we want to override them if we have our own here.
-        args.AddRange(ExtraArguments());
+        List<string> args =
+        [
+            "-Duser.language=en",
+            .. ExtraArguments(),
+        ];
 
         // OSX dock icon and name
         if (OperatingSystem.IsMacOS())
@@ -711,7 +713,7 @@ public class MinecraftInstance : BaseInstance, IPackProfileEnv
                 var value = env.GetValueOrDefault("LD_PRELOAD", "");
                 if (value.Length != 0)
                 {
-                    preloadList = value.Split(':').ToList();
+                    preloadList = [.. value.Split(':')];
                 }
 
                 env["LD_PRELOAD"] = string.Join(":", preloadList);

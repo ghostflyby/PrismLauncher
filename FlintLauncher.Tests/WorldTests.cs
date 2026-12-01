@@ -227,7 +227,7 @@ public class WorldTests : IDisposable
             ["LastPlayed"] = 1700000000000L,
             ["LevelName"] = "Ordered",
             ["Nested"] = new NbtCompound { ["Inner"] = 3, ["Text"] = "a\0\U0001F30D" },
-            ["Numbers"] = new NbtList(new List<int> { 1, 2, 3 }),
+            ["Numbers"] = new NbtList([1, 2, 3]),
             ["Bytes"] = new sbyte[] { 1, 2, 3 },
         };
         var dir = Path.Combine(_tempDir, "Ordered");

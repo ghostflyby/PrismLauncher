@@ -185,7 +185,7 @@ public sealed class JVisualVmFactory : ProfilerFactory
 
     public override (AbsolutePath Program, IReadOnlyList<string> Arguments) BuildCommand(SettingsObject settings, int pid) =>
         (ConfiguredPath(settings.Get(PathKey)?.ToString()) ?? default(AbsolutePath),
-            new[] { "--openpid", pid.ToString() });
+            ["--openpid", pid.ToString()]);
 
     /// <summary>The QStandardPaths::findExecutable default.</summary>
     public static AbsolutePath? FindExecutable(string executableName)

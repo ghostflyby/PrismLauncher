@@ -11,14 +11,14 @@ namespace FlintLauncher.Tests;
 
 public class GradleSpecifierTests
 {
-    public static TheoryData<string> PositiveData => new()
-    {
+    public static TheoryData<string> PositiveData =>
+    [
         "org.gradle.test.classifiers:service:1.0",
         "org.gradle.test.classifiers:service:1.0:jdk15",
         "org.gradle.test.classifiers:service:1.0@jar",
         "org.gradle.test.classifiers:service:1.0:jdk15@jar",
         "org.gradle.test.classifiers:service:1.0:jdk15@jar.pack.xz",
-    };
+    ];
 
     [Theory]
     [MemberData(nameof(PositiveData))]
@@ -44,13 +44,13 @@ public class GradleSpecifierTests
         Assert.Equal(expected, converted);
     }
 
-    public static TheoryData<string> NegativeData => new()
-    {
+    public static TheoryData<string> NegativeData =>
+    [
         "org:gradle.test:class:::ifiers:service:1.0::",
         "I like turtles",
         "",
         "herp.derp:artifact",
-    };
+    ];
 
     [Theory]
     [MemberData(nameof(NegativeData))]

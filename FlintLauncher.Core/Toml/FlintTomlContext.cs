@@ -8,11 +8,9 @@ using Tomlyn.Serialization;
 namespace FlintLauncher.Core.Toml;
 
 /// <summary>The source-generated Tomlyn context for the typed TOML readers.</summary>
-[TomlSourceGenerationOptions(Converters = new[] { typeof(ModsTomlDependenciesConverter) })]
+[TomlSourceGenerationOptions(Converters = [typeof(ModsTomlDependenciesConverter)])]
 [TomlSerializable(typeof(PackwizTomlFile))]
 [TomlSerializable(typeof(ModsTomlFile))]
 [TomlSerializable(typeof(List<ModsTomlDependency>))]
 [TomlSerializable(typeof(Dictionary<string, List<ModsTomlDependency>>))]
-internal partial class FlintTomlContext : TomlSerializerContext
-{
-}
+internal partial class FlintTomlContext : TomlSerializerContext;

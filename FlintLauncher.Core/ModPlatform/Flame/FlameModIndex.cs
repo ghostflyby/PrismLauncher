@@ -348,9 +348,12 @@ public static class FlameMod
 
         // edge case: mod has installed for forge but the instance is fabric => fabric version
         // will be prioritized on update
-        var currentLoaders = new List<ModLoaderType>(instanceLoaders);
-        currentLoaders.AddRange(ModIndex.ModLoaderTypesToList(fallback));
-        currentLoaders.Add(noLoader); // add a fallback in case the versions do not define a loader
+        List<ModLoaderType> currentLoaders =
+        [
+            .. instanceLoaders,
+            .. ModIndex.ModLoaderTypesToList(fallback),
+            noLoader, // add a fallback in case the versions do not define a loader
+        ];
 
         foreach (var loader in currentLoaders)
         {

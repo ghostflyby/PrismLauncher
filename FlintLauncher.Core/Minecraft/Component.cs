@@ -127,10 +127,10 @@ public class Component : ProblemProvider
     public string CachedVersion { get; set; } = "";
 
     /// cached set of requirements, taken from the version file (meta or local override)
-    public SortedSet<Require> CachedRequires { get; set; } = new();
+    public SortedSet<Require> CachedRequires { get; set; } = [];
 
     /// cached set of conflicts, taken from the version file (meta or local override)
-    public SortedSet<Require> CachedConflicts { get; set; } = new();
+    public SortedSet<Require> CachedConflicts { get; set; } = [];
 
     /// if true, the component is volatile and may be automatically removed when no longer needed
     public bool CachedVolatile { get; set; }
@@ -343,8 +343,11 @@ public class Component : ProblemProvider
         var file = GetVersionFile();
         if (file is not null)
         {
-            var problems = new List<PatchProblem>(file.GetProblems());
-            problems.AddRange(_componentProblems);
+            List<PatchProblem> problems =
+            [
+                .. file.GetProblems(),
+                .. _componentProblems,
+            ];
             return problems;
         }
 

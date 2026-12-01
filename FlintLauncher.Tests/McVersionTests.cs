@@ -77,21 +77,21 @@ public class McVersionTests
             var splitLine = line.Split('<');
             if (splitLine.Length == 2)
             {
-                yield return new object[] { splitLine[0].Trim(), splitLine[1].Trim(), true, false };
+                yield return [splitLine[0].Trim(), splitLine[1].Trim(), true, false];
                 continue;
             }
 
             splitLine = line.Split('=');
             if (splitLine.Length == 2)
             {
-                yield return new object[] { splitLine[0].Trim(), splitLine[1].Trim(), false, true };
+                yield return [splitLine[0].Trim(), splitLine[1].Trim(), false, true];
                 continue;
             }
 
             splitLine = line.Split('>');
             if (splitLine.Length == 2)
             {
-                yield return new object[] { splitLine[0].Trim(), splitLine[1].Trim(), false, false };
+                yield return [splitLine[0].Trim(), splitLine[1].Trim(), false, false];
                 continue;
             }
 

@@ -45,7 +45,7 @@ public class ServersDatTests : IDisposable
 
     private static byte[] RawServers(params ServerDocument[] servers) =>
         NbtFile.WriteRaw(
-            new ServersDatDocument { Servers = new List<ServerDocument>(servers) },
+            new ServersDatDocument { Servers = [.. servers] },
             WorldsNbtContext.Default.ServersDatDocument);
 
     private static bool ContainsSequence(byte[] haystack, byte[] needle) =>
@@ -145,7 +145,7 @@ public class ServersDatTests : IDisposable
         };
         var bytes = NbtSerializer.Serialize(new NbtRoot("", new NbtCompound
         {
-            ["servers"] = new NbtList(new List<NbtCompound> { server }),
+            ["servers"] = new NbtList([server]),
         }));
 
         var entry = Assert.Single(ServersDat.Parse(bytes));
@@ -166,13 +166,13 @@ public class ServersDatTests : IDisposable
         var server = new NbtCompound
         {
             ["name"] = new NbtCompound { ["nested"] = 1 },
-            ["ip"] = new NbtList(new List<string> { "a", "b" }),
-            ["icon"] = new NbtList(new List<string> { "not-an-icon" }),
+            ["ip"] = new NbtList(["a", "b"]),
+            ["icon"] = new NbtList(["not-an-icon"]),
             ["extraKey"] = "keep",
         };
         var bytes = NbtSerializer.Serialize(new NbtRoot("", new NbtCompound
         {
-            ["servers"] = new NbtList(new List<NbtCompound> { server }),
+            ["servers"] = new NbtList([server]),
         }));
 
         var entry = Assert.Single(ServersDat.Parse(bytes));
@@ -271,7 +271,7 @@ public class ServersDatTests : IDisposable
     {
         var bytes = NbtSerializer.Serialize(new NbtRoot("", new NbtCompound
         {
-            ["servers"] = new NbtList(new List<string> { "not a compound" }),
+            ["servers"] = new NbtList(["not a compound"]),
         }));
 
         Assert.Empty(ServersDat.Parse(bytes));

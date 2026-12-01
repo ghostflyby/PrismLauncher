@@ -167,7 +167,7 @@ public class QSettingsIniKeyEscapeTests
     {
         // "a%C3%A9b" is a, U+00C3, U+00A9, b — the old byte-run merge folded it to "aéb"
         var map = QSettingsIniCodec.Parse("a%C3%A9b=v\n");
-        Assert.Equal(new[] { "a\u00C3\u00A9b" }, map.Keys);
+        Assert.Equal(["a\u00C3\u00A9b"], map.Keys);
         Assert.Equal("v", map["a\u00C3\u00A9b"].String);
     }
 
