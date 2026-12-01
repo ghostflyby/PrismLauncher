@@ -121,6 +121,20 @@ public class JsonNullToleranceTests
                                                   p.Description.Contains("'tweakers'"));
     }
 
+    [Fact]
+    public void OneSix_AbsoluteUrl_FixedAndPreFixKeys_AreAliases()
+    {
+        var fixedKey = OneSixVersionFormat.VersionFileFromJson(
+            Parse("""{"formatVersion":1,"uid":"u","libraries":[{"name":"a:b:c","MMC-absoluteUrl":"https://fixed"}]}"""),
+            "t.json", false);
+        Assert.Equal("https://fixed", fixedKey.Libraries[0].AbsoluteUrl);
+
+        var preFixKey = OneSixVersionFormat.VersionFileFromJson(
+            Parse("""{"formatVersion":1,"uid":"u","libraries":[{"name":"a:b:c","MMC-absulute_url":"https://prefix"}]}"""),
+            "t.json", false);
+        Assert.Equal("https://prefix", preFixKey.Libraries[0].AbsoluteUrl);
+    }
+
     // ------------------------------------------------- Mojang download map
 
     [Fact]

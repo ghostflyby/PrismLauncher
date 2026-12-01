@@ -83,8 +83,14 @@ internal sealed record LibraryJson
     [JsonPropertyName("MMC-hint")]
     public string? MmcHint { get; init; }
 
+    /// <summary>The pre-fix "absulute_url" spelling, an alias of <see cref="MmcAbsoluteUrl"/>:
+    /// both JSON names read into the one member, the last one in the document wins.</summary>
     [JsonPropertyName("MMC-absulute_url")]
-    public string? MmcAbsuluteUrl { get; init; }
+    public string? MmcAbsuluteUrl
+    {
+        get => MmcAbsoluteUrl;
+        init => MmcAbsoluteUrl = value;
+    }
 
     [JsonPropertyName("MMC-absoluteUrl")]
     public string? MmcAbsoluteUrl { get; init; }
@@ -552,11 +558,6 @@ internal static class VersionFormatMapper
         if (dto.MmcHint is not null)
         {
             outLib.Hint = dto.MmcHint;
-        }
-
-        if (dto.MmcAbsuluteUrl is not null)
-        {
-            outLib.AbsoluteUrl = dto.MmcAbsuluteUrl;
         }
 
         if (dto.MmcAbsoluteUrl is not null)
