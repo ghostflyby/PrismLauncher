@@ -130,7 +130,7 @@ public class SkinApiTests : IDisposable
         var indexNode = JsonNode.Parse(File.ReadAllText(Path.Combine(_dir, "index.json")));
         var root = indexNode?.AsObject();
         Assert.NotNull(root);
-        Assert.Equal(new HashSet<string> { "skins" }, new HashSet<string>(root.Select(p => p.Key)));
+        Assert.Equal(["skins"], new HashSet<string>(root.Select(p => p.Key)));
         var skinsNode = root["skins"]?.AsArray();
         Assert.NotNull(skinsNode);
         var entry = skinsNode[0]?.AsObject();

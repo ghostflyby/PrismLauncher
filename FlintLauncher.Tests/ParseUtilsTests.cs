@@ -11,8 +11,8 @@ namespace FlintLauncher.Tests;
 
 public class ParseUtilsTests
 {
-    public static TheoryData<string> TimestampData => new()
-    {
+    public static TheoryData<string> TimestampData =>
+    [
         "2016-02-29T13:49:54+01:00",
         "2016-02-26T15:21:11+00:01",
         "2016-02-24T15:52:36+01:13",
@@ -21,7 +21,7 @@ public class ParseUtilsTests
         "2016-02-16T15:22:39+09:22",
         "2016-02-10T15:06:41+00:00",
         "2016-02-04T15:28:02-05:33",
-    };
+    ];
 
     [Theory]
     [MemberData(nameof(TimestampData))]

@@ -97,15 +97,18 @@ public class NbtFileTests
     public void TryRead_ExcessiveNesting_ReturnsNull()
     {
         const int depth = 600;
-        var bytes = new List<byte> { 0x0A, 0x00, 0x00, 0x0A, 0x00, 0x04 };
-        bytes.AddRange("Data"u8.ToArray());
+        List<byte> bytes =
+        [
+            0x0A, 0x00, 0x00, 0x0A, 0x00, 0x04,
+            .. "Data"u8.ToArray(),
+        ];
         for (var i = 0; i < depth; i++)
         {
-            bytes.AddRange(new byte[] { 0x0A, 0x00, 0x01, (byte)'a' });
+            bytes.AddRange([0x0A, 0x00, 0x01, (byte)'a']);
         }
 
         bytes.AddRange(new byte[depth + 2]);
-        Assert.Null(NbtFile.TryRead(bytes.ToArray(), WorldsNbtContext.Default.LevelDatDocument));
+        Assert.Null(NbtFile.TryRead([.. bytes], WorldsNbtContext.Default.LevelDatDocument));
     }
 
     [Fact]

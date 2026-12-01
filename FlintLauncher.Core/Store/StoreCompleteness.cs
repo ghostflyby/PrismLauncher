@@ -63,9 +63,11 @@ public static class StoreCompleteness
 
         // the manifest's library set: the same pool LibrariesTask downloads (Libraries +
         // MavenFiles + Agents + MainJar), filtered to what this platform would install
-        var pool = new List<Library?>();
-        pool.AddRange(manifest.Libraries);
-        pool.AddRange(manifest.MavenFiles);
+        List<Library?> pool =
+        [
+            .. manifest.Libraries,
+            .. manifest.MavenFiles,
+        ];
         foreach (var agent in manifest.Agents)
         {
             pool.Add(agent.Library);

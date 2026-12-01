@@ -155,7 +155,7 @@ public sealed class LauncherPartLaunch : LaunchStep
 
             EmitLogLine("Wrapper command is:\n" + wrapperCommandStr + "\n\n", MessageLevel.Launcher);
             args.Insert(0, javaPath);
-            _process.Start(wrapperCommand, wrapperArgs.Concat(args).ToList());
+            _process.Start(wrapperCommand, [.. wrapperArgs, .. args]);
         }
         else
         {

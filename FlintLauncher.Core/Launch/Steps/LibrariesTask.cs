@@ -32,10 +32,12 @@ public static class LibrariesTask
             $"no meta cache stamped on instance '{inst.Name()}' — the composition root must inject it");
 
         var failedLocalLibraries = new List<string>();
-        var libArtifactPool = new List<Library?>();
-        libArtifactPool.AddRange(profile.GetLibraries());
-        libArtifactPool.AddRange(profile.GetNativeLibraries());
-        libArtifactPool.AddRange(profile.GetMavenFiles());
+        List<Library?> libArtifactPool =
+        [
+            .. profile.GetLibraries(),
+            .. profile.GetNativeLibraries(),
+            .. profile.GetMavenFiles(),
+        ];
         foreach (var agent in profile.GetAgents())
         {
             libArtifactPool.Add(agent.Library);
