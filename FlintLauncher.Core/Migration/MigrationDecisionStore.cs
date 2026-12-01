@@ -9,6 +9,7 @@
 // place on first sight (read → declined@unknown record → marker deleted), see
 // <see cref="DataMigration.Decide"/>.
 
+using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using TruePath;
 using TruePath.SystemIo;
@@ -40,7 +41,8 @@ public sealed record MigrationDecisionRecord
     public required string At { get; init; }
 
     /// <summary>The import mode of an `imported` decision: "cow" | "move" | "copy"; null
-    /// for `declined` (nothing was imported).</summary>
+    /// for `declined` (nothing was imported — the member is not written).</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Mode { get; init; }
 
     /// <summary>Instance count observed for the import (planned basis — the planned figure

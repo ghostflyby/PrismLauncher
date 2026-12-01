@@ -72,7 +72,7 @@ internal static class MojangAnswers
             };
         }
 
-        output.CurrentCape = profile.CapeTable.ActiveCapeId ?? "";
+        output.CurrentCape = profile.CapeTable.ActiveCapeId;
         output.Validity = Validity.Certain;
     }
 }

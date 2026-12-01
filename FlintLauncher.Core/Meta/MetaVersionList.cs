@@ -191,7 +191,7 @@ public sealed class VersionList(string uid) : MetaEntity, IReadOnlyList<MetaVers
 
     public MetaVersion? GetRecommended() => _recommended;
 
-    public MetaVersion? GetRecommendedForParent(string uid, string version)
+    public MetaVersion? GetRecommendedForParent(string uid, string? version)
     {
         var foundExplicit = _versions.Find(ver =>
         {
@@ -208,7 +208,7 @@ public sealed class VersionList(string uid) : MetaEntity, IReadOnlyList<MetaVers
         return foundExplicit;
     }
 
-    public MetaVersion? GetLatestForParent(string uid, string version)
+    public MetaVersion? GetLatestForParent(string uid, string? version)
     {
         MetaVersion? latestCompat = null;
         foreach (var ver in _versions)

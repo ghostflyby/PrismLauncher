@@ -388,7 +388,8 @@ public sealed class AccountData
         {
             Id = p.Id,
             Name = p.Name ?? "",
-            Cape = p.CurrentCape,
+            // an empty current-cape id is the legacy sentinel; save it as absent
+            Cape = p.CurrentCape is { Length: > 0 } currentCape ? currentCape : null,
             Skin = new SkinJson
             {
                 Id = p.SkinField.Id ?? "",

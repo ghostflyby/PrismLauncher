@@ -711,8 +711,8 @@ public sealed class ComponentUpdateTask(ComponentUpdateTask.Mode mode, NetMode n
                             }
                         }
 
-                        var recommended = versionList.GetRecommendedForParent(lrc.ParentUid, lrc.Version ?? "")
-                                          ?? versionList.GetLatestForParent(lrc.ParentUid, lrc.Version ?? "");
+                        var recommended = versionList.GetRecommendedForParent(lrc.ParentUid, lrc.Version)
+                                          ?? versionList.GetLatestForParent(lrc.ParentUid, lrc.Version);
                         if (recommended is not null)
                         {
                             component.SetVersion(recommended.Version);

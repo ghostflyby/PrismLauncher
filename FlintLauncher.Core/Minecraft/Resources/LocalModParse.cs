@@ -663,13 +663,13 @@ public static class ModUtils
         {
             details.Licenses.Add(entry switch
             {
-                string name => new ModLicense(name),
+                string name => name.Length != 0 ? new ModLicense(name) : new ModLicense(null, null, null, null),
                 FabricLicenseObject obj => new ModLicense(
                     string.IsNullOrEmpty(obj.Name) ? null : obj.Name,
                     string.IsNullOrEmpty(obj.Id) ? null : obj.Id,
                     string.IsNullOrEmpty(obj.Url) ? null : obj.Url,
                     string.IsNullOrEmpty(obj.Description) ? null : obj.Description),
-                _ => new ModLicense("", null, null, null),
+                _ => new ModLicense(null, null, null, null),
             });
         }
     }
@@ -824,7 +824,7 @@ public static class ModUtils
             details.ModId = details.Name = liteName;
         }
 
-        details.Version = litemod.Version ?? litemod.Revision;
+        details.Version = litemod.Version is { Length: > 0 } liteVersion ? liteVersion : litemod.Revision;
         details.McVersion = litemod.McVersion;
         if (litemod.Author is { Length: > 0 } liteAuthor)
         {
