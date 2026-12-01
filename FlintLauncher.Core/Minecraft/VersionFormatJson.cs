@@ -223,7 +223,7 @@ internal sealed record DownloadInfoOutJson
 {
     public string? Path { get; init; }
 
-    public required string Sha1 { get; init; }
+    public string? Sha1 { get; init; }
 
     public required int Size { get; init; }
 
@@ -234,7 +234,7 @@ internal sealed record AssetIndexOutJson
 {
     public string? Path { get; init; }
 
-    public required string Sha1 { get; init; }
+    public string? Sha1 { get; init; }
 
     public required int Size { get; init; }
 
@@ -402,33 +402,37 @@ internal static class VersionFormatMapper
             throw new JsonException("Value is not an object");
         }
 
-        var info = new MojangDownloadInfo();
-        if (dto.Path is not null)
+        var info = new MojangDownloadInfo
         {
-            info.Path = dto.Path;
-        }
-
-        info.Sha1 = dto.Sha1;
-        info.Url = dto.Url;
-        info.Size = dto.Size;
-        return info;
-    }
-
-    public static MojangAssetIndexInfo MapAssetIndex(MojangAssetIndexJson dto)
-    {
-        var info = new MojangAssetIndexInfo
-        {
-            TotalSize = dto.TotalSize,
-            Id = dto.Id,
+            Sha1 = dto.Sha1,
+            Url = dto.Url,
+            Size = dto.Size,
         };
         if (dto.Path is not null)
         {
             info.Path = dto.Path;
         }
 
-        info.Sha1 = dto.Sha1;
-        info.Url = dto.Url;
-        info.Size = dto.Size;
+        return info;
+    }
+
+    public static MojangAssetIndexInfo MapAssetIndex(MojangAssetIndexJson dto)
+    {
+        // the id ctor synthesizes the fallback URL + Known=false; the wire shape overrides
+        // both with the document values
+        var info = new MojangAssetIndexInfo(dto.Id)
+        {
+            Url = dto.Url,
+            Sha1 = dto.Sha1,
+            Size = dto.Size,
+            TotalSize = dto.TotalSize,
+            Known = true,
+        };
+        if (dto.Path is not null)
+        {
+            info.Path = dto.Path;
+        }
+
         return info;
     }
 
@@ -493,9 +497,11 @@ internal static class VersionFormatMapper
             throw new JsonException("Value is not an object");
         }
 
-        var outLib = new Library();
         var rawName = dto.Name;
-        outLib.Name = new GradleSpecifier(rawName);
+        var outLib = new Library
+        {
+            Name = new GradleSpecifier(rawName),
+        };
         if (!outLib.Name.IsValid)
         {
             problems.AddProblem(ProblemSeverity.Error, $"Library {rawName} name is broken and cannot be processed.");
@@ -595,19 +601,19 @@ internal static class VersionFormatMapper
     {
         var meta = new JavaMetadata
         {
-            Name = dto.Name ?? "",
-            Vendor = dto.Vendor ?? "",
-            Url = dto.Url ?? "",
+            Name = dto.Name,
+            Vendor = dto.Vendor,
+            Url = dto.Url,
             ReleaseTime = ParseUtils.TimeFromS3Time(dto.ReleaseTime ?? ""),
             DownloadType = JavaMetadata.ParseDownloadType(dto.DownloadType ?? ""),
-            PackageType = dto.PackageType ?? "",
+            PackageType = dto.PackageType,
             RuntimeOs = dto.RuntimeOs ?? "unknown",
         };
 
         if (dto.Checksum is { } checksum)
         {
-            meta.ChecksumHash = checksum.Hash ?? "";
-            meta.ChecksumType = checksum.Type ?? "";
+            meta.ChecksumHash = checksum.Hash;
+            meta.ChecksumType = checksum.Type;
         }
 
         if (dto.Version is { } version)
@@ -641,9 +647,9 @@ internal static class VersionFormatMapper
         {
             outInfo.MojangAssetIndex = MapAssetIndex(assetIndex);
         }
-        else if (outInfo.Assets.Length != 0)
+        else if (outInfo.Assets is { Length: > 0 } assets)
         {
-            outInfo.MojangAssetIndex = new MojangAssetIndexInfo(outInfo.Assets);
+            outInfo.MojangAssetIndex = new MojangAssetIndexInfo(assets);
         }
 
         outInfo.ReleaseTime = ParseUtils.TimeFromS3Time(dto.ReleaseTime ?? "");

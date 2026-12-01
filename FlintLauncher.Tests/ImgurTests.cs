@@ -80,9 +80,9 @@ public class ImgurTests : IDisposable
         Assert.Equal("2026-09-13_10.11.12.png", shot.FileName());
         // QFileInfo::baseName(): everything before the first '.'
         Assert.Equal("2026-09-13_10", shot.BaseName());
-        Assert.Equal("", shot.Url);
-        Assert.Equal("", shot.ImgurId);
-        Assert.Equal("", shot.ImgurDeleteHash);
+        Assert.Null(shot.Url);
+        Assert.Null(shot.ImgurId);
+        Assert.Null(shot.ImgurDeleteHash);
     }
 
     // ---------------------------------------------------------------- ImgurUpload
@@ -268,8 +268,8 @@ public class ImgurTests : IDisposable
         {
             Assert.Equal("Failed to create album", e.Message);
         }
-        Assert.Equal("", result.DeleteHash);
-        Assert.Equal("", result.Id);
+        Assert.Null(result.DeleteHash);
+        Assert.Null(result.Id);
     }
 
     [Fact]
@@ -320,9 +320,9 @@ public class ImgurTests : IDisposable
         var upload = MakeUpload(shot, _server.BaseUrl + "/", "cid");
         await upload.UploadAsync();
 
-        Assert.Equal("", shot.ImgurId);
-        Assert.Equal("", shot.Url);
-        Assert.Equal("", shot.ImgurDeleteHash);
+        Assert.Null(shot.ImgurId);
+        Assert.Null(shot.Url);
+        Assert.Null(shot.ImgurDeleteHash);
     }
 
     [Fact]

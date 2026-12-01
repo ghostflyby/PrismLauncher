@@ -289,7 +289,7 @@ public sealed partial class FlameCreationTask : InstanceTask
 
         if (Icon != "default")
         {
-            _newInstance.SetIconKey(Icon);
+            _newInstance.SetIconKey(Icon ?? "");
         }
         else
         {
@@ -437,6 +437,11 @@ public sealed partial class FlameCreationTask : InstanceTask
     /// <summary>The untrusted files reported when TrustedSource is false (see header note).</summary>
     public List<LocalPath> UntrustedMods { get; private set; } = [];
 
+    /// <summary>The resolved version of a manifest file; the resolution task fills every
+    /// file, and one whose id never resolved has no URL or name to offer.</summary>
+    private static IndexedVersion ResolvedVersion(FlameFile file) =>
+        file.Version ?? throw new InvalidOperationException($"the CurseForge file {file.FileId} did not resolve");
+
     /// <summary>Port of FlameCreationTask::idResolverSucceeded.</summary>
     private async Task IdResolverSucceeded(CancellationToken cancellationToken)
     {
@@ -447,7 +452,7 @@ public sealed partial class FlameCreationTask : InstanceTask
         {
             if (!result.Required)
             {
-                optionalFiles.Add((new LocalPath(result.TargetFolder) / result.Version.FileName).Value);
+                optionalFiles.Add((new LocalPath(result.TargetFolder) / ResolvedVersion(result).FileName).Value);
             }
         }
 
@@ -458,23 +463,23 @@ public sealed partial class FlameCreationTask : InstanceTask
         var anyBlocked = false;
         foreach (var result in results)
         {
-            if (result.Pack.ResourceType != ResourceType.Mod)
+            var version = ResolvedVersion(result);
+            if (result.Pack?.ResourceType != ResourceType.Mod)
             {
-                _otherResources.Add((result.Version.FileName, result.TargetFolder));
+                _otherResources.Add((version.FileName, result.TargetFolder));
             }
 
             // skip optional mods that were not selected
-            if (result.Version.DownloadUrl is null)
+            if (version.DownloadUrl is null)
             {
                 var blockedMod = new BlockedMod
                 {
-                    Name = result.Version.FileName,
-                    WebsiteUrl = $"{result.Pack.WebsiteUrl}/download/{result.Version.FileId}",
+                    Name = version.FileName,
+                    WebsiteUrl = $"{result.Pack?.WebsiteUrl}/download/{version.FileId}",
                     Matched = false,
-                    LocalPath = "",
                     TargetFolder = result.TargetFolder,
                 };
-                var fileName = FileNaming.RemoveInvalidPathChars(result.Version.FileName);
+                var fileName = FileNaming.RemoveInvalidPathChars(version.FileName);
                 var relpath = new LocalPath(result.TargetFolder) / fileName;
                 blockedMod.Disabled = !result.Required && !IsOptionalSelected(relpath.Value);
 
@@ -521,7 +526,8 @@ public sealed partial class FlameCreationTask : InstanceTask
 
         foreach (var result in results)
         {
-            var fileName = FileNaming.RemoveInvalidPathChars(result.Version.FileName);
+            var version = ResolvedVersion(result);
+            var fileName = FileNaming.RemoveInvalidPathChars(version.FileName);
             var relpath = new LocalPath(result.TargetFolder) / fileName;
 
             if (!result.Required && !IsOptionalSelected(relpath.Value))
@@ -531,7 +537,7 @@ public sealed partial class FlameCreationTask : InstanceTask
 
             var path = StagingPath / "minecraft" / relpath;
 
-            if (result.Version.DownloadUrl is { } downloadUrl)
+            if (version.DownloadUrl is { } downloadUrl)
             {
                 downloads.Add(HttpDownloadTask.ToFile(new Uri(downloadUrl), path, _http));
             }
@@ -555,14 +561,14 @@ public sealed partial class FlameCreationTask : InstanceTask
         SetProgress(i, total);
         foreach (var mod in blockedMods)
         {
-            if (!mod.Matched)
+            if (!mod.Matched || mod.LocalPath is not { } localPath || mod.TargetFolder is not { } targetFolder)
             {
                 continue;
             }
 
             // the ".disabled" suffix rides on the file name, like in setupDownloadJob
             var name = mod.Disabled ? mod.Name + ".disabled" : mod.Name;
-            var destPath = StagingPath / "minecraft" / mod.TargetFolder / name;
+            var destPath = StagingPath / "minecraft" / targetFolder / name;
 
             EmitStatus($"Copying Blocked Mods ({i} out of {total} are done)");
 
@@ -571,7 +577,7 @@ public sealed partial class FlameCreationTask : InstanceTask
             try
             {
                 FileOps.EnsureFilePathExists(destPath);
-                File.Copy(mod.LocalPath, destPath.Value, overwrite: true);
+                File.Copy(localPath, destPath.Value, overwrite: true);
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
             {
@@ -641,24 +647,30 @@ public sealed partial class FlameCreationTask : InstanceTask
         var folder = StagingPath / "minecraft" / "mods" / ".index";
         foreach (var file in results)
         {
+            var ver = ResolvedVersion(file);
             if (file.TargetFolder != "mods"
-                || (file.Version.FileName.EndsWith(".zip", StringComparison.Ordinal)
-                    && !zipMods.Contains(file.Version.FileName)))
+                || (ver.FileName.EndsWith(".zip", StringComparison.Ordinal)
+                    && !zipMods.Contains(ver.FileName)))
             {
                 continue;
             }
 
+            if (file.Pack is not { } pack)
+            {
+                EmitStatus($"Failed to generate metadata for {ver.FileName}");
+                continue;
+            }
+
             // LocalResourceUpdateTask::executeTask (create + write the .pw.toml index)
-            var ver = file.Version;
             ver.FileName = FileNaming.RemoveInvalidPathChars(ver.FileName);
-            var pwMod = MetadataHandler.Create(folder, file.Pack, ver);
+            var pwMod = MetadataHandler.Create(folder, pack, ver);
             if (pwMod is { IsValid: true })
             {
                 MetadataHandler.Update(folder, pwMod);
             }
             else
             {
-                EmitStatus($"Failed to generate metadata for {file.Version.FileName}");
+                EmitStatus($"Failed to generate metadata for {ver.FileName}");
             }
         }
 
@@ -675,11 +687,11 @@ public sealed partial class FlameCreationTask : InstanceTask
     {
         foreach (var file in results)
         {
-            if (file.Version.FileName == fileName)
+            if (ResolvedVersion(file).FileName == fileName)
             {
-                if (file.Pack.ResourceType != ResourceType.Unknown)
+                if (file.Pack?.ResourceType is { } resourceType && resourceType != ResourceType.Unknown)
                 {
-                    return file.Pack.ResourceType;
+                    return resourceType;
                 }
 
                 break;

@@ -47,16 +47,19 @@ public sealed class FlintConfig
     /// <summary>Update channel; TODO: derive from git branch / SourceRevisionId at build time.</summary>
     public string VersionChannel { get; init; } = "develop";
 
-    public string GitCommit { get; init; } = "";
-    public string GitTag { get; init; } = "";
-    public string GitRefspec { get; init; } = "";
+    /// <summary>Build-time git metadata; null when the build embedded none.</summary>
+    public string? GitCommit { get; init; }
+    public string? GitTag { get; init; }
+    public string? GitRefspec { get; init; }
 
     public bool UpdaterEnabled { get; init; } = false; // GUI updaters are not ported
     public bool JavaDownloaderEnabled { get; init; } = true;
 
     public string BuildPlatform { get; init; } = "unknown";
-    public string BuildArtifact { get; init; } = "";
-    public string BuildDate { get; init; } = "";
+
+    /// <summary>Build-time provenance; null when the build embedded none.</summary>
+    public string? BuildArtifact { get; init; }
+    public string? BuildDate { get; init; }
 
     // ---- URLs (kept identical to Prism so data and metadata stay compatible) ---
 
@@ -88,7 +91,7 @@ public sealed class FlintConfig
     // IMPORTANT: the CurseForge API key in the upstream CMakeLists is issued specifically to
     // Prism Launcher and must NOT be reused by derivative works (see upstream CMakeLists.txt
     // comment). Flint ships without one; users set their own key via the FlameKeyOverride setting.
-    public string FlameApiKey { get; init; } = "";
+    public string? FlameApiKey { get; init; }
 
     // ---- Mod platforms ----------------------------------------------------------
 

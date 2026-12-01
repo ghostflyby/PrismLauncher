@@ -247,9 +247,8 @@ public class FlameApiTests : IDisposable
         var dto = JsonSerializer.Deserialize(FlamePayloads.ProjectJson(
             id: 123, name: "Test Mod", slug: "test-mod"), FlameJsonContext.Default.FlameProject);
 
-        var pack = new IndexedPack();
         Assert.NotNull(dto);
-        FlameMod.LoadIndexedPack(pack, dto);
+        var pack = FlameMod.LoadIndexedPack(dto);
 
         Assert.Equal("123", pack.AddonId);
         Assert.Equal(ResourceProvider.Flame, pack.Provider);
@@ -269,14 +268,12 @@ public class FlameApiTests : IDisposable
         var older = FlamePayloads.FileJson(_server.Url, fileId: 1, fileDate: "2023-01-01T00:00:00Z");
         var newer = FlamePayloads.FileJson(_server.Url, fileId: 2, fileDate: "2024-01-01T00:00:00Z");
 
-        var pack = new IndexedPack { AddonId = "123" };
         var doc = JsonSerializer.Deserialize(
             $$"""{"data": [{{older}},{{newer}}]}""", FlameJsonContext.Default.FlameFileList);
         Assert.NotNull(doc);
-        Assert.True(FlameMod.LoadIndexedPackVersionsFromResponse(pack, doc));
+        var versions = FlameMod.LoadIndexedPackVersions("123", doc.Data);
 
-        Assert.True(pack.VersionsLoaded);
-        Assert.Equal(["2", "1"], pack.Versions.Select(v => v.FileId));
+        Assert.Equal(["2", "1"], versions.Select(v => v.FileId));
     }
 
     // --------------------------------------------------------- latest-version logic
@@ -286,8 +283,11 @@ public class FlameApiTests : IDisposable
     {
         return new IndexedVersion
         {
+            AddonId = "123",
             FileId = fileId,
+            Version = "version " + fileId,
             Date = date,
+            FileName = fileId + ".jar",
             Loaders = loaders,
             VersionType = versionType ?? IndexedVersionType.Invalid,
         };
@@ -435,11 +435,17 @@ public class FlameApiTests : IDisposable
         await FileResolvingTask.RunAsync(manifest, _modrinth, _http, _flameApi,
             cancellationToken: TestContext.Current.CancellationToken);
         var file = manifest.Files[456];
-        Assert.Equal("456", file.Version.FileId);
-        Assert.Equal("test.jar", file.Version.FileName);
-        Assert.Equal(_baseUrl + "/mod.bin", file.Version.DownloadUrl);
-        Assert.Equal("123", file.Pack.AddonId);
-        Assert.Equal("test-mod", file.Pack.Slug);
+        if (file.Version is not { } version)
+        {
+            Assert.Fail("the file version did not resolve");
+            return;
+        }
+
+        Assert.Equal("456", version.FileId);
+        Assert.Equal("test.jar", version.FileName);
+        Assert.Equal(_baseUrl + "/mod.bin", version.DownloadUrl);
+        Assert.Equal("123", file.Pack?.AddonId);
+        Assert.Equal("test-mod", file.Pack?.Slug);
         Assert.Equal("mods", file.TargetFolder);
     }
 
@@ -461,7 +467,12 @@ public class FlameApiTests : IDisposable
             fallbackMrBlockedMods: false, cancellationToken: TestContext.Current.CancellationToken);
 
         // the resolve succeeds; the blocked state is the *missing download URL*
-        var version = manifest.Files[456].Version;
+        if (manifest.Files[456].Version is not { } version)
+        {
+            Assert.Fail("the file version did not resolve");
+            return;
+        }
+
         Assert.Null(version.DownloadUrl);
         Assert.Equal("456", version.FileId);
     }
@@ -480,7 +491,7 @@ public class FlameApiTests : IDisposable
 
         await FileResolvingTask.RunAsync(manifest, _modrinth, _http, _flameApi,
             cancellationToken: TestContext.Current.CancellationToken);
-        Assert.Equal(ResourceType.World, manifest.Files[456].Pack.ResourceType);
+        Assert.Equal(ResourceType.World, manifest.Files[456].Pack?.ResourceType);
         Assert.Equal("saves", manifest.Files[456].TargetFolder);
     }
 

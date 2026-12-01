@@ -95,7 +95,7 @@ public class InstanceCopyTask : InstanceTask
                 "InstanceTask requires SetParentEnvironment before execution."));
         BaseInstance inst = new NullInstance(instanceSettings, StagingPath);
         inst.SetName(Name());
-        inst.SetIconKey(Icon);
+        inst.SetIconKey(Icon ?? "");
         inst.RegenerateUuid();
         if (!_keepPlaytime)
         {

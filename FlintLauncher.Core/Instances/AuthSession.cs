@@ -23,23 +23,24 @@ public enum LaunchMode
     Demo,
 }
 
-/// <summary>Port of AuthSession: the launch-time view of an account.</summary>
+/// <summary>Port of AuthSession: the launch-time view of an account. The members are null
+/// until the session was filled from an account.</summary>
 public sealed class AuthSession
 {
     /// <summary>combined session ID</summary>
-    public string Session = "";
+    public string? Session;
 
     /// <summary>volatile auth token</summary>
-    public string AccessToken = "";
+    public string? AccessToken;
 
     /// <summary>profile name</summary>
-    public string PlayerName = "";
+    public string? PlayerName;
 
     /// <summary>profile ID</summary>
-    public string Uuid = "";
+    public string? Uuid;
 
     /// <summary>'msa' or 'offline', depending on account type</summary>
-    public string UserType = "";
+    public string? UserType;
 
     /// <summary>the actual launch mode for this session</summary>
     public LaunchMode LaunchMode = LaunchMode.Normal;

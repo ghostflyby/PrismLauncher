@@ -44,9 +44,9 @@ public static class AssetUpdateTask
 
         // Net::ApiRequest::makeCached(indexUrl, entry) — no extra options upstream
         var dl = HttpDownloadTask.Cached(metacache, new Uri(indexUrl), entry);
-        if (assets.Sha1.Length != 0)
+        if (assets.Sha1 is { Length: > 0 } sha1)
         {
-            dl.RequireChecksum(HashAlgorithmName.SHA1, assets.Sha1);
+            dl.RequireChecksum(HashAlgorithmName.SHA1, sha1);
         }
 
         await dl.DownloadAsync(null, cancellationToken).ConfigureAwait(false);
@@ -68,9 +68,9 @@ public static class AssetUpdateTask
 
         string a1 = assets.Id + ".json";
         var assetFname = inst.AssetIndexesDir / a1;
-        var index = new AssetsIndex();
         // FIXME: this looks like a job for a generic validator based on json schema?
-        if (!AssetsUtils.LoadAssetsIndexJson(assets.Id, assetFname, index))
+        var index = AssetsUtils.LoadAssetsIndexJson(assets.Id, assetFname);
+        if (index is null)
         {
             var metacache = inst.MetaCache ?? throw new InvalidOperationException(
                 $"no meta cache stamped on instance '{inst.Name()}' — the composition root must inject it");

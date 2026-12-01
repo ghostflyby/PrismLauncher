@@ -130,7 +130,7 @@ public class LocalModParseTests : IDisposable
 
         // the parse "succeeds" (a metadata candidate was found) but yields no details
         Assert.True(ModUtils.Process(mod));
-        Assert.Equal("", mod.Details.ModId);
+        Assert.Null(mod.Details.ModId);
         Assert.False(mod.Valid);
     }
 
@@ -158,9 +158,9 @@ public class LocalModParseTests : IDisposable
         Assert.Equal("Junk Mod", mod.Details.Name);
         Assert.Equal(["", "", ""], mod.Details.Authors);
         var license = Assert.Single(mod.Details.Licenses);
-        Assert.Equal("", license.Name);
+        Assert.Null(license.Name);
         Assert.Equal("MIT", license.Id);
-        Assert.Equal("", mod.Details.IconFile);
+        Assert.Null(mod.Details.IconFile);
     }
 
     // ------------------------------------------------------------------ quilt
@@ -234,7 +234,7 @@ public class LocalModParseTests : IDisposable
 
         var mod = Parsed(jar);
 
-        Assert.Equal("", mod.Details.ModId);
+        Assert.Null(mod.Details.ModId);
     }
 
     // ------------------------------------------------------------------ forge TOML
@@ -393,7 +393,7 @@ public class LocalModParseTests : IDisposable
     {
         var details = ModUtils.ReadMcModToml("name =");
 
-        Assert.Equal("", details.ModId);
+        Assert.Null(details.ModId);
         Assert.Empty(details.Dependencies);
     }
 
@@ -447,7 +447,7 @@ public class LocalModParseTests : IDisposable
 
         var mod = Parsed(jar);
 
-        Assert.Equal("", mod.Details.ModId);
+        Assert.Null(mod.Details.ModId);
     }
 
     // ------------------------------------------------------------------ mcmod.info
@@ -494,7 +494,7 @@ public class LocalModParseTests : IDisposable
 
         var mod = Parsed(jar);
 
-        Assert.Equal("", mod.Details.Name);
+        Assert.Null(mod.Details.Name);
         Assert.Equal("copied", mod.Details.ModId);
     }
 
@@ -626,7 +626,7 @@ public class LocalModParseTests : IDisposable
         var mod = new Mod(new AbsolutePath(dir));
 
         Assert.False(ModUtils.Process(mod));
-        Assert.Equal("", mod.Details.ModId);
+        Assert.Null(mod.Details.ModId);
     }
 
     [Fact]

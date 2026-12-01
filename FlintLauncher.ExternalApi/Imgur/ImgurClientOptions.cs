@@ -12,6 +12,6 @@ public sealed class ImgurClientOptions
     public string BaseUrl { get; set; } = "https://api.imgur.com/3/";
 
     /// <summary>The application's imgur client id, sent as "Client-ID &lt;id&gt;" (the host
-    /// applies the product's id from its own configuration).</summary>
-    public string ClientId { get; set; } = "";
+    /// applies the product's id from its own configuration); null sends no header.</summary>
+    public string? ClientId { get; set; }
 }

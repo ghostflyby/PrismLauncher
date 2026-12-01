@@ -97,6 +97,8 @@ public class PackwizTests
         {
             AddonId = "kYq5qkSL",
             FileId = "ug2qKTPR",
+            Version = "1.1.1+1.18",
+            Date = "2024-01-01T00:00:00Z",
             FileName = "borderless-mining-1.1.1+1.18.jar",
             DownloadUrl = "https://cdn.modrinth.com/data/kYq5qkSL/versions/1.1.1+1.18/borderless-mining-1.1.1+1.18.jar",
             HashType = "sha512",
@@ -146,10 +148,11 @@ public class PackwizTests
         {
             AddonId = "327154",
             FileId = "3509043",
+            Version = "1.0.7",
+            Date = "2024-01-01T00:00:00Z",
             FileName = "screenshot-to-clipboard-1.0.7-fabric.jar",
             HashType = "murmur2",
             Hash = "1781245820",
-            Version = "1.0.7",
         };
         var mod = Packwiz.CreateModFormat(pack, version);
         Assert.NotNull(mod);
@@ -258,7 +261,9 @@ public class PackwizTests
     [Fact]
     public void CreateModFormat_RejectsMissingRequiredFields()
     {
-        Assert.Null(Packwiz.CreateModFormat(new IndexedPack(), new IndexedVersion()));
+        Assert.Null(Packwiz.CreateModFormat(
+            new IndexedPack { AddonId = "", Name = "" },
+            new IndexedVersion { AddonId = "", FileId = "", Version = "", Date = "", FileName = "" }));
     }
 
     [Fact]

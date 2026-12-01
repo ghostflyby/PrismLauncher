@@ -27,7 +27,7 @@ public sealed class XboxAuthorizationStep(
         try
         {
             var granted = (await AuthStepHttp.SendAsync(
-                    _auth.Mojang.Xbox.XstsAuthorize(Data.UserToken.Value, relyingParty),
+                    _auth.Mojang.Xbox.XstsAuthorize(Data.UserToken.Value ?? "", relyingParty),
                     _auth.Http, autoRetry: true, cancellationToken).ConfigureAwait(false))
                 .ToToken();
 

@@ -176,11 +176,11 @@ public sealed class AutoInstallJava(LaunchTask parent, HttpClient http, Absolute
                 Func<IProgress<TaskProgress>?, CancellationToken, Task>? download = java.DownloadType switch
                 {
                     JavaDownloadType.Manifest => (progress, token) => ManifestDownloadTask.DownloadAsync(
-                        new Uri(java.Url), finalPath, http, token, progress,
-                        java.ChecksumType, java.ChecksumHash),
+                        new Uri(java.Url ?? ""), finalPath, http, token, progress,
+                        java.ChecksumType ?? "", java.ChecksumHash ?? ""),
                     JavaDownloadType.Archive => (progress, token) => ArchiveDownloadTask.DownloadAsync(
-                        new Uri(java.Url), finalPath, http, token, progress,
-                        java.ChecksumType, java.ChecksumHash),
+                        new Uri(java.Url ?? ""), finalPath, http, token, progress,
+                        java.ChecksumType ?? "", java.ChecksumHash ?? ""),
                     _ => null,
                 };
 

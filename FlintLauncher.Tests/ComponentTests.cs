@@ -214,7 +214,7 @@ public class ComponentTests : IDisposable
 
         var launchProfile = new LaunchProfile();
         component.ApplyTo(launchProfile);
-        Assert.Equal("", launchProfile.GetMainClass()); // nothing applied
+        Assert.Null(launchProfile.GetMainClass()); // nothing applied
 
         // and a component without a version file propagates its problem severity
         var broken = new Component(profile, "test.b");

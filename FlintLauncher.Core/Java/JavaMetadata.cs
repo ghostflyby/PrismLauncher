@@ -44,29 +44,30 @@ public sealed record JavaMetadata : IComparable<JavaMetadata>,
     /// <summary>Port of BaseVersion::descriptor().</summary>
     public string Descriptor() => Version.ToString();
 
-    /// <summary>Port of BaseVersion::name().</summary>
-    public string Name { get; internal init; } = "";
+    /// <summary>Port of BaseVersion::name(); null when the runtime metadata carried none.</summary>
+    public string? Name { get; internal init; }
 
     /// <summary>Port of BaseVersion::typeString().</summary>
-    public string TypeString() => Vendor;
+    public string TypeString() => Vendor ?? "";
 
-    public string Vendor { get; init; } = "";
+    public string? Vendor { get; init; }
 
-    public string Url { get; init; } = "";
+    public string? Url { get; init; }
 
     public DateTimeOffset? ReleaseTime { get; init; }
 
-    public string ChecksumType { get; set; } = "";
+    public string? ChecksumType { get; set; }
 
-    public string ChecksumHash { get; set; } = "";
+    public string? ChecksumHash { get; set; }
 
     public JavaDownloadType DownloadType { get; init; } = JavaDownloadType.Unknown;
 
-    public string PackageType { get; init; } = "";
+    public string? PackageType { get; init; }
 
     public JvmVersion Version { get; init; } = JvmVersion.Unknown();
 
-    public string RuntimeOs { get; init; } = "";
+    /// <summary>the OS the runtime targets ("unknown" when the metadata omitted it).</summary>
+    public string RuntimeOs { get; init; } = "unknown";
 
     public static JavaDownloadType ParseDownloadType(string javaDownload)
     {

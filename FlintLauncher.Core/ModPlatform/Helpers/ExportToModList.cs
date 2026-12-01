@@ -63,30 +63,31 @@ public enum OptionalData : byte
     FileName = 1 << 3,
 }
 
-/// <summary>The per-mod data exportToModList consumes (Mod + its Packwiz metadata).</summary>
+/// <summary>The per-mod data exportToModList consumes (Mod + its Packwiz metadata). The
+/// string members are null when the mod's metadata did not carry them.</summary>
 public sealed class ModListMod
 {
-    public string Name { get; init; } = "";
-    public string ModId { get; init; } = "";
+    public required string Name { get; init; }
+    public string? ModId { get; init; }
 
     /// <summary>Mod::homepage().</summary>
-    public string Url { get; init; } = "";
+    public string? Url { get; init; }
 
     /// <summary>Mod::version() (the resolved details version).</summary>
-    public string Version { get; init; } = "";
+    public string? Version { get; init; }
 
     /// <summary>metadata()-&gt;version().toString(): the .pw.toml version, used when the
-    /// details version is empty.</summary>
-    public string MetadataVersion { get; init; } = "";
+    /// details version is empty; null when none was passed.</summary>
+    public string? MetadataVersion { get; init; }
 
     public IReadOnlyList<string> Authors { get; init; } = [];
 
     /// <summary>fileinfo().fileName().</summary>
-    public string FileName { get; init; } = "";
+    public required string FileName { get; init; }
 
     /// <summary>Builds the record from a Mod (without the metadata layer the C#
     /// Mod carries no .pw.toml data; pass it through <see cref="MetadataVersion"/>).</summary>
-    public static ModListMod FromMod(Mod mod, string metadataVersion = "")
+    public static ModListMod FromMod(Mod mod, string? metadataVersion = null)
     {
         return new ModListMod
         {
@@ -102,7 +103,7 @@ public sealed class ModListMod
 
     /// <summary>Port of the "ver" fallback of the C++: the details version, else the
     /// metadata version.</summary>
-    public string EffectiveVersion => Version.Length != 0 ? Version : MetadataVersion;
+    public string? EffectiveVersion => Version is { Length: > 0 } version ? version : MetadataVersion;
 }
 
 public static class ExportToModList
@@ -135,9 +136,9 @@ public static class ExportToModList
         foreach (var mod in mods)
         {
             var modName = ToHtmlEscaped(mod.Name);
-            if ((extraData & OptionalData.Url) != 0)
+            if ((extraData & OptionalData.Url) != 0 && mod.Url is { } htmlUrl)
             {
-                var url = ToHtmlEscaped(mod.Url);
+                var url = ToHtmlEscaped(htmlUrl);
                 if (url.Length != 0)
                 {
                     modName = $"<a href=\"{url}\">{modName}</a>";
@@ -145,13 +146,9 @@ public static class ExportToModList
             }
 
             var line = modName;
-            if ((extraData & OptionalData.Version) != 0)
+            if ((extraData & OptionalData.Version) != 0 && mod.EffectiveVersion is { Length: > 0 } ver)
             {
-                var ver = mod.EffectiveVersion;
-                if (ver.Length != 0)
-                {
-                    line += $" [{ToHtmlEscaped(ver)}]";
-                }
+                line += $" [{ToHtmlEscaped(ver)}]";
             }
 
             if ((extraData & OptionalData.Authors) != 0 && mod.Authors.Count != 0)
@@ -178,23 +175,16 @@ public static class ExportToModList
         foreach (var mod in mods)
         {
             var modName = ToMarkdownEscaped(mod.Name);
-            if ((extraData & OptionalData.Url) != 0)
+            if ((extraData & OptionalData.Url) != 0 && mod.Url is { Length: > 0 } url)
             {
-                var url = mod.Url;
-                if (url.Length != 0)
-                {
-                    modName = $"[{modName}]({url})";
-                }
+                modName = $"[{modName}]({url})";
             }
 
             var line = modName;
-            if ((extraData & OptionalData.Version) != 0)
+            if ((extraData & OptionalData.Version) != 0 && mod.EffectiveVersion is { Length: > 0 } markdownVer)
             {
-                var ver = ToMarkdownEscaped(mod.EffectiveVersion);
-                if (ver.Length != 0)
-                {
-                    line += $" [{ver}]";
-                }
+                var ver = ToMarkdownEscaped(markdownVer);
+                line += $" [{ver}]";
             }
 
             if ((extraData & OptionalData.Authors) != 0 && mod.Authors.Count != 0)
@@ -220,22 +210,14 @@ public static class ExportToModList
         foreach (var mod in mods)
         {
             var line = mod.Name;
-            if ((extraData & OptionalData.Url) != 0)
+            if ((extraData & OptionalData.Url) != 0 && mod.Url is { Length: > 0 } url)
             {
-                var url = mod.Url;
-                if (url.Length != 0)
-                {
-                    line += $" ({url})";
-                }
+                line += $" ({url})";
             }
 
-            if ((extraData & OptionalData.Version) != 0)
+            if ((extraData & OptionalData.Version) != 0 && mod.EffectiveVersion is { Length: > 0 } ver)
             {
-                var ver = mod.EffectiveVersion;
-                if (ver.Length != 0)
-                {
-                    line += $" [{ver}]";
-                }
+                line += $" [{ver}]";
             }
 
             if ((extraData & OptionalData.Authors) != 0 && mod.Authors.Count != 0)
@@ -262,14 +244,14 @@ public static class ExportToModList
         foreach (var mod in mods)
         {
             var entry = new ModListEntryJson { Name = mod.Name };
-            if ((extraData & OptionalData.Url) != 0 && mod.Url.Length != 0)
+            if ((extraData & OptionalData.Url) != 0 && mod.Url is { Length: > 0 } url)
             {
-                entry = entry with { Url = mod.Url };
+                entry = entry with { Url = url };
             }
 
-            if ((extraData & OptionalData.Version) != 0 && mod.EffectiveVersion.Length != 0)
+            if ((extraData & OptionalData.Version) != 0 && mod.EffectiveVersion is { Length: > 0 } effectiveVersion)
             {
-                entry = entry with { Version = mod.EffectiveVersion };
+                entry = entry with { Version = effectiveVersion };
             }
 
             if ((extraData & OptionalData.Authors) != 0 && mod.Authors.Count != 0)
@@ -297,12 +279,12 @@ public static class ExportToModList
             var data = new List<string> { mod.Name };
             if ((extraData & OptionalData.Url) != 0)
             {
-                data.Add(mod.Url);
+                data.Add(mod.Url ?? "");
             }
 
             if ((extraData & OptionalData.Version) != 0)
             {
-                data.Add(mod.EffectiveVersion);
+                data.Add(mod.EffectiveVersion ?? "");
             }
 
             if ((extraData & OptionalData.Authors) != 0)
@@ -359,9 +341,9 @@ public static class ExportToModList
         {
             lines.Add(lineTemplate
                 .Replace("{name}", mod.Name)
-                .Replace("{mod_id}", mod.ModId)
-                .Replace("{url}", mod.Url)
-                .Replace("{version}", mod.EffectiveVersion)
+                .Replace("{mod_id}", mod.ModId ?? "")
+                .Replace("{url}", mod.Url ?? "")
+                .Replace("{version}", mod.EffectiveVersion ?? "")
                 .Replace("{authors}", string.Join(", ", mod.Authors))
                 .Replace("{filename}", mod.FileName));
         }

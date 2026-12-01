@@ -55,7 +55,7 @@ public class RealAccountSmokeTests : IDisposable
             {
                 Assert.False(string.IsNullOrEmpty(account.ProfileName()));
                 // profile ids are Id128 (no dashes)
-                Assert.DoesNotContain('-', account.ProfileId());
+                Assert.DoesNotContain('-', account.ProfileId() ?? "");
             }
         }
 

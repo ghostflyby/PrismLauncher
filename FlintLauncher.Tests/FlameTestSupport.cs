@@ -85,7 +85,7 @@ internal sealed class StubFlameServer : IDisposable
     public List<string> Requests { get; } = [];
 
     // last request info (single-request tests only)
-    public string LastPath { get; private set; } = "";
+    public string? LastPath { get; private set; } = "";
     public Dictionary<string, string> LastQuery { get; } = new(StringComparer.Ordinal);
     public Dictionary<string, string> LastHeaders { get; } = new(StringComparer.Ordinal);
     public byte[]? LastBody { get; private set; }
@@ -315,7 +315,7 @@ internal sealed class FlamePackBuilder
     public byte[] ModBytes { get; set; } = "test flame mod jar content 0123456789"u8.ToArray();
     public string OptionsTxt { get; } = "flameOption:1\n";
     public string ConfigTxt { get; } = "key=value\n";
-    public string ManifestJson { get; private set; } = "";
+    public string? ManifestJson { get; private set; } = "";
 
     public static FlamePackBuilder Create(long projectId = 123, long fileId = 456,
         string mcVersion = "1.18.2", string loader = "forge-40.1.0")

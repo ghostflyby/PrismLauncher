@@ -208,9 +208,9 @@ internal sealed class StubModrinthResourceServer : IDisposable
 
     public string CategoriesJson { get; set; } = "[]";
 
-    public string DescriptionText { get; set; } = "";
+    public string? DescriptionText { get; set; } = "";
 
-    public string LastPath { get; private set; } = "";
+    public string? LastPath { get; private set; } = "";
 
     private void Handle(HttpListenerContext ctx)
     {
@@ -221,7 +221,7 @@ internal sealed class StubModrinthResourceServer : IDisposable
         byte[] body;
         if (path.EndsWith("/description", StringComparison.Ordinal))
         {
-            body = Encoding.UTF8.GetBytes(DescriptionText);
+            body = Encoding.UTF8.GetBytes(DescriptionText ?? "");
         }
         else if (path.EndsWith("/tag/category", StringComparison.Ordinal))
         {

@@ -162,8 +162,8 @@ public sealed class LegacyFtbPackInstallTask(LegacyFtbModpack pack, string versi
 
                         var forgeSpecifier = new GradleSpecifier(nameValue);
                         var forgeVersion = string.IsNullOrEmpty(pack.McVersion)
-                            ? forgeSpecifier.Version
-                            : forgeSpecifier.Version.Replace(pack.McVersion, "").Replace("-", "");
+                            ? forgeSpecifier.Version ?? ""
+                            : (forgeSpecifier.Version ?? "").Replace(pack.McVersion, "").Replace("-", "");
                         await components.SetComponentVersion("net.minecraftforge", forgeVersion,
                             cancellationToken: cancellationToken);
                         FileOps.DeletePath(new AbsolutePath(packJsonPath));
@@ -199,7 +199,7 @@ public sealed class LegacyFtbPackInstallTask(LegacyFtbModpack pack, string versi
             SetProgress(4, 4);
 
             instance.SetName(Name());
-            instance.SetIconKey(Icon == "default" ? "ftb_logo" : Icon);
+            instance.SetIconKey(Icon == "default" ? "ftb_logo" : Icon ?? "");
         }
 
         // (upstream calls downloadFiles(m_instance.get()) here — the update pipeline;

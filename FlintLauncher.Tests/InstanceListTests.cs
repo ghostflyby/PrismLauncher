@@ -127,7 +127,7 @@ public class InstanceListTests : IDisposable
 
         var inst = list.GetInstanceById("byid");
         Assert.NotNull(inst);
-        Assert.Same(inst, list.GetInstanceById(inst.Uuid));
+        Assert.Same(inst, list.GetInstanceById(inst.Uuid!));
     }
 
     // the addressing chain (inode → uuid → dirname) is the endpoint entry point
@@ -140,7 +140,7 @@ public class InstanceListTests : IDisposable
 
         var inst = list.ResolveInstance("alpha");
         Assert.NotNull(inst);
-        Assert.Same(inst, list.ResolveInstance(inst.Uuid));
+        Assert.Same(inst, list.ResolveInstance(inst.Uuid!));
         Assert.Null(list.ResolveInstance("missing"));
         Assert.Null(list.ResolveInstance(""));
     }
@@ -905,19 +905,19 @@ public class InstanceListTests : IDisposable
         Assert.NotNull(baseInst);
         Assert.NotNull(link);
         // the imported dirname became the target's uuid (import conversion)
-        Assert.Equal([baseInst.Uuid], link.GetLinkedInstances());
+        Assert.Equal([baseInst.Uuid!], link.GetLinkedInstances());
         // ...and the conversion persisted (the dual-track write landed the uuid form)
         using (var doc = JsonDocument.Parse(
                    File.ReadAllText(Path.Combine(_instancesDir, "link", "instance.json"))))
         {
-            Assert.Equal([baseInst.Uuid], doc.RootElement
+            Assert.Equal([baseInst.Uuid!], doc.RootElement
                 .GetProperty("misc").GetProperty("linkedInstances")
                 .EnumerateArray().Select(v => v.GetString()).ToList());
         }
 
         // consumers answer by either reference form
         Assert.Equal(["link"], list.GetLinkedInstancesById("base"));
-        Assert.Equal(["link"], list.GetLinkedInstancesById(baseInst.Uuid));
+        Assert.Equal(["link"], list.GetLinkedInstancesById(baseInst.Uuid!));
     }
 
     [Fact]
@@ -947,7 +947,7 @@ public class InstanceListTests : IDisposable
         list.LoadList();
         var ghost = list.GetInstanceById("ghost");
         Assert.NotNull(ghost);
-        Assert.Equal([ghost.Uuid], late.GetLinkedInstances());
+        Assert.Equal([ghost.Uuid!], late.GetLinkedInstances());
         Assert.Equal(["late-link"], list.GetLinkedInstancesById("ghost"));
     }
 
@@ -986,11 +986,11 @@ public class InstanceListTests : IDisposable
         var baseInst = list.GetInstanceById("base");
         Assert.NotNull(baseInst);
         link.AddLinkedInstanceId("base");
-        Assert.Equal([baseInst.Uuid], link.GetLinkedInstances());
+        Assert.Equal([baseInst.Uuid!], link.GetLinkedInstances());
 
         // an unknown reference appends verbatim (a not-yet-discovered target converts at
         // the next LoadList round)
         link.AddLinkedInstanceId("not-there-yet");
-        Assert.Equal([baseInst.Uuid, "not-there-yet"], link.GetLinkedInstances());
+        Assert.Equal([baseInst.Uuid!, "not-there-yet"], link.GetLinkedInstances());
     }
 }

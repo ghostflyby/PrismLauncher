@@ -356,7 +356,7 @@ public class InstanceList : INotifyCollectionChanged, INotifyPropertyChanged, IR
     /// <summary>The instance directory's stat inode, 0 when unavailable (Windows, or
     /// the directory vanished since LoadList).</summary>
     public long InodeOf(BaseInstance inst) =>
-        _inodeByUuid.GetValueOrDefault(inst.Uuid, DirectoryIdentity.Unavailable).Inode;
+        _inodeByUuid.GetValueOrDefault(inst.Uuid ?? "", DirectoryIdentity.Unavailable).Inode;
 
     /// <summary>Re-stats every instance dir; the index is local-only and never
     /// persisted, so a rebuild is always authoritative.</summary>
@@ -366,14 +366,19 @@ public class InstanceList : INotifyCollectionChanged, INotifyPropertyChanged, IR
         _uuidByInode.Clear();
         foreach (var inst in _instances)
         {
+            if (inst.Uuid is not { } uuid)
+            {
+                continue;
+            }
+
             var identity = DirectoryIdentity.Of(inst.InstanceRoot);
             if (!identity.IsAvailable)
             {
                 continue; // platform without identity support (Windows) or a vanished dir
             }
 
-            _inodeByUuid[inst.Uuid] = identity;
-            _uuidByInode[identity] = inst.Uuid;
+            _inodeByUuid[uuid] = identity;
+            _uuidByInode[identity] = uuid;
         }
     }
 
@@ -512,7 +517,7 @@ public class InstanceList : INotifyCollectionChanged, INotifyPropertyChanged, IR
         EnsureGroupsLoaded();
         // the member key is the uuid; the dirname fallback covers a staged commit's
         // transient not-yet-converted member
-        return _groups.GroupOfInstance(inst.Uuid, inst.Id());
+        return _groups.GroupOfInstance(inst.Uuid ?? "", inst.Id());
     }
 
     public void SetInstanceGroup(string id, string name)
@@ -525,7 +530,7 @@ public class InstanceList : INotifyCollectionChanged, INotifyPropertyChanged, IR
         }
 
         EnsureGroupsLoaded();
-        if (_groups.SetMemberGroup(inst.Uuid, name))
+        if (_groups.SetMemberGroup(inst.Uuid ?? "", name))
         {
             inst.NotifyChanged();
         }
@@ -620,7 +625,7 @@ public class InstanceList : INotifyCollectionChanged, INotifyPropertyChanged, IR
         // drop the group membership under BOTH reference forms (the uuid member plus a
         // possibly not-yet-converted dirname member from a staged commit)
         EnsureGroupsLoaded();
-        _groups.RemoveMember(inst.Uuid);
+        _groups.RemoveMember(inst.Uuid ?? "");
         _groups.RemoveMember(inst.Id());
 
         // release the watcher tenancy BEFORE the delete: the folder models' watches
@@ -1162,7 +1167,7 @@ public class InstanceList : INotifyCollectionChanged, INotifyPropertyChanged, IR
                 var backoff = MinBackoff;
                 while (true)
                 {
-                    if (parent.CommitStagedInstance(stagingPath.Value, child, child.Group))
+                    if (parent.CommitStagedInstance(stagingPath.Value, child, child.Group ?? ""))
                     {
                         committed = true;
                         return;

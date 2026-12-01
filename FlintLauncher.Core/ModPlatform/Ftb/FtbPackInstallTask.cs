@@ -171,22 +171,28 @@ public sealed class FtbPackInstallTask(
 
             var resultsFile = results.Files[fileId];
             var localFile = Manifest.Files[index];
+            if (resultsFile.Version is not { } version)
+            {
+                // the file id never resolved through the API; without a version there is
+                // neither a URL nor a name to offer
+                throw new InvalidOperationException(
+                    $"the CurseForge file {resultsFile.FileId} did not resolve");
+            }
 
             // First check for blocked mods
-            if (resultsFile.Version.DownloadUrl is null)
+            if (version.DownloadUrl is null)
             {
                 _blockedMods.Add(new BlockedMod
                 {
-                    Name = resultsFile.Version.FileName,
-                    WebsiteUrl = $"{resultsFile.Pack.WebsiteUrl}/download/{resultsFile.FileId}",
+                    Name = version.FileName,
+                    WebsiteUrl = $"{resultsFile.Pack?.WebsiteUrl}/download/{resultsFile.FileId}",
                     Matched = false,
-                    LocalPath = "",
                     TargetFolder = resultsFile.TargetFolder,
                 });
             }
             else
             {
-                localFile.Url = resultsFile.Version.DownloadUrl;
+                localFile.Url = version.DownloadUrl;
             }
         }
 
@@ -273,7 +279,7 @@ public sealed class FtbPackInstallTask(
         components.SaveNow();
 
         instance.SetName(Name());
-        instance.SetIconKey(Icon);
+        instance.SetIconKey(Icon ?? "");
         instance.SetManagedPack("ftb", pack.Id.ToString(), pack.Name,
             Manifest.Id.ToString(), Manifest.Name);
 
@@ -328,15 +334,15 @@ public sealed class FtbPackInstallTask(
         SetProgress(i, total);
         foreach (var mod in _blockedMods)
         {
-            if (!mod.Matched)
+            if (!mod.Matched || mod.LocalPath is not { } localPath || mod.TargetFolder is not { } targetFolder)
             {
                 continue;
             }
 
-            var destPath = new AbsolutePath(StagingPath) / ".minecraft" / mod.TargetFolder / mod.Name;
+            var destPath = new AbsolutePath(StagingPath) / ".minecraft" / targetFolder / mod.Name;
             EmitStatus($"Copying Blocked Mods ({i} out of {total} are done)");
 
-            if (!FileOps.Copy(new AbsolutePath(mod.LocalPath), destPath))
+            if (!FileOps.Copy(new AbsolutePath(localPath), destPath))
             {
                 // (the C++ only logs the failure)
             }

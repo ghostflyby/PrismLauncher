@@ -70,15 +70,15 @@ public static partial class OneSixVersionFormat
     internal static LibraryOutJson LibraryToJson(Library library)
     {
         var wire = MojangVersionFormat.LibraryToJson(library);
-        if (library.AbsoluteUrl.Length != 0 || library.Hint.Length != 0 ||
-            library.FilenameOverride.Length != 0 || library.DisplayNameValue.Length != 0)
+        if (library.AbsoluteUrl is { Length: > 0 } || library.Hint is { Length: > 0 } ||
+            library.FilenameOverride is { Length: > 0 } || library.DisplayNameValue is { Length: > 0 })
         {
             wire = wire with
             {
-                MmcAbsoluteUrl = library.AbsoluteUrl.Length != 0 ? library.AbsoluteUrl : null,
-                MmcHint = library.Hint.Length != 0 ? library.Hint : null,
-                MmcFilename = library.FilenameOverride.Length != 0 ? library.FilenameOverride : null,
-                MmcDisplayname = library.DisplayNameValue.Length != 0 ? library.DisplayNameValue : null,
+                MmcAbsoluteUrl = library.AbsoluteUrl is { Length: > 0 } absoluteUrl ? absoluteUrl : null,
+                MmcHint = library.Hint is { Length: > 0 } hint ? hint : null,
+                MmcFilename = library.FilenameOverride is { Length: > 0 } filenameOverride ? filenameOverride : null,
+                MmcDisplayname = library.DisplayNameValue is { Length: > 0 } displayNameValue ? displayNameValue : null,
             };
         }
 
@@ -224,7 +224,7 @@ public static partial class OneSixVersionFormat
             foreach (var agentDto in agents)
             {
                 var lib = MapLib(agentDto, outInfo, filename);
-                outInfo.Agents.Add(new Agent(lib, agentDto.Argument ?? ""));
+                outInfo.Agents.Add(new Agent(lib, agentDto.Argument));
             }
         }
 
@@ -234,11 +234,11 @@ public static partial class OneSixVersionFormat
             outInfo.MainJar = MapLib(mainJarDto, outInfo, filename);
         }
         // else reconstruct it from downloads and id ... if that's available
-        else if (outInfo.MinecraftVersion.Length != 0)
+        else if (outInfo.MinecraftVersion is { Length: > 0 } minecraftVersion)
         {
             var lib = new Library
             {
-                Name = new GradleSpecifier($"com.mojang:minecraft:{outInfo.MinecraftVersion}:client"),
+                Name = new GradleSpecifier($"com.mojang:minecraft:{minecraftVersion}:client"),
             };
             // we have a reliable client download, use it.
             if (outInfo.MojangDownloads.TryGetValue("client", out var clientDownload))
@@ -328,12 +328,12 @@ public static partial class OneSixVersionFormat
     {
         var wire = new VersionFileOutJson
         {
-            Name = patch.Name.Length != 0 ? patch.Name : null,
-            Uid = patch.Uid.Length != 0 ? patch.Uid : null,
-            Version = patch.Version.Length != 0 ? patch.Version : null,
+            Name = patch.Name is { Length: > 0 } name ? name : null,
+            Uid = patch.Uid is { Length: > 0 } uid ? uid : null,
+            Version = patch.Version is { Length: > 0 } version ? version : null,
             FormatVersion = (int)MetadataVersion.InitialRelease,
             MainJar = patch.MainJar is { } mainJar ? LibraryToJson(mainJar) : null,
-            AppletClass = patch.AppletClass.Length != 0 ? patch.AppletClass : null,
+            AppletClass = patch.AppletClass is { Length: > 0 } appletClass ? appletClass : null,
             AddTweakers = patch.AddTweakers.Count != 0 ? [.. patch.AddTweakers] : null,
             // QSet iteration order is unspecified upstream; a sorted list keeps the output deterministic
             AddTraits = patch.Traits.Count != 0
@@ -341,8 +341,8 @@ public static partial class OneSixVersionFormat
                 : null,
             AddJvmArgs = patch.AddnJvmArguments.Count != 0 ? [.. patch.AddnJvmArguments] : null,
             Agents = patch.Agents.Count != 0
-                ? patch.Agents.Select(agent => agent.Argument.Length != 0
-                    ? LibraryToJson(agent.Library) with { Argument = agent.Argument }
+                ? patch.Agents.Select(agent => agent.Argument is { Length: > 0 } argument
+                    ? LibraryToJson(agent.Library) with { Argument = argument }
                     : LibraryToJson(agent.Library)).ToList()
                 : null,
             Libraries = patch.Libraries.Count != 0 ? patch.Libraries.Select(LibraryToJson).ToList() : null,

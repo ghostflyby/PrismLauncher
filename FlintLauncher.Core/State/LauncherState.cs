@@ -23,8 +23,8 @@ public sealed record LauncherState : IStateVersioned
     /// <summary>The one-shot automatic-java-download consent ask.</summary>
     public bool UserAskedAboutAutomaticJavaDownload { get; init; }
 
-    /// <summary>The offline-launch name suggestion (LaunchController writes it back).</summary>
-    public string LastOfflinePlayerName { get; init; } = "";
+    /// <summary>The offline-launch name suggestion (LaunchController writes it back); null when none was recorded.</summary>
+    public string? LastOfflinePlayerName { get; init; }
 
     /// <summary>Per-binary java probe cache, keyed by the executable path.</summary>
     public JavaDetectState Java { get; init; } = new();

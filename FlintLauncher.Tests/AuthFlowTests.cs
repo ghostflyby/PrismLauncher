@@ -211,7 +211,7 @@ public class AuthFlowTests : IDisposable
 
         // NOTE (upstream): Succeed even if we do not have a profile. This is a valid account state.
         Assert.Equal(AccountTaskState.Succeeded, flow.TaskState);
-        Assert.Equal("", account.AccountData.ProfileId());
+        Assert.Null(account.AccountData.ProfileId());
         Assert.Equal("No Minecraft profile", account.AccountData.ProfileName());
         Assert.Equal(AccountState.Online, account.AccountData.AccountState);
         // entitlements were still fetched
@@ -245,8 +245,8 @@ public class AuthFlowTests : IDisposable
 
         Assert.Equal(AccountTaskState.FailedHard, flow.TaskState);
         Assert.Equal("Device Access failed: Device token has expired.", failure.Message);
-        // the token stored on the account stays untouched (empty on a fresh MSA account)
-        Assert.Equal("", account.AccountData.MsaToken.Value);
+        // the token stored on the account stays untouched (null on a fresh MSA account)
+        Assert.Null(account.AccountData.MsaToken.Value);
         // hard failure clears the MSA token via MinecraftAccount::authFailed semantics — but the
         // flow itself only reports; the account layer reacts through events (see OfflineAccountTests).
     }
@@ -443,8 +443,8 @@ public class AuthFlowTests : IDisposable
 
         Assert.Equal(AccountTaskState.FailedHard, flow.TaskState);
         // MinecraftAccount::authFailed(STATE_FAILED_HARD): MSA tokens cleared
-        Assert.Equal("", account.AccountData.MsaToken.Value);
-        Assert.Equal("", account.AccountData.MsaToken.RefreshToken);
+        Assert.Null(account.AccountData.MsaToken.Value);
+        Assert.Null(account.AccountData.MsaToken.RefreshToken);
         Assert.Equal(Validity.None, account.AccountData.Validity);
     }
 
@@ -468,7 +468,7 @@ public class AuthFlowTests : IDisposable
         Assert.Equal("offline", session.UserType);
         // token "0" is non-empty, so the session id is built from it
         Assert.Equal("token:0:" + account.ProfileId(), session.Session);
-        Assert.Equal(32, session.Uuid.Length);
+        Assert.Equal(32, session.Uuid!.Length);
         Assert.False(session.Uuid.Contains('-'));
     }
 

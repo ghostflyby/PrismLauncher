@@ -52,7 +52,7 @@ namespace FlintLauncher.Core.Auth;
 public sealed class MsaInteractiveStep(AccountData data, bool silent = false, AuthEndpointsOptions? auth = null) : AuthStep(data)
 {
     private readonly AuthEndpointsOptions _auth = auth ?? new AuthEndpointsOptions();
-    private string _clientId = "";
+    private string? _clientId;
     private LoopbackListener? _listener;
 
     /// <summary>Port of the authorizeWithBrowser(const QUrl&amp;) signal.</summary>
@@ -78,7 +78,7 @@ public sealed class MsaInteractiveStep(AccountData data, bool silent = false, Au
                 return;
             }
 
-            if (Data.MsaToken.RefreshToken.Length == 0)
+            if (Data.MsaToken.RefreshToken is not { Length: > 0 })
             {
                 EmitFinished(AccountTaskState.Disabled,
                     "Microsoft user authentication failed - refresh token is empty.");
@@ -99,7 +99,7 @@ public sealed class MsaInteractiveStep(AccountData data, bool silent = false, Au
         Data.MinecraftProfile = new MinecraftProfile();
         Data.MinecraftEntitlement = new MinecraftEntitlement();
         Data.Validity = Validity.None;
-        Data.ErrorString = "";
+        Data.ErrorString = null;
         Data.NetworkError = null;
         Data.AccountState = AccountState.Unchecked;
 
@@ -114,7 +114,7 @@ public sealed class MsaInteractiveStep(AccountData data, bool silent = false, Au
         try
         {
             answer = await AuthStepHttp.SendAsync(
-                _auth.Mojang.Microsoft.RefreshToken(_clientId, Data.MsaToken.RefreshToken),
+                _auth.Mojang.Microsoft.RefreshToken(_clientId ?? "", Data.MsaToken.RefreshToken ?? ""),
                 _auth.Http, autoRetry: false, cancellationToken).ConfigureAwait(false);
         }
         catch (MojangApiException e)
@@ -148,7 +148,7 @@ public sealed class MsaInteractiveStep(AccountData data, bool silent = false, Au
         var redirectUri = _listener.Start();
 
         // QOAuth2AuthorizationCodeFlow::buildAuthenticateUrl() + modifyParametersFunction(prompt)
-        var authorizeUrl = _auth.Mojang.Microsoft.AuthorizeUrl(_clientId, redirectUri);
+        var authorizeUrl = _auth.Mojang.Microsoft.AuthorizeUrl(_clientId ?? "", redirectUri);
 
         AuthorizeWithBrowser?.Invoke(authorizeUrl);
 
@@ -195,7 +195,7 @@ public sealed class MsaInteractiveStep(AccountData data, bool silent = false, Au
         try
         {
             answer = await AuthStepHttp.SendAsync(
-                _auth.Mojang.Microsoft.AuthorizationCode(_clientId, code, redirectUri),
+                _auth.Mojang.Microsoft.AuthorizationCode(_clientId ?? "", code, redirectUri),
                 _auth.Http, autoRetry: false, cancellationToken).ConfigureAwait(false);
         }
         catch (MojangApiException)

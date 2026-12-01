@@ -29,14 +29,16 @@ namespace FlintLauncher.Core.ModPlatform.Flame;
 
 /// <summary>Port of the BlockedMod struct (BlockedModsDialog.h): the per-file data the UI
 /// dialog consumes to let users match locally downloaded copies. The headless port drops the
-/// display-only hash and the dialog's move/copy checkbox (always copies).</summary>
+/// display-only hash and the dialog's move/copy checkbox (always copies). LocalPath is set
+/// once a local copy was matched, null until then; TargetFolder is carried when the manifest
+/// names it (Flame), null when the flow derives it from the mod type (ATLauncher).</summary>
 public sealed class BlockedMod
 {
-    public string Name { get; init; } = "";
-    public string WebsiteUrl { get; init; } = "";
+    public required string Name { get; init; }
+    public required string WebsiteUrl { get; init; }
     public bool Matched { get; set; }
-    public string LocalPath { get; set; } = "";
-    public string TargetFolder { get; init; } = "";
+    public string? LocalPath { get; set; }
+    public string? TargetFolder { get; init; }
     public bool Disabled { get; set; }
 }
 
@@ -133,15 +135,22 @@ public static class FileResolvingTask
                         .SendTo(http, cancellationToken);
                     foreach (var outFile in toProcess.Files.Values)
                     {
-                        var urlValid = Uri.TryCreate(outFile.Version.DownloadUrl, UriKind.Absolute, out _);
-                        if (!urlValid && "sha1" == outFile.Version.HashType
-                                      && outFile.Version.Hash is { } fileHash
+                        if (outFile.Version is not { } version)
+                        {
+                            continue;
+                        }
+
+                        var urlValid = Uri.TryCreate(version.DownloadUrl, UriKind.Absolute, out _);
+                        if (!urlValid && "sha1" == version.HashType
+                                      && version.Hash is { } fileHash
                                       && entries.TryGetValue(fileHash, out var entry))
                         {
                             try
                             {
-                                var file = ModrinthPackIndex.LoadIndexedPackVersion(entry);
-                                outFile.Version.DownloadUrl = file.DownloadUrl;
+                                if (ModrinthPackIndex.LoadIndexedPackVersion(entry) is { } resolved)
+                                {
+                                    version.DownloadUrl = resolved.DownloadUrl;
+                                }
                             }
                             catch (JsonException) { }
                         }
@@ -189,7 +198,7 @@ public static class FileResolvingTask
                         continue;
                     }
 
-                    FlameMod.LoadIndexedPack(file.Pack, projectDto);
+                    file.Pack = FlameMod.LoadIndexedPack(projectDto);
                     if (file.Pack.ResourceType == ResourceType.World)
                     {
                         file.TargetFolder = "saves";

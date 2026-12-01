@@ -127,8 +127,8 @@ public sealed class LoggedProcess : IDisposable
 
     public LoggedProcessState State => _state;
 
-    /// <summary>Port of QProcess::errorString() for the FailedToStart log line.</summary>
-    public string ErrorString { get; private set; } = "";
+    /// <summary>Port of QProcess::errorString() for the FailedToStart log line; null when no error occurred.</summary>
+    public string? ErrorString { get; private set; }
 
     public int ExitCode => _exitCode;
 

@@ -110,18 +110,20 @@ public sealed class MetaEntry
     /// table and the key → path resolution; the disk format never carried it anyway).</summary>
     private HttpMetaCache? _owner;
 
-    public string BaseId { get; init; } = "";
+    public required string BaseId { get; init; }
 
-    public string RelativePath { get; init; } = "";
+    public required string RelativePath { get; init; }
 
-    public string Md5Sum { get; set; } = "";
+    /// <summary>the body checksum recorded at download time; null when none was recorded.</summary>
+    public string? Md5Sum { get; set; }
 
-    public string Etag { get; set; } = "";
+    /// <summary>the etag recorded at download time; null when none was recorded.</summary>
+    public string? Etag { get; set; }
 
     public long LocalChangedTimestamp { get; set; }
 
-    /// <summary>RFC 2822 encoded time, as sent by the remote.</summary>
-    public string RemoteChangedTimestamp { get; set; } = "";
+    /// <summary>RFC 2822 encoded time, as sent by the remote; null when none was sent.</summary>
+    public string? RemoteChangedTimestamp { get; set; }
 
     public long CurrentAge { get; set; }
 
@@ -473,7 +475,7 @@ public sealed class HttpMetaCache(AbsolutePath path) : IDisposable
                     Md5Sum = raw.Md5Sum,
                     Etag = raw.Etag,
                     LocalChangedTimestamp = raw.LastChangedTimestamp,
-                    RemoteChangedTimestamp = raw.RemoteChangedTimestamp ?? "",
+                    RemoteChangedTimestamp = raw.RemoteChangedTimestamp,
                     IsEternal = raw.Eternal ?? false,
                 };
                 if (!entry.IsEternal)
@@ -520,14 +522,13 @@ public sealed class HttpMetaCache(AbsolutePath path) : IDisposable
                     {
                         Base = entry.BaseId,
                         Path = entry.RelativePath,
-                        Md5Sum = entry.Md5Sum,
-                        Etag = entry.Etag,
+                        Md5Sum = entry.Md5Sum ?? "",
+                        Etag = entry.Etag ?? "",
                         LastChangedTimestamp = entry.LocalChangedTimestamp,
                         // absent when empty; the eternal/age pair is one-or-the-other
                         // (WhenWritingNull drops the unused halves, like the former
                         // conditional writes)
-                        RemoteChangedTimestamp =
-                            entry.RemoteChangedTimestamp.Length > 0 ? entry.RemoteChangedTimestamp : null,
+                        RemoteChangedTimestamp = entry.RemoteChangedTimestamp,
                         Eternal = entry.IsEternal ? true : null,
                         CurrentAge = entry.IsEternal ? null : entry.CurrentAge,
                         MaxAge = entry.IsEternal ? null : entry.MaxAge,

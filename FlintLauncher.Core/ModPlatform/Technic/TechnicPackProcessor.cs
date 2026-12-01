@@ -53,7 +53,7 @@ public static class TechnicPackProcessor
     /// sync-over-async is retired).</summary>
     public static async Task<string?> RunAsync(InstanceEnvironment environment,
         string instName,
-        string instIcon,
+        string? instIcon,
         AbsolutePath stagingPath,
         string minecraftVersion = "",
         bool isSolder = false,
@@ -69,7 +69,7 @@ public static class TechnicPackProcessor
 
         if (instIcon != "default")
         {
-            instance.SetIconKey(instIcon);
+            instance.SetIconKey(instIcon ?? "");
         }
 
         var components = instance.GetPackProfile();
@@ -190,7 +190,7 @@ public static class TechnicPackProcessor
             // fails the deserialization into the same "Could not understand" message
             var wire = JsonSerializer.Deserialize(data, TechnicPackJsonContext.Default.TechnicVersionJson)
                        ?? throw new JsonException("the document is null");
-            var packMinecraftVersion = wire.InheritsFrom;
+            var packMinecraftVersion = wire.InheritsFrom ?? "";
             if (packMinecraftVersion.Length == 0)
             {
                 if (fmlMinecraftVersion.Length == 0)
@@ -282,8 +282,8 @@ public static class TechnicPackProcessor
     internal sealed record TechnicVersionJson
     {
         [JsonPropertyName("inheritsFrom")]
-        [JsonConverter(typeof(QtCoercingStringConverter))]
-        public string InheritsFrom { get; set; } = "";
+        [JsonConverter(typeof(QtCoercingNullableStringConverter))]
+        public string? InheritsFrom { get; set; }
 
         /// <summary>Junk entries drop (the former `is not JsonObject → continue`).</summary>
         [JsonConverter(typeof(TechnicLibrariesConverter))]

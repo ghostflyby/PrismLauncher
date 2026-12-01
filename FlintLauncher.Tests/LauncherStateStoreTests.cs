@@ -42,7 +42,7 @@ public class LauncherStateStoreTests : IDisposable
         Assert.Equal(0, store.Current.Playtime.Total);
         Assert.False(store.Current.Playtime.Migrated);
         Assert.False(store.Current.UserAskedAboutAutomaticJavaDownload);
-        Assert.Equal("", store.Current.LastOfflinePlayerName);
+        Assert.Null(store.Current.LastOfflinePlayerName);
         Assert.Empty(store.Current.Java.Detections);
         Assert.Equal([], store.Current.Ui.HiddenGroups);
         Assert.False(store.Current.Ui.UngroupedHidden);

@@ -97,8 +97,7 @@ public sealed class ModSelectionResolver(
     public async Task<(IndexedPack Pack, IndexedVersion Version)> ResolveAsync(
         ResourceProvider provider, string projectId, string versionId, CancellationToken cancellationToken)
     {
-        var pack = new IndexedPack { AddonId = projectId, Provider = provider };
-
+        IndexedPack pack;
         if (provider == ResourceProvider.Flame)
         {
             FlameProjectEnvelope envelope;
@@ -118,7 +117,7 @@ public sealed class ModSelectionResolver(
 
             try
             {
-                FlameMod.LoadIndexedPack(pack, project);
+                pack = FlameMod.LoadIndexedPack(project);
             }
             catch (JsonException e)
             {
@@ -137,7 +136,7 @@ public sealed class ModSelectionResolver(
                 throw new ModResolveException($"fetching the Modrinth project {projectId} failed: {e.Message}");
             }
 
-            ModrinthPackIndex.LoadIndexedPack(pack, dto);
+            pack = ModrinthPackIndex.LoadIndexedPack(dto);
         }
 
         var version = versionId.Length != 0
@@ -219,12 +218,16 @@ public sealed class ModSelectionResolver(
                 throw new ModResolveException($"fetching the version list of {pack.AddonId} failed: {e.Message}");
             }
 
+            if (doc.Data is null)
+            {
+                throw new ModResolveException($"the CurseForge version list of {pack.AddonId} has no data array");
+            }
+
             try
             {
-                if (!FlameMod.LoadIndexedPackVersionsFromResponse(pack, doc))
-                {
-                    throw new ModResolveException($"the CurseForge version list of {pack.AddonId} has no data array");
-                }
+                pack.Versions.Clear();
+                pack.Versions.AddRange(FlameMod.LoadIndexedPackVersions(pack.AddonId, doc.Data));
+                pack.VersionsLoaded = true;
             }
             catch (JsonException e)
             {
@@ -253,7 +256,10 @@ public sealed class ModSelectionResolver(
         var versions = new List<IndexedVersion>();
         foreach (var dto in dtos)
         {
-            var file = ModrinthPackIndex.LoadIndexedPackVersion(dto);
+            if (ModrinthPackIndex.LoadIndexedPackVersion(dto) is not { } file)
+            {
+                continue;
+            }
 
             if (file.FileId.Length != 0 &&
                 (file.Loaders == ModLoaderType.None || (loaders & file.Loaders) != 0))
@@ -321,11 +327,16 @@ public sealed class ModInstallTask(
 
         void RecordInstalled(GetModDependenciesTask.PackDependency entry, bool isDependency, string? requiredBy)
         {
+            if (entry.Pack is not { } pack || entry.Version is not { } version)
+            {
+                throw new InvalidOperationException("a dependency entry without a resolved pack or version");
+            }
+
             installed.Add(new ModInstallEntryView(
-                entry.Version.FileName,
-                ModPlatformTasks.ProviderKey(entry.Pack.Provider),
-                entry.Pack.AddonId,
-                entry.Version.Version,
+                version.FileName,
+                ModPlatformTasks.ProviderKey(pack.Provider),
+                pack.AddonId,
+                version.Version,
                 isDependency,
                 requiredBy));
         }
@@ -333,9 +344,14 @@ public sealed class ModInstallTask(
         List<ResourceDownloadTask> downloads = [];
         foreach (var entry in selected.Concat(dependencies))
         {
+            if (entry.Pack is not { } pack || entry.Version is not { } version)
+            {
+                throw new InvalidOperationException("a dependency entry without a resolved pack or version");
+            }
+
             var isDependency = !selected.Contains(entry);
             string? requiredBy = null;
-            if (isDependency && extraInfo.TryGetValue(entry.Pack.AddonId, out var extra) &&
+            if (isDependency && extraInfo.TryGetValue(pack.AddonId, out var extra) &&
                 extra.RequiredByIds.Count != 0)
             {
                 requiredBy = extra.RequiredByIds[0];
@@ -343,15 +359,15 @@ public sealed class ModInstallTask(
 
             planned.Add((entry, isDependency, requiredBy));
 
-            if (entry.Version.DownloadUrl is null)
+            if (version.DownloadUrl is null)
             {
                 throw new InvalidOperationException(
-                    $"no downloadable version of {entry.Pack.AddonId} was resolved");
+                    $"no downloadable version of {pack.AddonId} was resolved");
             }
 
             downloads.Add(new ResourceDownloadTask(
-                entry.Pack,
-                entry.Version,
+                pack,
+                version,
                 folder,
                 modrinth,
                 http,

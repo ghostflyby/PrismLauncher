@@ -93,7 +93,8 @@ internal sealed record FlameFileJson
 // files (the second partial would collide on the hint names and abort the whole generator)
 internal sealed partial class FlameManifestJsonContext : JsonSerializerContext;
 
-/// <summary>Port of Flame::File.</summary>
+/// <summary>Port of Flame::File. Pack and Version are resolved by the file-resolution task;
+/// they are null until it filled them.</summary>
 public sealed class FlameFile
 {
     public long ProjectId { get; init; }
@@ -102,8 +103,8 @@ public sealed class FlameFile
     // NOTE: the opposite to 'optional'
     public bool Required { get; init; } = true;
 
-    public IndexedPack Pack { get; } = new();
-    public IndexedVersion Version { get; set; } = new();
+    public IndexedPack? Pack { get; set; }
+    public IndexedVersion? Version { get; set; }
 
     // our
     public string TargetFolder { get; set; } = "mods";

@@ -97,8 +97,8 @@ public sealed class LaunchController(ILoggerFactory loggerFactory, AuthEndpoints
 
     public LaunchMode WantedLaunchMode { get; init; } = LaunchMode.Normal;
 
-    /// <summary>The offline/demo player name (C++ setOfflineName() + the offline-name dialog).</summary>
-    public string OfflineName { get; init; } = "";
+    /// <summary>The offline/demo player name (C++ setOfflineName() + the offline-name dialog); null when none was given.</summary>
+    public string? OfflineName { get; init; }
 
     /// <summary>C++ setAccountToUse(): pin the account instead of the decideAccount() lookup.</summary>
     public MinecraftAccount? AccountToUse { get; set; }
@@ -377,8 +377,8 @@ public sealed class LaunchController(ILoggerFactory loggerFactory, AuthEndpoints
 
         // the dialog suggestion prefers the stored last offline name, like the C++
         // (LastOfflinePlayerName — now in launcher-state.json)
-        var lastName = instance.LauncherState?.Current.LastOfflinePlayerName ?? "";
-        var suggestion = lastName.Length != 0 ? lastName : playerName;
+        var lastName = instance.LauncherState?.Current.LastOfflinePlayerName;
+        var suggestion = lastName is { Length: > 0 } last ? last : playerName;
 
         string usedName;
         if (AskOfflineNameHandler is not null)
@@ -392,7 +392,7 @@ public sealed class LaunchController(ILoggerFactory loggerFactory, AuthEndpoints
         else
         {
             // headless default: the configured offline name, then the suggestion
-            usedName = OfflineName.Length != 0 ? OfflineName : suggestion;
+            usedName = OfflineName is { Length: > 0 } offlineName ? offlineName : suggestion;
             if (usedName.Length == 0)
             {
                 return null;
@@ -449,8 +449,8 @@ public sealed class LaunchController(ILoggerFactory loggerFactory, AuthEndpoints
         {
             // headless extension: an explicit offline launch without any account builds the
             // session straight from the offline name (AskOfflineName's headless default)
-            var name = OfflineName.Length != 0
-                ? OfflineName
+            var name = OfflineName is { Length: > 0 } offlineName
+                ? offlineName
                 : AskOfflineName(instance, "Player", LaunchMode.Offline) ?? "";
             if (name.Length == 0)
             {
@@ -474,10 +474,10 @@ public sealed class LaunchController(ILoggerFactory loggerFactory, AuthEndpoints
 
             if (_actualLaunchMode == LaunchMode.Offline)
             {
-                var name = OfflineName;
+                var name = OfflineName ?? "";
                 if (name.Length == 0)
                 {
-                    name = AskOfflineName(instance, _session.PlayerName, LaunchMode.Offline) ?? "";
+                    name = AskOfflineName(instance, _session.PlayerName ?? "", LaunchMode.Offline) ?? "";
                     if (name.Length == 0)
                     {
                         throw new OperationCanceledException("Aborted");

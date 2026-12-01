@@ -57,13 +57,14 @@ public abstract record UpdateAction
     public sealed record ChangeVersion(string TargetVersion) : UpdateAction;
 
     /// <summary>UpdateActionLatestRecommendedCompatible — pick the recommended (or latest) version compatible with the parent.</summary>
-    public sealed record LatestRecommendedCompatible(string ParentUid, string ParentName, string Version) : UpdateAction;
+    public sealed record LatestRecommendedCompatible(string ParentUid, string ParentName, string? Version)
+        : UpdateAction;
 
     /// <summary>UpdateActionRemove — remove the component.</summary>
     public sealed record Remove : UpdateAction;
 
     /// <summary>UpdateActionImportantChanged — the important component changed from OldVersion; linked components must follow.</summary>
-    public sealed record ImportantChanged(string OldVersion) : UpdateAction;
+    public sealed record ImportantChanged(string? OldVersion) : UpdateAction;
 }
 
 public class Component : ProblemProvider
@@ -108,8 +109,8 @@ public class Component : ProblemProvider
     /// ID of the component
     public string Uid { get; }
 
-    /// version of the component - when there's a custom json override, this is also the version the component reverts to
-    public string Version { get; set; } = "";
+    /// version of the component - when there's a custom json override, this is also the version the component reverts to; null until a format carried it
+    public string? Version { get; set; }
 
     /// if true, this has been added automatically to satisfy dependencies and may be automatically removed
     public bool DependencyOnly { get; set; }
@@ -120,11 +121,11 @@ public class Component : ProblemProvider
     /// if true, the component is disabled
     public bool Disabled { get; set; }
 
-    /// cached name for display purposes, taken from the version file (meta or local override)
-    public string CachedName { get; set; } = "";
+    /// cached name for display purposes, taken from the version file (meta or local override); null until loaded
+    public string? CachedName { get; set; }
 
-    /// cached version for display AND other purposes, taken from the version file (meta or local override)
-    public string CachedVersion { get; set; } = "";
+    /// cached version for display AND other purposes, taken from the version file (meta or local override); null until loaded
+    public string? CachedVersion { get; set; }
 
     /// cached set of requirements, taken from the version file (meta or local override)
     public SortedSet<Require> CachedRequires { get; set; } = [];
@@ -215,15 +216,15 @@ public class Component : ProblemProvider
 
     public string GetName()
     {
-        if (CachedName.Length != 0)
+        if (CachedName is { Length: > 0 } cachedName)
         {
-            return CachedName;
+            return cachedName;
         }
 
         return Uid;
     }
 
-    public string GetVersion() => CachedVersion;
+    public string? GetVersion() => CachedVersion;
 
     public AbsolutePath? GetFilename() => Parent?.PatchFilePathForUid(Uid);
 
@@ -473,7 +474,7 @@ public class Component : ProblemProvider
             // check local cache for metadata...
             if (Parent is not null)
             {
-                var version = Parent.MetadataIndex.Get(Uid, Version);
+                var version = Parent.MetadataIndex.Get(Uid, Version ?? "");
                 if (version.IsLoaded)
                 {
                     MetaVersion = version;
@@ -573,9 +574,9 @@ public class Component : ProblemProvider
             if (Parent is not null && (MetaVersion is null || !MetaVersion.IsLoaded))
             {
                 // wait for the loaded version from meta
-                await Parent.MetadataIndex.LoadAsync(Uid, Version, mode, force: false, cancellationToken)
+                await Parent.MetadataIndex.LoadAsync(Uid, Version ?? "", mode, force: false, cancellationToken)
                     .ConfigureAwait(false);
-                MetaVersion = Parent.MetadataIndex.Get(Uid, Version);
+                MetaVersion = Parent.MetadataIndex.Get(Uid, Version ?? "");
             }
 
             Loaded = true;

@@ -63,7 +63,7 @@ internal sealed partial class AssetsJsonContext : JsonSerializerContext;
 /// <summary>Port of AssetObject.</summary>
 public sealed class AssetObject
 {
-    public string Hash { get; init; } = "";
+    public required string Hash { get; init; }
 
     public long Size { get; init; }
 
@@ -101,11 +101,11 @@ public sealed class AssetObject
 /// <summary>Port of AssetsIndex.</summary>
 public sealed class AssetsIndex
 {
-    // deserialized for wire parity (the index document's "id" field)
-    // ReSharper disable once UnusedAutoPropertyAccessor.Global
-    public string Id { get; set; } = "";
+    /// <summary>the assets id the index document was loaded for.</summary>
+    public required string Id { get; set; }
 
-    public SortedDictionary<string, AssetObject> Objects { get; } = new(StringComparer.Ordinal);
+    /// <summary>the object entries; a null entry is a JSON null in the index document.</summary>
+    public SortedDictionary<string, AssetObject?> Objects { get; } = new(StringComparer.Ordinal);
 
     public bool IsVirtual { get; set; }
 
@@ -119,8 +119,7 @@ public sealed class AssetsIndex
         List<HttpDownloadTask> downloads = [];
         foreach (var @object in Objects.Values)
         {
-            var dl = @object.GetDownloadAction(assetsRoot, resourceUrl, http);
-            if (dl is not null)
+            if (@object?.GetDownloadAction(assetsRoot, resourceUrl, http) is { } dl)
             {
                 downloads.Add(dl);
             }
@@ -132,8 +131,9 @@ public sealed class AssetsIndex
 
 public static class AssetsUtils
 {
-    /// <summary>Port of AssetsUtils::loadAssetsIndexJson.</summary>
-    public static bool LoadAssetsIndexJson(string assetsId, AbsolutePath path, AssetsIndex index)
+    /// <summary>Port of AssetsUtils::loadAssetsIndexJson; null when the document could not be
+    /// read or decoded.</summary>
+    public static AssetsIndex? LoadAssetsIndexJson(string assetsId, AbsolutePath path)
     {
         AssetsIndexFileJson? document;
         try
@@ -143,15 +143,15 @@ public static class AssetsUtils
         }
         catch (Exception e) when (e is JsonException or IOException)
         {
-            return false;
+            return null;
         }
 
         if (document is null)
         {
-            return false;
+            return null;
         }
 
-        index.Id = assetsId;
+        var index = new AssetsIndex { Id = assetsId };
 
         if (document.Virtual is { } virtualFlag)
         {
@@ -165,15 +165,16 @@ public static class AssetsUtils
 
         foreach (var (key, value) in document.Objects)
         {
-            // a JSON null object entry kept its (empty) AssetObject in the former read
-            index.Objects[key] = new AssetObject
-            {
-                Hash = value?.Hash ?? "",
-                Size = value?.Size ?? 0,
-            };
+            index.Objects[key] = value is null
+                ? null
+                : new AssetObject
+                {
+                    Hash = value.Hash,
+                    Size = value.Size,
+                };
         }
 
-        return true;
+        return index;
     }
 
     /// <summary>Port of AssetsUtils::reconstructAssets: rebuild a virtual assets folder (or the
@@ -192,8 +193,8 @@ public static class AssetsUtils
             return false;
         }
 
-        var index = new AssetsIndex();
-        if (!LoadAssetsIndexJson(assetsId, indexPath, index))
+        var index = LoadAssetsIndexJson(assetsId, indexPath);
+        if (index is null)
         {
             return false;
         }
@@ -218,9 +219,14 @@ public static class AssetsUtils
         var presentFiles = CollectPathsFromDir(targetPath);
         foreach (var (map, assetObject) in index.Objects)
         {
+            if (assetObject is not { Hash: { } hash })
+            {
+                continue;
+            }
+
             var targetPathForMap = new AbsolutePath(targetPath) / map;
-            var tlk = assetObject.Hash.Length >= 2 ? assetObject.Hash[..2] : assetObject.Hash;
-            var originalPath = (objectDir / tlk / assetObject.Hash).Value;
+            var tlk = hash.Length >= 2 ? hash[..2] : hash;
+            var originalPath = (objectDir / tlk / hash).Value;
             if (!File.Exists(originalPath))
             {
                 continue;

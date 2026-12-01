@@ -51,7 +51,7 @@ public class ImportOptionalModsApiTests : IDisposable
         var optionalBytes = pack.OptionalBytes;
         Assert.NotNull(optionalBytes);
         _server.Downloads["optional.bin"] = optionalBytes;
-        _server.VersionFiles[pack.ModSha512] = MrPackBuilder.VersionJson(_server.Url, pack);
+        _server.VersionFiles[pack.ModSha512!] = MrPackBuilder.VersionJson(_server.Url, pack);
         _server.Projects["projId1"] = MrPackBuilder.ProjectJson();
 
         var path = Path.Combine(_root, $"pack-{Guid.NewGuid():N}.mrpack");

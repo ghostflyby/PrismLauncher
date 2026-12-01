@@ -5,6 +5,8 @@
 // Port of launcher/minecraft/MojangDownloadInfo.h, including the hardcoded legacy/S3
 // fallback asset index URLs of MojangAssetIndexInfo.
 
+using System.Diagnostics.CodeAnalysis;
+
 namespace FlintLauncher.Core.Minecraft;
 
 public class MojangDownloadInfo
@@ -13,10 +15,10 @@ public class MojangDownloadInfo
     public string? Path { get; set; }
 
     /// <summary>absolute URL of this file</summary>
-    public string Url { get; set; } = "";
+    public required string Url { get; set; }
 
-    /// <summary>sha-1 checksum of the file</summary>
-    public string Sha1 { get; set; } = "";
+    /// <summary>sha-1 checksum of the file; the synthesized fallback asset indexes carry none</summary>
+    public string? Sha1 { get; set; }
 
     /// <summary>size of the file in bytes</summary>
     public int Size { get; set; }
@@ -48,8 +50,7 @@ public class MojangLibraryDownloadInfo
 
 public class MojangAssetIndexInfo : MojangDownloadInfo
 {
-    public MojangAssetIndexInfo() { }
-
+    [SetsRequiredMembers]
     public MojangAssetIndexInfo(string id)
     {
         Id = id;
@@ -71,7 +72,7 @@ public class MojangAssetIndexInfo : MojangDownloadInfo
 
     public int TotalSize { get; init; }
 
-    public string Id { get; init; } = "";
+    public required string Id { get; init; }
 
     public bool Known { get; set; } = true;
 }

@@ -156,6 +156,8 @@ public class GetModDependenciesTaskTests : IDisposable
         {
             AddonId = "projA",
             FileId = "verA1",
+            Version = "1.0.0",
+            Date = "2024-01-01T00:00:00Z",
             VersionNumber = "1.0.0",
             FileName = "a.jar",
             Loaders = ModLoaderType.Fabric,
@@ -173,15 +175,21 @@ public class GetModDependenciesTaskTests : IDisposable
         // only B was resolved: A was selected (not a dependency), C is installed locally,
         // D is optional
         var dep = Assert.Single(task.GetDependencies());
-        Assert.Equal("projB", dep.Pack.AddonId);
+        if (dep.Pack is not { } pack || dep.Version is not { } version)
+        {
+            Assert.Fail("the dependency did not fully resolve");
+            return;
+        }
+
+        Assert.Equal("projB", pack.AddonId);
         // the project info task filled the pack's display data
-        Assert.Equal("B Mod", dep.Pack.Name);
-        Assert.Equal("b-mod", dep.Pack.Slug);
-        Assert.Equal("verB1", dep.Version.FileId);
-        Assert.Equal("2.0.0", dep.Version.VersionNumber);
-        Assert.True(dep.Version.IsCurrentlySelected);
-        Assert.True(dep.Pack.VersionsLoaded);
-        Assert.Equal(ResourceProvider.Modrinth, dep.Pack.Provider);
+        Assert.Equal("B Mod", pack.Name);
+        Assert.Equal("b-mod", pack.Slug);
+        Assert.Equal("verB1", version.FileId);
+        Assert.Equal("2.0.0", version.VersionNumber);
+        Assert.True(version.IsCurrentlySelected);
+        Assert.True(pack.VersionsLoaded);
+        Assert.Equal(ResourceProvider.Modrinth, pack.Provider);
         Assert.NotNull(dep.Dependency);
         Assert.Equal(DependencyTypeValue.Required, dep.Dependency.Type.Value);
 
@@ -205,11 +213,13 @@ public class GetModDependenciesTaskTests : IDisposable
         {
             AddonId = "projA",
             FileId = "verA1",
+            Version = "1.0.0",
+            Date = "2024-01-01T00:00:00Z",
             FileName = "a.jar",
             Loaders = ModLoaderType.Fabric,
             Dependencies =
             [
-                new Dependency { AddonId = "", Version = "verX1", Type = new DependencyType(DependencyTypeValue.Required) },
+                new Dependency { AddonId = null, Version = "verX1", Type = new DependencyType(DependencyTypeValue.Required) },
             ],
         };
 
@@ -218,10 +228,16 @@ public class GetModDependenciesTaskTests : IDisposable
         await task.RunAsync(CancellationToken.None);
 
         var dep = Assert.Single(task.GetDependencies());
+        if (dep.Pack is not { } pack || dep.Version is not { } version)
+        {
+            Assert.Fail("the dependency did not fully resolve");
+            return;
+        }
+
         // the pack adopted the resolved version's project id and fetched its info
-        Assert.Equal("projX", dep.Pack.AddonId);
-        Assert.Equal("X Mod", dep.Pack.Name);
-        Assert.Equal("verX1", dep.Version.FileId);
+        Assert.Equal("projX", pack.AddonId);
+        Assert.Equal("X Mod", pack.Name);
+        Assert.Equal("verX1", version.FileId);
         Assert.Contains(_server.Requests, r => r.Contains("/version/verX1"));
         Assert.Contains(_server.Requests, r => r.Contains("/project/projX"));
     }
@@ -240,6 +256,8 @@ public class GetModDependenciesTaskTests : IDisposable
         {
             AddonId = "projA",
             FileId = "verA1",
+            Version = "1.0.0",
+            Date = "2024-01-01T00:00:00Z",
             FileName = "a.jar",
             Loaders = ModLoaderType.Fabric,
             Dependencies =
@@ -305,6 +323,8 @@ public class GetModDependenciesFlameTests : IDisposable
         {
             AddonId = "123",
             FileId = "456",
+            Version = "1.0.0",
+            Date = "2024-01-01T00:00:00Z",
             FileName = "a.jar",
             Loaders = ModLoaderType.Forge,
             Dependencies =
@@ -318,11 +338,17 @@ public class GetModDependenciesFlameTests : IDisposable
         await task.RunAsync(CancellationToken.None);
 
         var dep = Assert.Single(task.GetDependencies());
-        Assert.Equal("789", dep.Pack.AddonId);
-        Assert.Equal("B Mod", dep.Pack.Name);
-        Assert.Equal("999", dep.Version.FileId);
-        Assert.Equal("b.jar", dep.Version.FileName);
-        Assert.Equal(ResourceProvider.Flame, dep.Pack.Provider);
+        if (dep.Pack is not { } pack || dep.Version is not { } version)
+        {
+            Assert.Fail("the dependency did not fully resolve");
+            return;
+        }
+
+        Assert.Equal("789", pack.AddonId);
+        Assert.Equal("B Mod", pack.Name);
+        Assert.Equal("999", version.FileId);
+        Assert.Equal("b.jar", version.FileName);
+        Assert.Equal(ResourceProvider.Flame, pack.Provider);
 
         // the Flame dependency lookup went through the file-list endpoint
         Assert.Contains(_server.Requests, r => r.Contains("/mods/789/files"));

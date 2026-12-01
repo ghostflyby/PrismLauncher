@@ -13,9 +13,9 @@ internal static class FlameRequests
     internal static HttpRequestMessage WithApiKey(this HttpRequestMessage request,
         FlameClientOptions options)
     {
-        if (options.ApiKey.Length != 0)
+        if (options.ApiKey is { Length: > 0 } apiKey)
         {
-            request.Headers.TryAddWithoutValidation("x-api-key", options.ApiKey);
+            request.Headers.TryAddWithoutValidation("x-api-key", apiKey);
         }
 
         return request;

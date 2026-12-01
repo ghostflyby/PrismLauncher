@@ -22,7 +22,7 @@ public sealed class LauncherLoginStep(AccountData data, AuthEndpointsOptions? au
 
         try
         {
-            (await AuthStepHttp.SendAsync(_auth.Mojang.MinecraftServices.LauncherLogin(uhs, xToken),
+            (await AuthStepHttp.SendAsync(_auth.Mojang.MinecraftServices.LauncherLogin(uhs, xToken ?? ""),
                 _auth.Http, autoRetry: true, cancellationToken).ConfigureAwait(false))
                 .ApplyTo(Data.YggdrasilToken);
         }

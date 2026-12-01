@@ -50,7 +50,7 @@ public sealed class LauncherPartLaunch : LaunchStep
     private bool _closeAfterLaunchTriggered;
     public AuthSession? Session { get; set; }
     public MinecraftTarget? TargetToJoin { get; set; }
-    private string _launchScript = "";
+    private string? _launchScript;
     private bool _mayProceed;
     private TaskCompletionSource? _exitSignal;
     private string? _failureReason;
@@ -227,11 +227,12 @@ public sealed class LauncherPartLaunch : LaunchStep
                 EmitLogLine($"Minecraft process ID: {_process.ProcessId}\n\n", MessageLevel.Launcher);
                 Parent.Pid = _process.ProcessId;
                 // send the launch script to the launcher part
-                _process.Write(_launchScript);
+                var launchScript = _launchScript ?? "";
+                _process.Write(launchScript);
                 // the script write and the gate below are the two events a "game never
                 // started" investigation turns on — surface them in both channels
-                Log.ScriptWritten(_launchScript.Length);
-                EmitLogLine($"Launch script piped to stdin ({_launchScript.Length} chars).", MessageLevel.Launcher);
+                Log.ScriptWritten(launchScript.Length);
+                EmitLogLine($"Launch script piped to stdin ({launchScript.Length} chars).", MessageLevel.Launcher);
 
                 _mayProceed = true;
                 EmitReadyForLaunch();

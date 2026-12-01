@@ -60,9 +60,10 @@ public sealed class Require : IEquatable<Require>, IComparable<Require>
 {
     public required string Uid { get; init; }
 
-    public string EqualsVersion { get; init; } = "";
+    /// <summary>the "equals" pin; null when the requirement carries none.</summary>
+    public string? EqualsVersion { get; init; }
 
-    public string Suggests { get; init; } = "";
+    public string? Suggests { get; init; }
 
     /// <summary>Uid-only equality — the set identity semantics (C++ operator==).</summary>
     public bool Equals(Require? other) => other is not null && Uid == other.Uid;
@@ -292,8 +293,8 @@ public static class MetaJsonFormat
             ptr.Add(new Require
             {
                 Uid = RequireStringOf(req?.Uid, "uid"),
-                EqualsVersion = req?.EqualsVersion ?? "",
-                Suggests = req?.Suggests ?? "",
+                EqualsVersion = req?.EqualsVersion,
+                Suggests = req?.Suggests,
             });
         }
     }
@@ -433,8 +434,8 @@ public static class MetaJsonFormat
             {
                 Uid = (req is not null ? req.Uid : null)
                       ?? throw new JsonException("'" + keyName + "' entry has no 'uid' string"),
-                EqualsVersion = req?.EqualsVersion ?? "",
-                Suggests = req?.Suggests ?? "",
+                EqualsVersion = req?.EqualsVersion,
+                Suggests = req?.Suggests,
             });
         }
     }

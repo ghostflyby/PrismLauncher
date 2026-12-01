@@ -99,11 +99,11 @@ public abstract class MetaEntity
             : throw new InvalidOperationException(
                 "base 'meta' is not registered on the stamped meta cache — the composition root must register it");
 
-    /// <summary>the expected sha256</summary>
-    public string Sha256 = "";
+    /// <summary>the expected sha256; null when the index declared none</summary>
+    public string? Sha256;
 
-    /// <summary>the file sha256</summary>
-    protected string FileSha256 = "";
+    /// <summary>the file sha256; null until the file was hashed</summary>
+    protected string? FileSha256;
 
     public abstract string LocalFilename { get; }
 
@@ -113,9 +113,9 @@ public abstract class MetaEntity
     }
 
     public virtual bool IsLoaded =>
-        // consider it loaded only if the main hash is either empty and was remote loaded or the
+        // consider it loaded only if the main hash is either absent and was remote loaded or the
         // hashes match and was loaded
-        Sha256.Length == 0
+        string.IsNullOrEmpty(Sha256)
             ? _loadStatus == LoadStatus.Remote
             : _loadStatus != LoadStatus.NotLoaded && Sha256 == FileSha256;
 
@@ -173,7 +173,7 @@ public abstract class MetaEntity
                 try
                 {
                     // read local file if nothing is loaded yet
-                    if (entity._loadStatus == LoadStatus.NotLoaded || entity.FileSha256.Length == 0)
+                    if (entity._loadStatus == LoadStatus.NotLoaded || entity.FileSha256 is null)
                     {
                         fileData = File.ReadAllBytes(fname);
                         entity.FileSha256 = Convert.ToHexStringLower(SHA256.HashData(fileData));
@@ -183,7 +183,7 @@ public abstract class MetaEntity
                     var expected = entity.Sha256;
                     var actual = entity.FileSha256;
                     hashMatches = expected == actual;
-                    if (mode == NetMode.Online && entity.Sha256.Length != 0 && !hashMatches)
+                    if (mode == NetMode.Online && entity.Sha256 is { Length: > 0 } && !hashMatches)
                     {
                         throw new JsonException(
                             $"Checksum mismatch, expected sha256: {expected}, got: {actual}");
@@ -211,7 +211,7 @@ public abstract class MetaEntity
             var wasLoadedOffline = entity._loadStatus != LoadStatus.NotLoaded && mode == NetMode.Offline;
             // if hash is not present always fetch from remote (e.g. the main index file), else
             // only fetch if the hash doesn't match
-            var wasLoadedRemote = entity.Sha256.Length == 0
+            var wasLoadedRemote = string.IsNullOrEmpty(entity.Sha256)
                 ? entity._loadStatus == LoadStatus.Remote
                 : hashMatches;
             if (wasLoadedOffline || (wasLoadedRemote && !forceReload))
@@ -224,8 +224,8 @@ public abstract class MetaEntity
             if (forceReload)
             {
                 // clear the revalidation state so manual refreshes fetch a fresh body
-                entry.Etag = "";
-                entry.RemoteChangedTimestamp = "";
+                entry.Etag = null;
+                entry.RemoteChangedTimestamp = null;
             }
 
             entry.IsStale = true;
@@ -235,9 +235,9 @@ public abstract class MetaEntity
              * The gate parses the downloaded file and loads it into the object.
              * If that fails, the file is not written to storage.
              */
-            if (entity.Sha256.Length != 0)
+            if (entity.Sha256 is { Length: > 0 } expectedSha256)
             {
-                dl.RequireChecksum(HashAlgorithmName.SHA256, entity.Sha256);
+                dl.RequireChecksum(HashAlgorithmName.SHA256, expectedSha256);
             }
 
             dl.Verify(tempFile => ParseDownloadedBody(entity, tempFile));

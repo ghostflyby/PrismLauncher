@@ -13,9 +13,9 @@ internal static class ModrinthRequests
     internal static HttpRequestMessage WithAuthorization(this HttpRequestMessage request,
         ModrinthClientOptions options)
     {
-        if (options.ApiToken.Length != 0)
+        if (options.ApiToken is { Length: > 0 } apiToken)
         {
-            request.Headers.TryAddWithoutValidation("Authorization", options.ApiToken);
+            request.Headers.TryAddWithoutValidation("Authorization", apiToken);
         }
 
         return request;

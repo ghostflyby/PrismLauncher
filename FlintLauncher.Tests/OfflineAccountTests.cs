@@ -38,7 +38,7 @@ public class OfflineAccountTests
         // upstream uses uuidFromUsername(name) for the profile id — deterministic
         Assert.Equal(NotchOfflineUuid.ToString("N"), a.AccountData.ProfileId());
         Assert.Equal(a.ProfileId(), b.ProfileId());
-        Assert.Equal(32, a.ProfileId().Length); // QUuid::Id128: no dashes
+        Assert.Equal(32, a.ProfileId()!.Length); // QUuid::Id128: no dashes
         Assert.Equal("Notch", a.ProfileName());
 
         var other = MinecraftAccount.CreateOffline("jomo");

@@ -178,15 +178,23 @@ public static class Packwiz
 
         var deps = new StringBuilder();
         deps.Append('[');
-        for (var i = 0; i < mod.Dependencies.Count; i++)
+        var firstDep = true;
+        foreach (var dep in mod.Dependencies)
         {
-            var dep = mod.Dependencies[i];
-            if (i != 0)
+            // a Modrinth dependency may pin only a version, with no addon id; the index
+            // format has no entry shape for that
+            if (dep.AddonId is not { } depAddonId)
+            {
+                continue;
+            }
+
+            if (!firstDep)
             {
                 deps.Append(", ");
             }
 
-            deps.Append("{ addonId = ").Append(T(dep.AddonId));
+            firstDep = false;
+            deps.Append("{ addonId = ").Append(T(depAddonId));
             deps.Append(", type = ").Append(T(dep.Type.ToString()));
             if (dep.Version is { } depVersion)
             {

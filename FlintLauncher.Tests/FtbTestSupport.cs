@@ -148,12 +148,12 @@ internal sealed class FtbPackFixture
     public byte[] ConfigBytes { get; set; } = "ftbtest=1\n"u8.ToArray();
     public byte[] ServerOnlyBytes { get; set; } = "ftb server-only payload"u8.ToArray();
 
-    public string ModSha1 { get; private set; } = "";
+    public string? ModSha1 { get; private set; } = "";
     public string ConfigSha1 { get; private set; } = "";
     public string ServerOnlySha1 { get; private set; } = "";
 
-    public string PackJson { get; private set; } = "";
-    public string VersionJson { get; private set; } = "";
+    public string? PackJson { get; private set; } = "";
+    public string? VersionJson { get; private set; } = "";
 
     public static FtbPackFixture Create()
     {
@@ -335,8 +335,8 @@ internal sealed class FtbPackFixture
         }.ToJsonString();
 
         server.ModpacksIndexJson = new JsonObject { ["packs"] = new JsonArray(PackId) }.ToJsonString();
-        server.Modpacks[PackId.ToString()] = PackJson;
-        server.Versions[$"{PackId}/{VersionId}"] = VersionJson;
+        server.Modpacks[PackId.ToString()] = PackJson ?? "";
+        server.Versions[$"{PackId}/{VersionId}"] = VersionJson ?? "";
         server.Downloads["testmod.jar"] = ModBytes;
         server.Downloads["test.cfg"] = ConfigBytes;
     }

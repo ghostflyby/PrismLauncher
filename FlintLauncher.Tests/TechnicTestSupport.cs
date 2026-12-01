@@ -76,7 +76,7 @@ internal sealed class StubTechnicServer : IDisposable
     public Dictionary<string, byte[]> Downloads { get; } = new(StringComparer.Ordinal);
 
     // last request info
-    public string LastPath { get; private set; } = "";
+    public string? LastPath { get; private set; } = "";
     public Dictionary<string, string> LastQuery { get; } = new(StringComparer.Ordinal);
 
     private void Handle(HttpListenerContext ctx)
@@ -171,10 +171,10 @@ internal sealed class TechnicZipPackBuilder
         """{"inheritsFrom":"1.20.1","id":"technic-test","libraries":[{"name":"net.minecraftforge:forge:1.20.1-42.0.0"}]}""";
 
     /// <summary>fmlversion.properties content ("" = omit the file).</summary>
-    public string FmlVersionProperties { get; init; } = "";
+    public string? FmlVersionProperties { get; init; } = "";
 
     /// <summary>forgeversion.properties content ("" = omit the file; jar flavor without version.json).</summary>
-    public string ForgeVersionProperties { get; init; } = "";
+    public string? ForgeVersionProperties { get; init; } = "";
 
     /// <summary>Whether the pack carries bin/modpack.jar (instead of bin/version.json).</summary>
     public bool WithModpackJar { get; init; }
@@ -232,18 +232,18 @@ internal sealed class TechnicZipPackBuilder
             writer.Write(VersionJson);
         }
 
-        if (FmlVersionProperties.Length != 0)
+        if (FmlVersionProperties is { Length: > 0 } fmlProperties)
         {
             var entry = zip.CreateEntry("fmlversion.properties");
             using var writer = new StreamWriter(entry.Open());
-            writer.Write(FmlVersionProperties);
+            writer.Write(fmlProperties);
         }
 
-        if (ForgeVersionProperties.Length != 0)
+        if (ForgeVersionProperties is { Length: > 0 } forgeProperties)
         {
             var entry = zip.CreateEntry("forgeversion.properties");
             using var writer = new StreamWriter(entry.Open());
-            writer.Write(ForgeVersionProperties);
+            writer.Write(forgeProperties);
         }
     }
 

@@ -78,7 +78,7 @@ public static class InstanceEndpoints
                         byGroup[group] = uuids;
                     }
 
-                    uuids.Add(inst.Uuid);
+                    uuids.Add(inst.Uuid ?? "");
                 }
 
                 return Results.Ok(byGroup.Select(pair =>
@@ -460,7 +460,7 @@ public static class InstanceEndpoints
         _ = inst.Settings; // ensure the type-specific settings (and InstanceType) are loaded
         return new InstanceSummary(
             inst.Id(),
-            inst.Uuid,
+            inst.Uuid ?? "",
             instances.InodeOf(inst),
             inst.Id(),
             inst.Name(),
@@ -477,7 +477,7 @@ public static class InstanceEndpoints
         _ = inst.Settings;
         return new InstanceDetail(
             inst.Id(),
-            inst.Uuid,
+            inst.Uuid ?? "",
             instances.InodeOf(inst),
             inst.Id(),
             inst.Name(),

@@ -37,7 +37,7 @@ public sealed class MetaVersion(string uid, string version) : MetaEntity
     public bool Volatile { get; set; }
 
     /// <summary>Port of BaseVersion::name().</summary>
-    public string Name => Data is not null ? Data.Name : Uid;
+    public string Name => Data is not null ? Data.Name ?? Uid : Uid;
 
     public string Uid { get; } = uid;
 
@@ -102,7 +102,7 @@ public sealed class MetaVersion(string uid, string version) : MetaEntity
             Volatile = other.Volatile;
         }
 
-        if (other.Sha256.Length != 0)
+        if (other.Sha256 is { Length: > 0 })
         {
             Sha256 = other.Sha256;
         }

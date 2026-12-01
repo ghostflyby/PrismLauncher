@@ -73,6 +73,7 @@ public class ResourceDownloadTaskTests : IDisposable
             AddonId = "projId1",
             FileId = "verId1",
             Version = "1.0.0",
+            Date = "2024-01-01T00:00:00Z",
             VersionNumber = "1.0.0",
             FileName = fileName,
             DownloadUrl = $"{_server.Url}/{downloadName}",

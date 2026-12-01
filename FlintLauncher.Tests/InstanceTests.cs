@@ -51,7 +51,7 @@ public class InstanceTests : IDisposable
         Assert.Equal("default", instance.IconKey());
         Assert.Equal("", instance.Notes());
         // uuid: QUuid::Id128 form = 32 hex digits
-        Assert.Equal(32, instance.Uuid.Length);
+        Assert.Equal(32, instance.Uuid!.Length);
         Assert.True(instance.Uuid.All(char.IsAsciiHexDigit));
         Assert.Equal(Path.GetFileName(_root), instance.Id());
     }

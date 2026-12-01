@@ -36,12 +36,12 @@ public sealed class VersionList(string uid) : MetaEntity, IReadOnlyList<MetaVers
 
     public string Uid { get; } = uid;
 
-    /// <summary>The display name; a settable property for the parsers (setName upstream).</summary>
-    public string Name { get; set; } = "";
+    /// <summary>The display name; a settable property for the parsers (setName upstream); null until the index provided it.</summary>
+    public string? Name { get; set; }
 
     public override string LocalFilename => Uid + "/index.json";
 
-    public string HumanReadable() => Name.Length == 0 ? Uid : Name;
+    public string HumanReadable() => string.IsNullOrEmpty(Name) ? Uid : Name;
 
     public IReadOnlyList<MetaVersion> Versions => _versions;
 
@@ -118,7 +118,7 @@ public sealed class VersionList(string uid) : MetaEntity, IReadOnlyList<MetaVers
             Name = other.Name;
         }
 
-        if (other.Sha256.Length != 0)
+        if (other.Sha256 is { Length: > 0 })
         {
             Sha256 = other.Sha256;
         }
@@ -131,7 +131,7 @@ public sealed class VersionList(string uid) : MetaEntity, IReadOnlyList<MetaVers
             Name = other.Name;
         }
 
-        if (other.Sha256.Length != 0)
+        if (other.Sha256 is { Length: > 0 })
         {
             Sha256 = other.Sha256;
         }
@@ -191,7 +191,7 @@ public sealed class VersionList(string uid) : MetaEntity, IReadOnlyList<MetaVers
 
     public MetaVersion? GetRecommended() => _recommended;
 
-    public MetaVersion? GetRecommendedForParent(string uid, string version)
+    public MetaVersion? GetRecommendedForParent(string uid, string? version)
     {
         var foundExplicit = _versions.Find(ver =>
         {
@@ -208,7 +208,7 @@ public sealed class VersionList(string uid) : MetaEntity, IReadOnlyList<MetaVers
         return foundExplicit;
     }
 
-    public MetaVersion? GetLatestForParent(string uid, string version)
+    public MetaVersion? GetLatestForParent(string uid, string? version)
     {
         MetaVersion? latestCompat = null;
         foreach (var ver in _versions)

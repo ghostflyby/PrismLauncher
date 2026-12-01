@@ -249,7 +249,7 @@ internal sealed class StubLegacyFtbServer : IDisposable
     /// <summary>Archive path suffix (e.g. "modpacks/{dir}/{ver}/{file}") -> zip file path.</summary>
     public Dictionary<string, string> Archives { get; } = new(StringComparer.Ordinal);
 
-    public string LastArchivePath { get; private set; } = "";
+    public string? LastArchivePath { get; private set; } = "";
 
     private void Handle(HttpListenerContext ctx)
     {

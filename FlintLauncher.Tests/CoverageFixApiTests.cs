@@ -369,11 +369,11 @@ public class CoverageFixWorldsApiTests : IAsyncDisposable
         Assert.False(string.IsNullOrEmpty(iconPath));
         Assert.True(File.Exists(iconPath));
 
-        // a world without an icon reports an empty path
+        // a world without an icon reports no path
         SeededWorld(Path.Combine(SavesDir, "no_icon"), "No Icon", 7);
         detail = JsonDocument.Parse(await _host.Client.GetStringAsync(
             "/api/v1/instances/w-four/worlds/no_icon")).RootElement;
-        Assert.Equal("", detail.GetProperty("iconPath").GetString());
+        Assert.Equal(JsonValueKind.Null, detail.GetProperty("iconPath").ValueKind);
         Assert.Equal(7, detail.GetProperty("seed").GetInt64());
 
         Assert.Equal(HttpStatusCode.NotFound,

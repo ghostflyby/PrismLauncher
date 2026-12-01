@@ -21,7 +21,7 @@ public sealed class MinecraftProfileStep(AccountData data, AuthEndpointsOptions?
         try
         {
             profile = await AuthStepHttp.SendAsync(
-                _auth.Mojang.MinecraftServices.Profile(Data.YggdrasilToken.Value),
+                _auth.Mojang.MinecraftServices.Profile(Data.YggdrasilToken.Value ?? ""),
                 _auth.Http, autoRetry: true, cancellationToken).ConfigureAwait(false);
         }
         catch (MojangApiException e) when (e.InnerException is JsonException)

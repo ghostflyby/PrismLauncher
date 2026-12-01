@@ -137,11 +137,11 @@ public sealed class HttpDownloadTask(
                 Fail(_failReason);
             }
 
-            if (CachedEntry is { } entry && !entry.IsStale && (HasTargetData() || entry.Md5Sum.Length > 0))
+            if (CachedEntry is { } entry && !entry.IsStale && (HasTargetData() || entry.Md5Sum is { Length: > 0 }))
             {
-                if (entry.Etag.Length > 0)
+                if (entry.Etag is { Length: > 0 } etag)
                 {
-                    message.Headers.TryAddWithoutValidation("If-None-Match", entry.Etag);
+                    message.Headers.TryAddWithoutValidation("If-None-Match", etag);
                 }
             }
 

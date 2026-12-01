@@ -217,7 +217,7 @@ public sealed class ModrinthCheckUpdate
                 // - The version reported by the JAR is different from the version reported by the
                 //   indexed version (it's usually the case)
                 var projectVer = ModrinthPackIndex.LoadIndexedPackVersion(projectVersion, _hashType, loaderFilter);
-                if (projectVer.DownloadUrl is null)
+                if (projectVer is null || projectVer.DownloadUrl is null)
                 {
                     // "Modrinth mod without download url!"
                     continue;

@@ -33,7 +33,7 @@
 //  - The EnumWrapper<T> types (SideType/IndexedVersionType/DependencyType) become readonly
 //    record structs over the raw enum + mapping functions. fromString stays case-sensitive
 //    like the C++ (DependencyType upper-cases its input first, exactly like upstream).
-//  - QVariant ids become strings ("" = null QVariant); the Flame write path parses them
+//  - QVariant ids become strings (null = null QVariant); the Flame write path parses them
 //    back to integers like the C++ toInt() calls.
 
 using FlintLauncher.Core.Minecraft;
@@ -266,25 +266,27 @@ public sealed class ModpackAuthor
 /// <summary>Port of ModPlatform::Dependency.</summary>
 public sealed class Dependency
 {
-    /// <summary>QVariant addonId: a string (possibly numeric for Flame) or "" for null.</summary>
-    public string AddonId { get; init; } = "";
+    /// <summary>QVariant addonId: a string (possibly numeric for Flame) or null.</summary>
+    public string? AddonId { get; init; }
 
     public DependencyType Type { get; set; } = DependencyType.Invalid;
     public string? Version { get; set; }
 }
 
-/// <summary>Port of ModPlatform::IndexedVersion.</summary>
+/// <summary>Port of ModPlatform::IndexedVersion. The identity members are required: every
+/// constructed version is a fully resolved one, and an unresolved version is a null
+/// reference instead of an empty object.</summary>
 public sealed class IndexedVersion
 {
-    public string AddonId { get; set; } = "";
-    public string FileId { get; set; } = "";
-    public string Version { get; set; } = "";
+    public required string AddonId { get; set; }
+    public required string FileId { get; set; }
+    public required string Version { get; set; }
     public string? VersionNumber { get; set; }
     public IndexedVersionType VersionType { get; set; } = IndexedVersionType.Invalid;
     public List<string> McVersion { get; init; } = [];
     public string? DownloadUrl { get; set; }
-    public string Date { get; set; } = "";
-    public string FileName { get; set; } = "";
+    public required string Date { get; set; }
+    public required string FileName { get; set; }
     public ModLoaderType Loaders { get; set; } = ModLoaderType.None;
     public string? HashType { get; set; }
     public string? Hash { get; set; }
@@ -336,18 +338,20 @@ public sealed class ExtraPackData
     public string? Body { get; set; }
 }
 
-/// <summary>Port of ModPlatform::IndexedPack.</summary>
+/// <summary>Port of ModPlatform::IndexedPack. AddonId and Name are required (both providers
+/// validate them before the pack escapes); Slug and the display members are nullable
+/// because packs may legitimately carry no slug and the providers may leave them out.</summary>
 public sealed class IndexedPack
 {
-    public string AddonId { get; set; } = "";
+    public required string AddonId { get; set; }
     public ResourceProvider Provider { get; set; }
-    public string Name { get; set; } = "";
-    public string Slug { get; set; } = "";
-    public string Description { get; set; } = "";
+    public required string Name { get; set; }
+    public string? Slug { get; set; }
+    public string? Description { get; set; }
     public List<ModpackAuthor> Authors { get; set; } = [];
-    public string LogoName { get; set; } = "";
-    public string LogoUrl { get; set; } = "";
-    public string WebsiteUrl { get; set; } = "";
+    public string? LogoName { get; set; }
+    public string? LogoUrl { get; set; }
+    public string? WebsiteUrl { get; set; }
     public SideType Side { get; set; } = SideType.Invalid;
 
     public bool VersionsLoaded { get; set; }
