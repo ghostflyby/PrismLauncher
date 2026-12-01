@@ -3,14 +3,13 @@
 //
 // Test doubles for the Modrinth layer tests: a stub Modrinth API/download server (free-port
 // HttpListener pattern, see NetTests) and a synthetic .mrpack builder (index +
-// overrides + mods with real hashes) written through MMCZip.
+// overrides + mods with real hashes).
 
+using System.IO.Compression;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
-using FlintLauncher.Core.IO;
-using TruePath;
 
 namespace FlintLauncher.Tests;
 
@@ -379,7 +378,8 @@ internal sealed class MrPackBuilder
                 File.WriteAllBytes(Path.Combine(dir, "mods", "optional.jar"), optionalBytes);
             }
 
-            return MmcZip.CompressDir(new AbsolutePath(path), new AbsolutePath(dir));
+            ZipFile.CreateFromDirectory(dir, path, CompressionLevel.Optimal, includeBaseDirectory: false);
+            return true;
         }
         finally
         {

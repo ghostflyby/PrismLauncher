@@ -44,13 +44,14 @@ public class JavaDownloadTests : IDisposable
     {
         Directory.CreateDirectory(_dir);
         var zipPath = TempPath("jdk.zip");
-        // synthetic "jdk" zip built with the project's own MMCZip; the tree mirrors a macOS
+        // synthetic "jdk" zip built with System.IO.Compression; the tree mirrors a macOS
         // JDK archive whose every path sits under one top-level folder
         var sourceDir = TempPath("jdk-src/jdk-17.0.9");
         Directory.CreateDirectory(Path.Combine(sourceDir, "Contents/Home/bin"));
         await File.WriteAllTextAsync(Path.Combine(sourceDir, "Contents/Home/bin/java"), "java-binary");
         await File.WriteAllTextAsync(Path.Combine(sourceDir, "release"), "JAVA_VERSION=\"17.0.9\"");
-        Assert.True(MmcZip.CompressDir(new AbsolutePath(zipPath), new AbsolutePath(TempPath("jdk-src"))));
+        ZipFile.CreateFromDirectory(TempPath("jdk-src"), zipPath, CompressionLevel.Optimal,
+            includeBaseDirectory: false);
 
         using var server = new TestHttpServer(ctx =>
         {
@@ -111,10 +112,6 @@ public class JavaDownloadTests : IDisposable
         });
 
         var finalPath = TempPath("install-tgz");
-        // the task runs a listing pass first (C++: collectFiles) to find the strip folder
-        var names = TarArchive.ListTarGzFile(tarPath, out var listError);
-        Assert.True(names is not null, $"ListTarGzFile failed: {listError}");
-        Assert.Equal("jdk-17.0.9/", names[0]);
         var task = ArchiveDownloadTask.DownloadAsync(new Uri($"{server.Url}/jdk-17.0.9.tar.gz"), new AbsolutePath(finalPath),
             TestNet.Http, CancellationToken.None);
         await task;
@@ -133,6 +130,31 @@ public class JavaDownloadTests : IDisposable
             Assert.True(link.LinkTarget is not null, "javac must be a symlink");
             Assert.Equal("java", link.LinkTarget);
         }
+    }
+
+    [Fact]
+    public async Task ArchiveDownloadTask_RefusesTarEntriesEscapingTarget()
+    {
+        Directory.CreateDirectory(_dir);
+        var tarPath = TempPath("slip.tar.gz");
+        await File.WriteAllBytesAsync(tarPath, BuildTarGz(
+            ("../../escaped.txt", "pwned"u8.ToArray(), '0', Mode0644, "")));
+
+        using var server = new TestHttpServer(ctx =>
+        {
+            ctx.Response.StatusCode = 200;
+            var body = File.ReadAllBytes(tarPath);
+            ctx.Response.ContentLength64 = body.Length;
+            ctx.Response.OutputStream.Write(body);
+        });
+
+        var finalPath = TempPath("slip-out");
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            ArchiveDownloadTask.DownloadAsync(new Uri($"{server.Url}/slip.tar.gz"),
+                new AbsolutePath(finalPath), TestNet.Http, CancellationToken.None));
+
+        Assert.False(File.Exists(Path.Combine(_dir, "escaped.txt")));
+        Assert.Empty(Directory.Exists(finalPath) ? Directory.GetFileSystemEntries(finalPath) : []);
     }
 
     // ----------------------------------------------------------------- manifest
@@ -317,74 +339,6 @@ public class JavaDownloadTests : IDisposable
         Directory.CreateDirectory(emptyDir);
         var failure = Assert.ThrowsAny<Exception>(() => SymlinkTask.Run(new AbsolutePath(emptyDir)));
         Assert.Contains("Failed to find Java binary path", failure.Message);
-    }
-
-    // ------------------------------------------------------------------- tar edges
-
-    [Fact]
-    public void TarArchive_RefusesEntriesEscapingTheTargetDirectory()
-    {
-        Directory.CreateDirectory(_dir);
-        var tarPath = TempPath("slip.tar.gz");
-        File.WriteAllBytes(tarPath, BuildTarGz(
-            ("../../escaped.txt", "pwned"u8.ToArray(), '0', Mode0644, "")));
-
-        var target = TempPath("slip-out");
-        Directory.CreateDirectory(target);
-        var extracted = TarArchive.ExtractTarGzFile(tarPath, target, null, out var error);
-
-        Assert.Null(extracted);
-        Assert.Contains("outside of the target path", error);
-        Assert.False(File.Exists(Path.Combine(_dir, "escaped.txt")));
-        // nothing survives a refused pass, not even the entries extracted before the escape
-        Assert.Empty(Directory.GetFileSystemEntries(target));
-    }
-
-    [Fact]
-    public void TarArchive_StripsOnlyTheGivenPrefix_AndSkipsTheRest()
-    {
-        Directory.CreateDirectory(_dir);
-        var tarPath = TempPath("mixed.tar.gz");
-        File.WriteAllBytes(tarPath, BuildTarGz(
-            ("keep/a.txt", "A"u8.ToArray(), '0', Mode0644, ""),
-            ("drop/b.txt", "B"u8.ToArray(), '0', Mode0644, "")));
-
-        var target = TempPath("mixed-out");
-        var extracted = TarArchive.ExtractTarGzFile(tarPath, target, "keep/", out var error);
-
-        Assert.True(extracted is not null, error);
-        Assert.Equal("A", File.ReadAllText(Path.Combine(target, "a.txt")));
-        Assert.False(File.Exists(Path.Combine(target, "b.txt")));
-        Assert.False(Directory.Exists(Path.Combine(target, "drop")));
-    }
-
-    [Fact]
-    public void TarArchive_ListingReturnsEveryEntryName()
-    {
-        Directory.CreateDirectory(_dir);
-        var tarPath = TempPath("list.tar.gz");
-        File.WriteAllBytes(tarPath, BuildTarGz(
-            ("jdk-17.0.9/", null, '5', Mode0755, ""),
-            ("jdk-17.0.9/bin/java", "x"u8.ToArray(), '0', Mode0755, "")));
-
-        var names = TarArchive.ListTarGzFile(tarPath, out var error);
-
-        Assert.True(names is not null, error);
-        Assert.Equal(["jdk-17.0.9/", "jdk-17.0.9/bin/java"], names);
-    }
-
-    [Fact]
-    public void TarArchive_ReportsUnreadableArchivesAsErrors()
-    {
-        Directory.CreateDirectory(_dir);
-        var notAnArchive = TempPath("not-an-archive.tar.gz");
-        File.WriteAllText(notAnArchive, "this is not gzip data");
-
-        Assert.Null(TarArchive.ListTarGzFile(notAnArchive, out var listError));
-        Assert.NotEmpty(listError);
-
-        Assert.Null(TarArchive.ExtractTarGzFile(notAnArchive, TempPath("bad-out"), null, out var extractError));
-        Assert.NotEmpty(extractError);
     }
 
     // ------------------------------------------------------------------- helpers

@@ -6,14 +6,12 @@
 // per-version Configs.json/Configs.zip and mod downloads, plus a synthetic pack fixture
 // (Configs.json + Configs.zip + mod payloads with real md5/sha1 checksums).
 
+using System.IO.Compression;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
-using FlintLauncher.Core.IO;
 using FlintLauncher.ExternalApi.AtLauncher;
-using TruePath;
-using Xunit;
 
 namespace FlintLauncher.Tests;
 
@@ -197,12 +195,12 @@ internal sealed class AtlPackFixture
 
         // build Configs.zip (config/test.cfg)
         var srcDir = Path.Combine(Path.GetTempPath(), $"flint-atl-src-{Guid.NewGuid():N}");
+        var zipPath = Path.Combine(Path.GetTempPath(), $"flint-atl-configs-{Guid.NewGuid():N}.zip");
         try
         {
             Directory.CreateDirectory(Path.Combine(srcDir, "config"));
             File.WriteAllText(Path.Combine(srcDir, "config", "test.cfg"), fixture.ConfigTxt);
-            var zipPath = Path.Combine(srcDir, "Configs.zip");
-            Assert.True(MmcZip.CompressDir(new AbsolutePath(zipPath), new AbsolutePath(srcDir)));
+            ZipFile.CreateFromDirectory(srcDir, zipPath, CompressionLevel.Optimal, includeBaseDirectory: false);
             fixture.ConfigsZipBytes = File.ReadAllBytes(zipPath);
         }
         finally
@@ -210,6 +208,12 @@ internal sealed class AtlPackFixture
             try
             {
                 Directory.Delete(srcDir, recursive: true);
+            }
+            catch (DirectoryNotFoundException) { }
+
+            try
+            {
+                File.Delete(zipPath);
             }
             catch (DirectoryNotFoundException) { }
         }

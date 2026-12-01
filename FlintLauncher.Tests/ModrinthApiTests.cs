@@ -2,9 +2,9 @@
 // SPDX-FileCopyrightText: 2026 FlintLauncher Contributors
 //
 // Tests for the Modrinth layer: API request shapes (facets JSON, version-file-by-hash,
-// multiple-hash POST), the .mrpack import end-to-end on a synthetic pack built with
-// MMCZip (index + overrides + mods with correct hashes) -> instance created, files placed,
-// metadata written; the export round-trip and the hash-based update check.
+// multiple-hash POST), the .mrpack import end-to-end on a synthetic pack (index + overrides
+// + mods with correct hashes) -> instance created, files placed, metadata written; the
+// export round-trip and the hash-based update check.
 //
 // The Modrinth base URL is a static override hook (like AuthEndpoints), so the whole class
 // is serialized through the "ModrinthApi" collection and restores the defaults in Dispose.
@@ -68,7 +68,7 @@ public class ModrinthApiTests : IDisposable
     /// </summary>
     private static void UnpackInto(string mrpackPath, string staging)
     {
-        Assert.NotNull(MmcZip.ExtractDir(new AbsolutePath(mrpackPath), "", new AbsolutePath(staging)));
+        ZipFile.ExtractToDirectory(mrpackPath, staging, overwriteFiles: true);
         // the downloaded mods and overrides must land in place
         Directory.CreateDirectory(Path.Combine(staging, "minecraft", "mods"));
     }

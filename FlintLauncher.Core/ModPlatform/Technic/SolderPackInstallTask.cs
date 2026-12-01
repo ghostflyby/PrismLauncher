@@ -28,6 +28,7 @@
 // Deviation (headless port): the C++ downloads into a QTemporaryDir; the port uses a
 // temporary folder under the system temp path that is removed afterwards.
 
+using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text.Json;
 using FlintLauncher.Core.Instances;
@@ -128,7 +129,12 @@ public sealed class SolderPackInstallTask(Uri solderUrl, string pack, string ver
         while (modCount > i)
         {
             var path = outputDir / i.ToString();
-            if (MmcZip.ExtractDir(path, "", extractDir) is null)
+            try
+            {
+                ZipFile.ExtractToDirectory(path.Value, extractDir.Value, overwriteFiles: true);
+            }
+            catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException
+                                          or ArgumentException or NotSupportedException)
             {
                 throw new InvalidOperationException("Failed to extract modpack");
             }

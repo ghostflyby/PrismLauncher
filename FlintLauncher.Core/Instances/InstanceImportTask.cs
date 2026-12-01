@@ -29,8 +29,6 @@
 //   */instance.cfg           -> plain MultiMC folder import (NullInstance + rename)
 //
 // Deviations from the C++:
-//  - The platform marker scan runs directly over the zip entries (the ArchiveReader/
-//    ExtractZipTask pair becomes MMCZip.ExtractDir).
 //  - The icon import (IconUtils/IconList application layer) is not ported; the pack icon
 //    detection is skipped and the icon key is passed through unchanged.
 //  - Remote downloads use MetaCache when set (APPLICATION->metacache()), otherwise a plain
@@ -189,8 +187,7 @@ public sealed partial class InstanceImportTask(
         EmitStatus("Extracting modpack");
 
         // make sure we extract just the pack
-        var extracted = MmcZip.ExtractDir(_archivePath, root, extractDir);
-        if (extracted is null)
+        if (!ExtractZipSubDir(_archivePath.Value, root, extractDir.Value))
         {
             throw new InvalidOperationException("Failed to extract the modpack zip.");
         }
@@ -349,6 +346,73 @@ public sealed partial class InstanceImportTask(
         }
 
         return result;
+    }
+
+    /// <summary>Extracts one top-level subtree of a zip into <paramref name="target"/>.</summary>
+    private static bool ExtractZipSubDir(string zipPath, string subdir, string target)
+    {
+        try
+        {
+            var prefix = subdir.Replace('\\', '/').TrimStart('/');
+            if (prefix.Length == 0)
+            {
+                ZipFile.ExtractToDirectory(zipPath, target, overwriteFiles: true);
+                return true;
+            }
+
+            if (!prefix.EndsWith('/'))
+            {
+                prefix += '/';
+            }
+
+            var targetRoot = Path.GetFullPath(target);
+            Directory.CreateDirectory(targetRoot);
+            using var zip = ZipFile.OpenRead(zipPath);
+            foreach (var entry in zip.Entries)
+            {
+                var name = entry.FullName.Replace('\\', '/');
+                if (!name.StartsWith(prefix, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                var relative = name[prefix.Length..];
+                if (relative.Length == 0)
+                {
+                    continue;
+                }
+
+                var destination = Path.GetFullPath(Path.Combine(targetRoot, relative));
+                var within = Path.GetRelativePath(targetRoot, destination);
+                if (Path.IsPathRooted(within) || within == ".." ||
+                    within.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal) ||
+                    within.StartsWith("../", StringComparison.Ordinal))
+                {
+                    return false;
+                }
+
+                if (relative.EndsWith('/'))
+                {
+                    Directory.CreateDirectory(destination);
+                    continue;
+                }
+
+                var parent = Path.GetDirectoryName(destination);
+                if (parent is not null)
+                {
+                    Directory.CreateDirectory(parent);
+                }
+
+                entry.ExtractToFile(destination, overwrite: true);
+            }
+
+            return true;
+        }
+        catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException
+                                      or ArgumentException or NotSupportedException)
+        {
+            return false;
+        }
     }
 
     [GeneratedRegex(@"data\/([^\/]*)\/versions")]

@@ -49,6 +49,7 @@
 //  - downloadFiles() (the update pipeline) is not ported; creation succeeds without
 //    fetching game files, like the other creation tasks.
 
+using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -722,7 +723,15 @@ public sealed partial class AtLauncherPackInstallTask(
 
         var extractDir = StagingPath / "minecraft";
         // (the C++ does not check the extraction result here — it proceeds to the mods)
-        _ = MmcZip.ExtractDir(_archivePath, "", extractDir);
+        try
+        {
+            ZipFile.ExtractToDirectory(_archivePath.Value, extractDir.Value, overwriteFiles: true);
+        }
+        catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException
+                                      or ArgumentException or NotSupportedException)
+        {
+            // extraction failure is ignored like the C++ caller
+        }
 
         await DownloadMods(cancellationToken);
     }
@@ -1005,7 +1014,7 @@ public sealed partial class AtLauncherPackInstallTask(
                 }
             }
 
-            if (MmcZip.ExtractDir(modPath, folderToExtract, extractToPath) is null)
+            if (!ExtractZipSubDir(modPath.Value, folderToExtract, extractToPath.Value))
             {
                 // assume error
                 return false;
@@ -1030,7 +1039,7 @@ public sealed partial class AtLauncherPackInstallTask(
                 return false;
             }
 
-            if (!MmcZip.ExtractFile(modPath.Value, decompFile, extractToPath.Value))
+            if (!ExtractZipFile(modPath.Value, decompFile, extractToPath.Value))
             {
                 return false;
             }
@@ -1141,6 +1150,96 @@ public sealed partial class AtLauncherPackInstallTask(
         var fullRoot = Path.GetFullPath(fullPath.Value).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
         var baseRoot = Path.GetFullPath(basePath.Value).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
         return fullRoot != baseRoot && !fullRoot.StartsWith(baseRoot + Path.DirectorySeparatorChar, StringComparison.Ordinal);
+    }
+
+    /// <summary>Extracts one subtree of a zip into <paramref name="target"/>.</summary>
+    private static bool ExtractZipSubDir(string zipPath, string subdir, string target)
+    {
+        try
+        {
+            var prefix = subdir.Replace('\\', '/').TrimStart('/');
+            if (prefix.Length == 0)
+            {
+                ZipFile.ExtractToDirectory(zipPath, target, overwriteFiles: true);
+                return true;
+            }
+
+            if (!prefix.EndsWith('/'))
+            {
+                prefix += '/';
+            }
+
+            var targetRoot = Path.GetFullPath(target);
+            Directory.CreateDirectory(targetRoot);
+            using var zip = ZipFile.OpenRead(zipPath);
+            foreach (var entry in zip.Entries)
+            {
+                var name = entry.FullName.Replace('\\', '/');
+                if (!name.StartsWith(prefix, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                var relative = name[prefix.Length..];
+                if (relative.Length == 0)
+                {
+                    continue;
+                }
+
+                var destination = Path.GetFullPath(Path.Combine(targetRoot, relative));
+                var within = Path.GetRelativePath(targetRoot, destination);
+                if (Path.IsPathRooted(within) || within == ".." ||
+                    within.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal) ||
+                    within.StartsWith("../", StringComparison.Ordinal))
+                {
+                    return false;
+                }
+
+                if (relative.EndsWith('/'))
+                {
+                    Directory.CreateDirectory(destination);
+                    continue;
+                }
+
+                var parent = Path.GetDirectoryName(destination);
+                if (parent is not null)
+                {
+                    Directory.CreateDirectory(parent);
+                }
+
+                entry.ExtractToFile(destination, overwrite: true);
+            }
+
+            return true;
+        }
+        catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException
+                                      or ArgumentException or NotSupportedException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>Extracts one named entry of a zip to <paramref name="target"/>.</summary>
+    private static bool ExtractZipFile(string zipPath, string file, string target)
+    {
+        try
+        {
+            using var zip = ZipFile.OpenRead(zipPath);
+            var entry = zip.GetEntry(file);
+            if (entry is null)
+            {
+                return false;
+            }
+
+            FileOps.EnsureFilePathExists(new AbsolutePath(target));
+            entry.ExtractToFile(target, overwrite: true);
+            return true;
+        }
+        catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException
+                                      or ArgumentException or NotSupportedException)
+        {
+            return false;
+        }
     }
 
     private static readonly Dictionary<string, string> LiteLoaderMap = new()

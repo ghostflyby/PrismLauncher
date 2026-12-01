@@ -11,8 +11,6 @@
 // Deviations from the C++:
 //  - LocalDataPackParseTask (the Task/abort plumbing) is not ported; callers wrap the
 //    synchronous Process* calls in a task themselves.
-//  - Zip inspection uses System.IO.Compression (like MMCZip.cs) instead of libarchive;
-//    the ArchiveReader::parse callback loop is mirrored with a plain entry iteration.
 //  - pack.png validation reads the PNG header (PngImage.cs) where the C++ decodes any
 //    QImage-supported format.
 //  - QJsonValue::isDouble()/QString::number(double) formats numbers like Qt's 'g' with 6

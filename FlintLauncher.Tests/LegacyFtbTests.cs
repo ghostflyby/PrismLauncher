@@ -6,6 +6,7 @@
 // Each task is constructed with its CdnBaseUrl pointed at the stub (per-instance, nothing
 // process-global to restore).
 
+using System.IO.Compression;
 using System.Net;
 using System.Text;
 using System.Text.Json;
@@ -63,7 +64,7 @@ public class LegacyFtbTests : IDisposable
         Directory.CreateDirectory(srcDir);
         populate(srcDir);
         var zipPath = path;
-        Assert.True(MmcZip.CompressDir(new AbsolutePath(zipPath), new AbsolutePath(srcDir)));
+        ZipFile.CreateFromDirectory(srcDir, zipPath, CompressionLevel.Optimal, includeBaseDirectory: false);
         try
         {
             Directory.Delete(srcDir, recursive: true);

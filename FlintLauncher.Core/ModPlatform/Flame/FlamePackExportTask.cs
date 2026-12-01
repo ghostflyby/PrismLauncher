@@ -102,10 +102,13 @@ public static class FlamePackExportTask
         void CollectFiles()
         {
             files.Clear();
-            if (!MmcZip.CollectFileListRecursively(options.Instance.GameRoot, null, files))
+            if (!Directory.Exists(options.Instance.GameRoot.Value))
             {
                 throw new InvalidOperationException("Could not search for files");
             }
+
+            files.AddRange(Directory.EnumerateFiles(options.Instance.GameRoot.Value, "*",
+                SearchOption.AllDirectories));
         }
 
         async Task CollectHashes()

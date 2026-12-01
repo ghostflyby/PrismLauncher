@@ -50,7 +50,7 @@ public static class ModrinthPackExportTask
         ModrinthClient modrinth,
         HttpClient http,
         CancellationToken cancellationToken,
-        MmcZip.FilterFunction? filter = null)
+        Func<string, bool>? filter = null)
     {
         var gameRoot = instance.GameRoot;
 
@@ -65,11 +65,13 @@ public static class ModrinthPackExportTask
         void CollectFiles()
         {
             files.Clear();
-            if (!MmcZip.CollectFileListRecursively(instance.GameRoot, null, files,
-                    filter != null ? (Func<FileSystemInfo, bool>)(f => filter(GetRelativePath(f.FullName))) : null))
+            if (!instance.GameRoot.ExistsDirectory())
             {
                 throw new InvalidOperationException("Could not search for files");
             }
+
+            files.AddRange(Directory.EnumerateFiles(instance.GameRoot.Value, "*", SearchOption.AllDirectories)
+                .Where(file => filter is null || !filter(GetRelativePath(file))));
         }
 
         async Task CollectHashes()
