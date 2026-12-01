@@ -245,6 +245,11 @@ public class AccountDataTests
                                                 }
                                                 """)));
         Assert.Null(data.MinecraftProfile.CurrentCape);
+
+        // and the no-cape save keeps the member absent (the pre-nullable shape)
+        var profile = data.SaveState().Profile;
+        Assert.NotNull(profile);
+        Assert.Null(profile.Cape);
     }
 
     [Fact]
