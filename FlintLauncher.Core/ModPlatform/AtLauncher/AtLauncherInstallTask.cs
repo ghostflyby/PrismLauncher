@@ -1014,7 +1014,7 @@ public sealed partial class AtLauncherPackInstallTask(
                 }
             }
 
-            if (!ZipExtraction.TryExtractSubDir(modPath.Value, folderToExtract, extractToPath.Value))
+            if (!ZipExtraction.TryExtractSubDir(modPath, folderToExtract, extractToPath.Value))
             {
                 // assume error
                 return false;

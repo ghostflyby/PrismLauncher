@@ -314,7 +314,7 @@ public sealed class World
         {
             // NOTE: upstream World.cpp writes `ok = !extractSubDir(...)`, which
             // inverts the result; this port uses the intended semantics.
-            ok = ZipExtraction.TryExtractSubDir(ContainerPath, ContainerOffsetPath, finalPath.Value);
+            ok = ZipExtraction.TryExtractSubDir(new AbsolutePath(ContainerPath), ContainerOffsetPath, finalPath.Value);
         }
         else if (Directory.Exists(ContainerPath))
         {

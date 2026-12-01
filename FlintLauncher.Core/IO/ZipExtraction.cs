@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 FlintLauncher Contributors
 
 using System.IO.Compression;
+using TruePath;
 
 namespace FlintLauncher.Core.IO;
 
@@ -12,14 +13,14 @@ namespace FlintLauncher.Core.IO;
 internal static class ZipExtraction
 {
     /// <summary>Extracts every entry under <paramref name="subdir"/> into <paramref name="target"/>.</summary>
-    public static bool TryExtractSubDir(string zipPath, string subdir, string target)
+    public static bool TryExtractSubDir(AbsolutePath zipPath, string subdir, string target)
     {
         try
         {
             var prefix = subdir.Replace('\\', '/').TrimStart('/');
             if (prefix.Length == 0)
             {
-                ZipFile.ExtractToDirectory(zipPath, target, overwriteFiles: true);
+                ZipFile.ExtractToDirectory(zipPath.Value, target, overwriteFiles: true);
                 return true;
             }
 
@@ -30,7 +31,7 @@ internal static class ZipExtraction
 
             var targetRoot = Path.GetFullPath(target);
             Directory.CreateDirectory(targetRoot);
-            using var zip = ZipFile.OpenRead(zipPath);
+            using var zip = ZipFile.OpenRead(zipPath.Value);
             foreach (var entry in zip.Entries)
             {
                 var name = entry.FullName.Replace('\\', '/');

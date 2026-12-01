@@ -187,7 +187,7 @@ public sealed partial class InstanceImportTask(
         EmitStatus("Extracting modpack");
 
         // make sure we extract just the pack
-        if (!ZipExtraction.TryExtractSubDir(_archivePath.Value, root, extractDir.Value))
+        if (!ZipExtraction.TryExtractSubDir(_archivePath, root, extractDir.Value))
         {
             throw new InvalidOperationException("Failed to extract the modpack zip.");
         }

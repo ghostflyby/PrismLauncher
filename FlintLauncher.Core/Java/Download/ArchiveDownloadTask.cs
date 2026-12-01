@@ -60,7 +60,7 @@ public static class ArchiveDownloadTask
         {
             await action.DownloadAsync(progress, cancellationToken).ConfigureAwait(false);
 
-            ExtractJava(fullPath.Value, finalPath);
+            ExtractJava(fullPath, finalPath);
         }
         finally
         {
@@ -78,7 +78,7 @@ public static class ArchiveDownloadTask
         }
     }
 
-    private static void ExtractJava(string input, AbsolutePath finalPath)
+    private static void ExtractJava(AbsolutePath input, AbsolutePath finalPath)
     {
         // determine which top-level folder to strip (C++: files[0].split('/').value(0));
         // null = unreadable archive, "" = readable but empty
@@ -124,7 +124,7 @@ public static class ArchiveDownloadTask
     /// The first path component of the archive's first entry; null when the archive cannot be
     /// read, empty when it holds no entries.
     /// </summary>
-    private static string? FirstTopLevelFolder(string input)
+    private static string? FirstTopLevelFolder(AbsolutePath input)
     {
         if (IsTarGz(input))
         {
@@ -134,7 +134,7 @@ public static class ArchiveDownloadTask
 
         try
         {
-            using var zip = ZipFile.OpenRead(input);
+            using var zip = ZipFile.OpenRead(input.Value);
             var entries = zip.Entries;
             if (entries.Count == 0)
             {
@@ -157,12 +157,12 @@ public static class ArchiveDownloadTask
         return parts.Length != 0 ? parts[0] : name;
     }
 
-    private static bool IsTarGz(string path)
+    private static bool IsTarGz(AbsolutePath path)
     {
         Span<byte> magic = stackalloc byte[2];
         try
         {
-            using var stream = File.OpenRead(path);
+            using var stream = File.OpenRead(path.Value);
             return stream.Read(magic) == 2 && magic[0] == 0x1f && magic[1] == 0x8b;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
@@ -172,11 +172,11 @@ public static class ArchiveDownloadTask
     }
 
     /// <summary>Lists every entry name of a tar.gz archive; null when unreadable.</summary>
-    private static List<string>? ListTarGzFile(string archivePath)
+    private static List<string>? ListTarGzFile(AbsolutePath archivePath)
     {
         try
         {
-            using var source = File.OpenRead(archivePath);
+            using var source = File.OpenRead(archivePath.Value);
             using var gzip = new GZipStream(source, CompressionMode.Decompress);
             using var reader = new TarReader(gzip, leaveOpen: true);
             var names = new List<string>();
@@ -195,12 +195,12 @@ public static class ArchiveDownloadTask
     }
 
     /// <summary>Extracts a tar.gz archive, stripping <paramref name="stripFirstComponent"/>.</summary>
-    private static List<string>? ExtractTarGzFile(string archivePath, string targetDir,
+    private static List<string>? ExtractTarGzFile(AbsolutePath archivePath, string targetDir,
         string stripFirstComponent, out string error)
     {
         try
         {
-            using var source = File.OpenRead(archivePath);
+            using var source = File.OpenRead(archivePath.Value);
             using var gzip = new GZipStream(source, CompressionMode.Decompress);
             return ExtractTar(gzip, targetDir, stripFirstComponent, out error);
         }
