@@ -35,29 +35,11 @@ public sealed record InstanceConfigFile
     /// <summary>The fresh-instance shape: every scalar unset, every domain constructed.</summary>
     public static InstanceConfigFile Default() => new();
 
-    // The materializing constructor: the source-generated deserializer overwrites init-only
-    // property initializers with null for members absent from the payload, so the
-    // constructor body re-materializes the domains — every in-memory InstanceConfigFile has
-    // real domain values regardless of the on-disk shape. The layer semantics live at the
-    // SCALAR level (null member = inherit from the user layer / registered defaults),
-    // resolved by <see cref="InstanceConfigKeys"/>.
-    [JsonConstructor]
-    public InstanceConfigFile(InstanceIdentityConfig? identity = null,
-        InstanceLaunchConfig? launch = null, InstanceManagedConfig? managed = null,
-        InstanceExportConfig? export = null, InstanceMiscConfig? misc = null)
-    {
-        Identity = identity ?? new InstanceIdentityConfig();
-        Launch = launch ?? new InstanceLaunchConfig();
-        Managed = managed ?? new InstanceManagedConfig();
-        Export = export ?? new InstanceExportConfig();
-        Misc = misc ?? new InstanceMiscConfig();
-    }
-
-    public InstanceIdentityConfig Identity { get; init; }
-    public InstanceLaunchConfig Launch { get; init; }
-    public InstanceManagedConfig Managed { get; init; }
-    public InstanceExportConfig Export { get; init; }
-    public InstanceMiscConfig Misc { get; init; }
+    public InstanceIdentityConfig Identity { get; init; } = new();
+    public InstanceLaunchConfig Launch { get; init; } = new();
+    public InstanceManagedConfig Managed { get; init; } = new();
+    public InstanceExportConfig Export { get; init; } = new();
+    public InstanceMiscConfig Misc { get; init; } = new();
 }
 
 /// <summary>Who this instance is (uuid is identity, not state). Name/iconKey/notes
@@ -80,28 +62,10 @@ public sealed record InstanceIdentityConfig
 /// commands / env / performance / nativeLib.</summary>
 public sealed record InstanceLaunchConfig
 {
-    // The materializing constructor — same reasoning as the InstanceConfigFile root: a
-    // partial payload like {"launch":{"memory":{"minMemAlloc":…}}} would otherwise
-    // deserialize the absent families as null.
-    [JsonConstructor]
-    public InstanceLaunchConfig(InstanceJavaConfig? java = null, InstanceMemoryConfig? memory = null,
-        InstanceWindowConfig? window = null, InstanceCommandsConfig? commands = null,
-        EnvMap? env = null, InstancePerformanceConfig? performance = null,
-        InstanceNativeLibConfig? nativeLib = null)
-    {
-        Java = java ?? new InstanceJavaConfig();
-        Memory = memory ?? new InstanceMemoryConfig();
-        Window = window ?? new InstanceWindowConfig();
-        Commands = commands ?? new InstanceCommandsConfig();
-        Env = env;
-        Performance = performance ?? new InstancePerformanceConfig();
-        NativeLib = nativeLib ?? new InstanceNativeLibConfig();
-    }
-
-    public InstanceJavaConfig Java { get; init; }
-    public InstanceMemoryConfig Memory { get; init; }
-    public InstanceWindowConfig Window { get; init; }
-    public InstanceCommandsConfig Commands { get; init; }
+    public InstanceJavaConfig Java { get; init; } = new();
+    public InstanceMemoryConfig Memory { get; init; } = new();
+    public InstanceWindowConfig Window { get; init; } = new();
+    public InstanceCommandsConfig Commands { get; init; } = new();
 
     /// <summary>The custom environment map (the C++ "Env" value; gated by OverrideEnv on
     /// import). Read compat accepts the legacy embedded-JSON string form; writes are the
@@ -109,8 +73,8 @@ public sealed record InstanceLaunchConfig
     [JsonConverter(typeof(EnvMapJsonConverter))]
     public EnvMap? Env { get; init; }
 
-    public InstancePerformanceConfig Performance { get; init; }
-    public InstanceNativeLibConfig NativeLib { get; init; }
+    public InstancePerformanceConfig Performance { get; init; } = new();
+    public InstanceNativeLibConfig NativeLib { get; init; } = new();
 }
 
 /// <summary>Java location/arguments (the OverrideJavaLocation family: JavaPath +
@@ -208,44 +172,10 @@ public sealed record InstanceExportConfig
 /// loader list (OverrideModDownloadLoaders) and the instance-only keys.</summary>
 public sealed record InstanceMiscConfig
 {
-    // The materializing constructor — Console/GameTime are re-created when the payload
-    // omits them; the scalar members pass through (null = inherit / unset).
-    [JsonConstructor]
-    public InstanceMiscConfig(InstanceConsoleConfig? console = null,
-        InstanceGameTimeConfig? gameTime = null, bool? closeAfterLaunch = null,
-        bool? quitAfterGameStop = null, bool? onlineFixes = null,
-        List<string>? modDownloadLoaders = null, bool? joinServerOnLaunch = null,
-        string? joinServerOnLaunchAddress = null, string? joinWorldOnLaunch = null,
-        bool? useAccountForInstance = null, string? instanceAccountId = null,
-        bool? countGameTime = null, IReadOnlyList<string>? linkedInstances = null,
-        bool? globalDataPacksEnabled = null, string? globalDataPacksPath = null,
-        bool? useLatestMinecraftVersion = null, string? useLatestMinecraftVersionType = null,
-        string? instanceType = null)
-    {
-        Console = console ?? new InstanceConsoleConfig();
-        GameTime = gameTime ?? new InstanceGameTimeConfig();
-        CloseAfterLaunch = closeAfterLaunch;
-        QuitAfterGameStop = quitAfterGameStop;
-        OnlineFixes = onlineFixes;
-        ModDownloadLoaders = modDownloadLoaders;
-        JoinServerOnLaunch = joinServerOnLaunch;
-        JoinServerOnLaunchAddress = joinServerOnLaunchAddress;
-        JoinWorldOnLaunch = joinWorldOnLaunch;
-        UseAccountForInstance = useAccountForInstance;
-        InstanceAccountId = instanceAccountId;
-        CountGameTime = countGameTime;
-        LinkedInstances = linkedInstances;
-        GlobalDataPacksEnabled = globalDataPacksEnabled;
-        GlobalDataPacksPath = globalDataPacksPath;
-        UseLatestMinecraftVersion = useLatestMinecraftVersion;
-        UseLatestMinecraftVersionType = useLatestMinecraftVersionType;
-        InstanceType = instanceType;
-    }
-
     // ---- layered override families (null member = inherit)
 
-    public InstanceConsoleConfig Console { get; init; }
-    public InstanceGameTimeConfig GameTime { get; init; }
+    public InstanceConsoleConfig Console { get; init; } = new();
+    public InstanceGameTimeConfig GameTime { get; init; } = new();
 
     /// <summary>OverrideMiscellaneous family.</summary>
     public bool? CloseAfterLaunch { get; init; }

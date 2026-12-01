@@ -8,7 +8,6 @@
 // unix, atomic writes via the TypedJsonFile mechanism. Future backends (Keychain/DPAPI/
 // libsecret) implement the same interface without touching the consumers.
 
-using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using TruePath;
 
@@ -33,20 +32,10 @@ public sealed record SecretsFile
 {
     public const int CurrentVersion = 1;
 
-    // The materializing constructor: the source-generated deserializer does not honor
-    // property initializers for members absent from the payload — without it a partial
-    // secrets.json would surface a null Secrets map.
-    [JsonConstructor]
-    public SecretsFile(int stateVersion = CurrentVersion,
-        Dictionary<string, string>? secrets = null)
-    {
-        StateVersion = stateVersion;
-        Secrets = secrets ?? new Dictionary<string, string>(StringComparer.Ordinal);
-    }
+    public int StateVersion { get; init; } = CurrentVersion;
 
-    public int StateVersion { get; init; }
-
-    public Dictionary<string, string> Secrets { get; init; }
+    public Dictionary<string, string> Secrets { get; init; } =
+        new Dictionary<string, string>(StringComparer.Ordinal);
 }
 
 /// <summary>The transitional file backend: &lt;data-root&gt;/secrets.json, 0600 on unix,
@@ -89,7 +78,7 @@ public sealed class FileSecretStore(AbsolutePath filePath, JsonTypeInfo<SecretsF
         return true;
     }
 
-    /// <summary>load-or-default: the materializing constructor of <see cref="SecretsFile"/>
-    /// re-creates an absent secrets map, so no payload-shape fold is needed here.</summary>
+    /// <summary>load-or-default: the property initializers of <see cref="SecretsFile"/>
+    /// re-create an absent secrets map, so no payload-shape fold is needed here.</summary>
     private SecretsFile Load() => _file.LoadOrDefault(() => new SecretsFile());
 }

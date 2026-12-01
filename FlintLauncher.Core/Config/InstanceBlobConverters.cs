@@ -7,9 +7,8 @@
 // token (parsing the embedded JSON with the former lenient semantics) AND the native
 // shape; write emits the native shape (the launcher config write shape is not guaranteed).
 //
-// The Env map is a Dictionary subclass with a TYPE-LEVEL converter: type-level
-// converters are honored even where the value arrives through a [JsonConstructor]
-// parameter, which property-level attributes do not guarantee.
+// The Env map is a Dictionary subclass so its converter has a dedicated target type; the
+// converter is attached at the property and accepts both wire forms.
 
 using System.Text.Json;
 using System.Text.Json.Nodes;

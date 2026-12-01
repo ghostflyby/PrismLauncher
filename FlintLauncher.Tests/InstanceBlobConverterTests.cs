@@ -285,7 +285,7 @@ public class InstanceBlobConverterTests : IDisposable
     {
         var config = new InstanceConfigFile
         {
-            Misc = new InstanceMiscConfig(modDownloadLoaders: ["forge"]),
+            Misc = new InstanceMiscConfig { ModDownloadLoaders = ["forge"] },
         };
         var written = JsonSerializer.Serialize(config, FlintJsonContext.Default.InstanceConfigFile);
 

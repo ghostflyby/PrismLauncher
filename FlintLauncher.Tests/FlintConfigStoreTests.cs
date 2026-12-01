@@ -72,8 +72,8 @@ public class FlintConfigStoreTests : IDisposable
     public void Fold_Upper_Layer_Wins_Where_NonNull_Null_Inherits()
     {
         // Layers are partial payloads (the shape deserialization produces — absent scalars
-        // are null and inherit; the materializing constructors re-create absent DOMAINS as
-        // blank records, so a domain's presence never masks the layer below — only its set
+        // are null and inherit; property initializers re-create absent DOMAINS as blank
+        // records, so a domain's presence never masks the layer below — only its set
         // scalars win):
         // user layer sets memory + java, the instance layer (typed payloads arrive)
         // overrides only MinMemAlloc.

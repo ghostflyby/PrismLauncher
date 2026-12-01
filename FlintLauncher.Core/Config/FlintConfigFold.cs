@@ -11,9 +11,8 @@
 // and simply accepts more.
 //
 // All merging is with-expressions over explicit members — no reflection (Native AOT).
-// NOTE: the source-generated deserializer does not honor property initializers for members
-// absent from a payload (the same finding FileSecretStore/LauncherStateStore fold around),
-// so a partially-written flint.json surfaces nulls that this fold replaces with defaults.
+// NOTE: a partially-written flint.json still surfaces null SCALARS (null = inherit); this
+// fold resolves them from the layer below / the defaults.
 
 namespace FlintLauncher.Core.Config;
 
@@ -37,12 +36,11 @@ public static class FlintConfigFold
     }
 
     /// <summary>Fold <paramref name="upper"/> over <paramref name="lower"/>: non-null upper
-    /// members win, null inherits. Domains are always materialized (the roots'
-    /// materializing constructors); the layer semantics live at the scalar level — a scalar
-    /// absent from either side is null and inherits, so the fold result is always fully
-    /// resolved.
+    /// members win, null inherits. Domains are always materialized (the roots' property
+    /// initializers); the layer semantics live at the scalar level — a scalar absent from
+    /// either side is null and inherits, so the fold result is always fully resolved.
     /// NOTE: layers are expected to arrive as PARTIAL PAYLOADS — a payload-absent domain
-    /// re-materializes BLANK via the roots' constructors (every scalar null = inherit), so
+    /// materializes BLANK via its property initializer (every scalar null = inherit), so
     /// only payload-PRESENT scalars ever win over the lower layer. Hand-materialized domain
     /// records are blank too (the defaults live in <see cref="FlintConfigFile.Default"/>),
     /// so fixture layers behave identically whether built from JSON or object initializers.</summary>
