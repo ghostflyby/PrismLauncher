@@ -221,11 +221,6 @@ internal sealed class TolerantRulesWireConverter : JsonConverter<List<RuleWire>?
         writer.WriteStartArray();
         foreach (var rule in value ?? [])
         {
-            if (rule is null)
-            {
-                continue;
-            }
-
             writer.WriteStartObject();
             if (rule.Action is not null)
             {

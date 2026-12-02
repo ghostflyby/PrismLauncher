@@ -74,5 +74,5 @@ public class MojangAssetIndexInfo : MojangDownloadInfo
 
     public required string Id { get; init; }
 
-    public bool Known { get; set; } = true;
+    public bool Known { get; set; }
 }

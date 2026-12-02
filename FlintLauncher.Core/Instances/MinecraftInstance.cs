@@ -102,12 +102,15 @@ public class MinecraftInstance : BaseInstance, IPackProfileEnv
 
     // Application-singleton hooks (see the file header)
     /// <summary>C++ APPLICATION->m_detectedOpenALPath; used by extraArguments(); null until detected.</summary>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("ReSharper", "UnusedAutoPropertyAccessor.Global")]
     public string? DetectedOpenAlPath { get; set; }
 
     /// <summary>C++ APPLICATION->m_detectedGLFWPath; used by extraArguments(); null until detected.</summary>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("ReSharper", "UnusedAutoPropertyAccessor.Global")]
     public string? DetectedGlfwPath { get; set; }
 
     /// <summary>C++ APPLICATION->m_detectedSDLPath; used by extraArguments(); null until detected.</summary>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("ReSharper", "UnusedAutoPropertyAccessor.Global")]
     public string? DetectedSdlPath { get; set; }
 
     /// <summary>C++ APPLICATION->metacache(); used for the library_directory profile variable,

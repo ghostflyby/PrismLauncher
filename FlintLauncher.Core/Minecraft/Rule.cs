@@ -23,9 +23,6 @@
 // Port of launcher/minecraft/Rule.{h,cpp} (allow/disallow rules with an optional OS
 // condition; the OS check delegates to RuntimeContext::classifierMatches).
 
-using System.Text.Json;
-using System.Text.Json.Nodes;
-
 namespace FlintLauncher.Core.Minecraft;
 
 public class Rule
