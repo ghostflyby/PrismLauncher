@@ -52,19 +52,19 @@ public static partial class OneSixVersionFormat
 
     public static Library LibraryFromJson(ProblemContainer problems, JsonObject libObj, string filename)
     {
-        var dto = Probe(libObj, filename, VersionFormatJsonContext.Default.LibraryJson);
+        var dto = Probe(libObj, filename, VersionFormatJsonContext.Default.LibraryWire);
         return MapLib(dto, problems, filename);
     }
 
     /// <summary>The OneSix library mapping: the Mojang half plus the MMC extension keys.</summary>
-    private static Library MapLib(LibraryJson dto, ProblemContainer problems, string filename)
+    private static Library MapLib(LibraryWire dto, ProblemContainer problems, string filename)
     {
         var outLib = VersionFormatMapper.MapLibrary(dto, problems, filename);
         VersionFormatMapper.MapMmcLibrary(dto, outLib);
         return outLib;
     }
 
-    internal static LibraryOutJson LibraryToJson(Library library)
+    internal static LibraryWire LibraryToJson(Library library)
     {
         var wire = MojangVersionFormat.LibraryToJson(library);
         if (library.AbsoluteUrl is { Length: > 0 } || library.Hint is { Length: > 0 } ||
@@ -413,7 +413,7 @@ public static partial class OneSixVersionFormat
         return LibraryFromJson(problems, libObj, filename);
     }
 
-    internal static LibraryOutJson JarModToJson(Library jarmod)
+    internal static LibraryWire JarModToJson(Library jarmod)
     {
         return LibraryToJson(jarmod);
     }
@@ -423,7 +423,7 @@ public static partial class OneSixVersionFormat
         return LibraryFromJson(problems, libObj, filename);
     }
 
-    internal static LibraryOutJson ModToJson(Library jarmod)
+    internal static LibraryWire ModToJson(Library jarmod)
     {
         return LibraryToJson(jarmod);
     }

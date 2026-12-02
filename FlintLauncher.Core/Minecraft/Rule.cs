@@ -52,10 +52,10 @@ public class Rule
 
     public static Rule FromJson(JsonObject obj)
     {
-        RuleJson? dto;
+        RuleWire? dto;
         try
         {
-            dto = obj.Deserialize(VersionFormatJsonContext.Default.RuleJson);
+            dto = obj.Deserialize(VersionFormatJsonContext.Default.RuleWire);
         }
         catch (JsonException e)
         {
@@ -66,7 +66,7 @@ public class Rule
             dto ?? throw new JsonException("Rule: Error parsing JSON: document is null"));
     }
 
-    /// <summary>The typed-probe seam (RuleJson arrives from the version format readers).</summary>
+    /// <summary>The typed-probe seam (RuleWire arrives from the version format readers).</summary>
     internal static Rule FromWire(Action action, string? osName, string osVersion)
     {
         var result = new Rule { _action = action };
@@ -84,28 +84,20 @@ public class Rule
 
     /// <summary>The typed write wire (the former ToJson node): the action string — a Defer
     /// rule writes nothing — and the os object when present.</summary>
-    internal RuleOutJson ToWire()
+    internal RuleWire ToWire()
     {
-        RuleOsOutJson? osWire = null;
+        RuleOsWire? osWire = null;
         if (_os is { } ruleOs)
         {
-            osWire = new RuleOsOutJson
-            {
-                Name = ruleOs.Name,
-                Version = ruleOs.Version.Length != 0 ? ruleOs.Version : null,
-            };
+            osWire = new RuleOsWire(ruleOs.Name, ruleOs.Version.Length != 0 ? ruleOs.Version : null);
         }
 
-        return new RuleOutJson
+        return new RuleWire(_action switch
         {
-            Action = _action switch
-            {
-                Action.Allow => "allow",
-                Action.Disallow => "disallow",
-                _ => null,
-            },
-            Os = osWire,
-        };
+            Action.Allow => "allow",
+            Action.Disallow => "disallow",
+            _ => null,
+        }, osWire);
     }
 
     public Action Apply(RuntimeContext runtimeContext)

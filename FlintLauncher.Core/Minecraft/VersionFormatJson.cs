@@ -18,6 +18,7 @@
 
 using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using FlintLauncher.Core.Java;
 using FlintLauncher.Core.Meta;
@@ -25,8 +26,10 @@ using JdkFind;
 
 namespace FlintLauncher.Core.Minecraft;
 
-[SuppressMessage("ReSharper", "UnusedAutoPropertyAccessor.Global")]
-internal sealed record MojangDownloadInfoJson
+/// <summary>The download-entry wire, shared by the vanilla downloads map, the library
+/// downloads and the write side: the read is strict (missing sha1/url/size fails the
+/// document), the write omits nothing.</summary>
+internal sealed record DownloadInfoWire
 {
     public string? Path { get; init; }
 
@@ -37,8 +40,9 @@ internal sealed record MojangDownloadInfoJson
     public required int Size { get; init; }
 }
 
-[SuppressMessage("ReSharper", "UnusedAutoPropertyAccessor.Global")]
-internal sealed record MojangAssetIndexJson
+/// <summary>The asset-index wire, shared by both directions: the read is strict, the write
+/// only runs for known indexes (which always carry a sha1).</summary>
+internal sealed record AssetIndexWire
 {
     public string? Path { get; init; }
 
@@ -53,31 +57,42 @@ internal sealed record MojangAssetIndexJson
     public required string Id { get; init; }
 }
 
-internal sealed record MojangLibraryDownloadsJson(
-    MojangDownloadInfoJson? Artifact,
-    Dictionary<string, MojangDownloadInfoJson>? Classifiers);
+internal sealed record LibDownloadsWire(
+    DownloadInfoWire? Artifact,
+    Dictionary<string, DownloadInfoWire>? Classifiers);
 
 internal sealed record LibraryExtractJson
 {
     public required List<string> Exclude { get; init; }
 }
 
-internal sealed record RuleJson(
-    JsonElement? Action,
-    JsonElement? Os);
+/// <summary>The rule os wire: the name must be a string for the rule to be scoped; the
+/// version member is retained even though upstream does not act on it.</summary>
+internal sealed record RuleOsWire(string Name, string? Version);
 
-internal sealed record LibraryJson
+/// <summary>The rule wire: the action and os members are read tolerantly (a non-string
+/// action reads Defer, a junk os reads unscoped — the former raw-element probing); a Defer
+/// rule writes no action.</summary>
+internal sealed record RuleWire(
+    string? Action,
+    RuleOsWire? Os);
+
+/// <summary>The library wire, shared by both directions. Read-tolerant members keep their
+/// degrade semantics via member converters: non-string native classifiers read as "".</summary>
+internal sealed record LibraryWire
 {
     public required string Name { get; init; }
     public string? Url { get; init; }
     public LibraryExtractJson? Extract { get; init; }
 
     /// <summary>raw elements: non-string native classifiers fall back to "" (QJsonValue::toString default), like the former EnsureString read.</summary>
-    public Dictionary<string, JsonElement>? Natives { get; init; }
+    [JsonConverter(typeof(TolerantNativesWireConverter))]
+    public Dictionary<string, string>? Natives { get; init; }
 
-    public List<RuleJson>? Rules { get; init; }
+    [JsonConverter(typeof(TolerantRulesWireConverter))]
+    public List<RuleWire>? Rules { get; init; }
 
-    public MojangLibraryDownloadsJson? Downloads { get; init; }
+    public LibDownloadsWire? Downloads { get; init; }
 
     // OneSix MMC extensions (+ the +agents argument member)
     [JsonPropertyName("MMC-hint")]
@@ -102,6 +117,135 @@ internal sealed record LibraryJson
     public string? MmcDisplayname { get; init; }
 
     public string? Argument { get; init; }
+}
+
+/// <summary>Native classifiers: the values degrade — a non-string classifier reads as ""
+/// (QJsonValue::toString default), like the former EnsureString read. A non-object member
+/// still fails the decode.</summary>
+internal sealed class TolerantNativesWireConverter : JsonConverter<Dictionary<string, string>?>
+{
+    public override Dictionary<string, string>? Read(ref Utf8JsonReader reader, Type typeToConvert,
+        JsonSerializerOptions options)
+    {
+        if (reader.TokenType is not JsonTokenType.StartObject)
+        {
+            throw new JsonException("Value is not an object");
+        }
+
+        var node = JsonNode.Parse(ref reader) as JsonObject;
+        if (node is null)
+        {
+            return new Dictionary<string, string>(StringComparer.Ordinal);
+        }
+
+        var result = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var (key, value) in node)
+        {
+            result[key] = value is JsonValue v && v.TryGetValue<string>(out var s) ? s : "";
+        }
+
+        return result;
+    }
+
+    public override void Write(Utf8JsonWriter writer, Dictionary<string, string>? value,
+        JsonSerializerOptions options)
+    {
+        writer.WriteStartObject();
+        foreach (var (key, entry) in value ?? [])
+        {
+            writer.WritePropertyName(key);
+            writer.WriteStringValue(entry);
+        }
+
+        writer.WriteEndObject();
+    }
+}
+
+/// <summary>Rule entries: an element that is not an object fails the decode (the former
+/// "Value is not an object"); the action and os members read tolerantly — a non-string
+/// action reads Defer, a junk os reads unscoped — and a Defer rule writes no action.</summary>
+internal sealed class TolerantRulesWireConverter : JsonConverter<List<RuleWire>?>
+{
+    public override List<RuleWire>? Read(ref Utf8JsonReader reader, Type typeToConvert,
+        JsonSerializerOptions options)
+    {
+        if (reader.TokenType is not JsonTokenType.StartArray)
+        {
+            throw new JsonException("Value is not an array");
+        }
+
+        var result = new List<RuleWire>();
+        while (reader.Read())
+        {
+            if (reader.TokenType == JsonTokenType.EndArray)
+            {
+                return result;
+            }
+
+            // a null element binds as null — the mapper's RequireElement carries the exact
+            // "Value is not an object" failure, like the former nullable probe elements
+            if (reader.TokenType == JsonTokenType.Null)
+            {
+                result.Add(null!);
+                continue;
+            }
+
+            if (reader.TokenType is not JsonTokenType.StartObject)
+            {
+                throw new JsonException("Value is not an object");
+            }
+
+            var node = JsonNode.Parse(ref reader) as JsonObject;
+            var action = node?["action"] is JsonValue av && av.TryGetValue<string>(out var a) ? a : null;
+            RuleOsWire? os = null;
+            if (node?["os"] is JsonObject osObj &&
+                osObj["name"] is JsonValue nameValue && nameValue.TryGetValue<string>(out var osName))
+            {
+                os = new RuleOsWire(
+                    osName,
+                    osObj["version"] is JsonValue versionValue && versionValue.TryGetValue<string>(out var version)
+                        ? version
+                        : null);
+            }
+
+            result.Add(new RuleWire(Action: action, Os: os));
+        }
+
+        throw new JsonException("unterminated array");
+    }
+
+    public override void Write(Utf8JsonWriter writer, List<RuleWire>? value, JsonSerializerOptions options)
+    {
+        writer.WriteStartArray();
+        foreach (var rule in value ?? [])
+        {
+            writer.WriteStartObject();
+            if (rule.Action is not null)
+            {
+                writer.WritePropertyName("action");
+                writer.WriteStringValue(rule.Action);
+            }
+
+            if (rule.Os is { } os)
+            {
+                writer.WritePropertyName("os");
+                writer.WriteStartObject();
+                writer.WritePropertyName("name");
+                writer.WriteStringValue(os.Name);
+                if (os.Version is not null)
+                {
+                    writer.WritePropertyName("version");
+                    writer.WriteStringValue(os.Version);
+                }
+
+                writer.WriteEndObject();
+            }
+
+            writer.WriteEndObject();
+        }
+
+        writer.WriteEndArray();
+    }
 }
 
 /// <summary>The DEPRECATED '+jarMods' entry shape.</summary>
@@ -147,13 +291,13 @@ internal interface IMojangVersionMembers
     string? MinecraftArguments => null;
     string? Type => null;
     string? Assets => null;
-    MojangAssetIndexJson? AssetIndex => null;
+    AssetIndexWire? AssetIndex => null;
     string? ReleaseTime => null;
     string? Time => null;
     int? MinimumLauncherVersion => null;
     List<int>? CompatibleJavaMajors => null;
     string? CompatibleJavaName => null;
-    Dictionary<string, MojangDownloadInfoJson>? Downloads => null;
+    Dictionary<string, DownloadInfoWire>? Downloads => null;
 }
 
 /// <summary>The Mojang (piston-meta) version document. The required "id" is the dispatch
@@ -168,16 +312,16 @@ internal sealed record MojangVersionJson : IMojangVersionMembers
     public string? MinecraftArguments { get; init; }
     public string? Type { get; init; }
     public string? Assets { get; init; }
-    public MojangAssetIndexJson? AssetIndex { get; init; }
+    public AssetIndexWire? AssetIndex { get; init; }
     public string? ReleaseTime { get; init; }
     public string? Time { get; init; }
     public int? MinimumLauncherVersion { get; init; }
     public List<int>? CompatibleJavaMajors { get; init; }
     public string? CompatibleJavaName { get; init; }
 
-    public Dictionary<string, MojangDownloadInfoJson>? Downloads { get; init; }
+    public Dictionary<string, DownloadInfoWire>? Downloads { get; init; }
 
-    public List<LibraryJson>? Libraries { get; init; }
+    public List<LibraryWire>? Libraries { get; init; }
 }
 
 /// <summary>The OneSix (patch / meta version) document. The required "formatVersion" is
@@ -207,23 +351,23 @@ internal sealed record OneSixVersionJson : IMojangVersionMembers
     [JsonPropertyName("+jvmArgs")]
     public List<string>? AddJvmArgs { get; init; }
 
-    public List<LibraryJson>? JarMods { get; init; }
+    public List<LibraryWire>? JarMods { get; init; }
 
     [JsonPropertyName("+jarMods")]
     public List<PlusJarModJson>? PlusJarMods { get; init; }
 
-    public List<LibraryJson>? Mods { get; init; }
-    public List<LibraryJson>? Libraries { get; init; }
+    public List<LibraryWire>? Mods { get; init; }
+    public List<LibraryWire>? Libraries { get; init; }
 
     [JsonPropertyName("+libraries")]
-    public List<LibraryJson>? PlusLibraries { get; init; }
+    public List<LibraryWire>? PlusLibraries { get; init; }
 
-    public List<LibraryJson>? MavenFiles { get; init; }
+    public List<LibraryWire>? MavenFiles { get; init; }
 
     [JsonPropertyName("+agents")]
-    public List<LibraryJson>? Agents { get; init; }
+    public List<LibraryWire>? Agents { get; init; }
 
-    public LibraryJson? MainJar { get; init; }
+    public LibraryWire? MainJar { get; init; }
     public bool? Volatile { get; init; }
 
     public List<JavaRuntimeJson>? Runtimes { get; init; }
@@ -238,14 +382,14 @@ internal sealed record OneSixVersionJson : IMojangVersionMembers
     public string? MinecraftArguments { get; init; }
     public string? Type { get; init; }
     public string? Assets { get; init; }
-    public MojangAssetIndexJson? AssetIndex { get; init; }
+    public AssetIndexWire? AssetIndex { get; init; }
     public string? ReleaseTime { get; init; }
     public string? Time { get; init; }
     public int? MinimumLauncherVersion { get; init; }
     public List<int>? CompatibleJavaMajors { get; init; }
     public string? CompatibleJavaName { get; init; }
 
-    public Dictionary<string, MojangDownloadInfoJson>? Downloads { get; init; }
+    public Dictionary<string, DownloadInfoWire>? Downloads { get; init; }
 
     // removed features — only the PRESENCE matters (each adds a problem)
     [JsonPropertyName("tweakers")]
@@ -272,87 +416,9 @@ internal sealed record OneSixVersionJson : IMojangVersionMembers
 internal union VersionFileJson(MojangVersionJson, OneSixVersionJson);
 
 // ---------------------------------------------------------------------------
-// the WRITE records (model → wire). Separate from the read probes: the write side is
-// strongly typed (required members are the always-written ones), a null member is simply
-// not written (WhenWritingNull), matching the former conditional JsonObject inserts.
-
-internal sealed record DownloadInfoOutJson
-{
-    public string? Path { get; init; }
-
-    public string? Sha1 { get; init; }
-
-    public required int Size { get; init; }
-
-    public required string Url { get; init; }
-}
-
-internal sealed record AssetIndexOutJson
-{
-    public string? Path { get; init; }
-
-    public string? Sha1 { get; init; }
-
-    public required int Size { get; init; }
-
-    public required string Url { get; init; }
-
-    public required int TotalSize { get; init; }
-
-    public required string Id { get; init; }
-}
-
-internal sealed record LibDownloadsOutJson
-{
-    public DownloadInfoOutJson? Artifact { get; init; }
-
-    public Dictionary<string, DownloadInfoOutJson>? Classifiers { get; init; }
-}
-
-internal sealed record RuleOsOutJson
-{
-    public required string Name { get; init; }
-
-    public string? Version { get; init; }
-}
-
-internal sealed record RuleOutJson
-{
-    /// <summary>"allow"/"disallow"; a Defer rule writes nothing (the C++ ToJson).</summary>
-    public string? Action { get; init; }
-
-    public RuleOsOutJson? Os { get; init; }
-}
-
-internal sealed record LibraryOutJson
-{
-    public required string Name { get; init; }
-
-    public string? Url { get; init; }
-
-    public LibraryExtractJson? Extract { get; init; }
-
-    public Dictionary<string, string>? Natives { get; init; }
-
-    public List<RuleOutJson>? Rules { get; init; }
-
-    public LibDownloadsOutJson? Downloads { get; init; }
-
-    // OneSix MMC extensions (+ the +agents argument member)
-    [JsonPropertyName("MMC-hint")]
-    public string? MmcHint { get; init; }
-
-    [JsonPropertyName("MMC-absoluteUrl")]
-    public string? MmcAbsoluteUrl { get; init; }
-
-    [JsonPropertyName("MMC-filename")]
-    public string? MmcFilename { get; init; }
-
-    [JsonPropertyName("MMC-displayname")]
-    public string? MmcDisplayname { get; init; }
-
-    public string? Argument { get; init; }
-}
+// the WRITE wire shares the same records as the read (the merged LibraryWire et al): a
+// null member is simply not written (WhenWritingNull), matching the former conditional
+// JsonObject inserts.
 
 /// <summary>
 /// The version file write wire — a superset of the Mojang and OneSix member sets;
@@ -386,17 +452,17 @@ internal sealed record VersionFileOutJson
     public List<string>? AddJvmArgs { get; init; }
 
     [JsonPropertyName("+agents")]
-    public List<LibraryOutJson>? Agents { get; init; }
+    public List<LibraryWire>? Agents { get; init; }
 
-    public List<LibraryOutJson>? JarMods { get; init; }
+    public List<LibraryWire>? JarMods { get; init; }
 
-    public List<LibraryOutJson>? Mods { get; init; }
+    public List<LibraryWire>? Mods { get; init; }
 
-    public List<LibraryOutJson>? Libraries { get; init; }
+    public List<LibraryWire>? Libraries { get; init; }
 
-    public List<LibraryOutJson>? MavenFiles { get; init; }
+    public List<LibraryWire>? MavenFiles { get; init; }
 
-    public LibraryOutJson? MainJar { get; init; }
+    public LibraryWire? MainJar { get; init; }
 
     public bool? Volatile { get; init; }
 
@@ -417,9 +483,9 @@ internal sealed record VersionFileOutJson
 
     public string? Assets { get; init; }
 
-    public AssetIndexOutJson? AssetIndex { get; init; }
+    public AssetIndexWire? AssetIndex { get; init; }
 
-    public Dictionary<string, DownloadInfoOutJson>? Downloads { get; init; }
+    public Dictionary<string, DownloadInfoWire>? Downloads { get; init; }
 
     public List<int>? CompatibleJavaMajors { get; init; }
 
@@ -431,10 +497,10 @@ internal sealed record VersionFileOutJson
     DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
     WriteIndented = true)]
 [JsonSerializable(typeof(VersionFileJson))]
-[JsonSerializable(typeof(LibraryJson))]
-[JsonSerializable(typeof(RuleJson))]
+[JsonSerializable(typeof(LibraryWire))]
+[JsonSerializable(typeof(RuleWire))]
 [JsonSerializable(typeof(VersionFileOutJson))]
-[JsonSerializable(typeof(LibraryOutJson))]
+[JsonSerializable(typeof(LibraryWire))]
 // (the remaining probe shapes are reachable through the roots; only standalone
 // deserialize/serialize roots need explicit registration)
 internal sealed partial class VersionFormatJsonContext : JsonSerializerContext;
@@ -452,7 +518,7 @@ internal static class VersionFormatMapper
 
     // ---------------------------------------------------------------- download info
 
-    public static MojangDownloadInfo MapDownloadInfo(MojangDownloadInfoJson? dto)
+    public static MojangDownloadInfo MapDownloadInfo(DownloadInfoWire? dto)
     {
         if (dto is null)
         {
@@ -473,7 +539,7 @@ internal static class VersionFormatMapper
         return info;
     }
 
-    public static MojangAssetIndexInfo MapAssetIndex(MojangAssetIndexJson dto)
+    public static MojangAssetIndexInfo MapAssetIndex(AssetIndexWire dto)
     {
         // the id ctor synthesizes the fallback URL + Known=false; the wire shape overrides
         // both with the document values
@@ -493,7 +559,7 @@ internal static class VersionFormatMapper
         return info;
     }
 
-    public static MojangLibraryDownloadInfo MapLibDownloads(MojangLibraryDownloadsJson dto)
+    public static MojangLibraryDownloadInfo MapLibDownloads(LibDownloadsWire dto)
     {
         var info = new MojangLibraryDownloadInfo();
         if (dto.Artifact is { } artifact)
@@ -514,40 +580,27 @@ internal static class VersionFormatMapper
 
     // ------------------------------------------------------------------------ rule
 
-    public static Rule MapRule(RuleJson dto)
+    public static Rule MapRule(RuleWire dto)
     {
-        var action = Rule.Action.Defer;
-        if (dto.Action is { ValueKind: JsonValueKind.String } rawAction)
+        // a non-string action reads Defer, like the former raw-element probing
+        var action = dto.Action switch
         {
-            action = rawAction.GetString() switch
-            {
-                "allow" => Rule.Action.Allow,
-                "disallow" => Rule.Action.Disallow,
-                _ => Rule.Action.Defer,
-            };
-        }
+            "allow" => Rule.Action.Allow,
+            "disallow" => Rule.Action.Disallow,
+            _ => Rule.Action.Defer,
+        };
 
-        // an os member only counts when it is an object holding a string name; the version
-        // member is retained even though upstream does not act on it
-        string? osName = null;
-        var osVersion = "";
-        if (dto.Os is { ValueKind: JsonValueKind.Object } os)
-        {
-            if (os.TryGetProperty("name", out var name) && name.ValueKind == JsonValueKind.String)
-            {
-                osName = name.GetString() ?? "";
-                osVersion = os.TryGetProperty("version", out var version) && version.ValueKind == JsonValueKind.String
-                    ? version.GetString() ?? ""
-                    : "";
-            }
-        }
+        // an os member only counts when it holds a string name; the version member is
+        // retained even though upstream does not act on it
+        var osName = dto.Os?.Name;
+        var osVersion = osName is not null ? dto.Os?.Version ?? "" : "";
 
         return Rule.FromWire(action, osName, osVersion);
     }
 
     // --------------------------------------------------------------------- library
 
-    public static Library MapLibrary(LibraryJson? dto, ProblemContainer problems, string filename)
+    public static Library MapLibrary(LibraryWire? dto, ProblemContainer problems, string filename)
     {
         if (dto is null)
         {
@@ -580,9 +633,9 @@ internal static class VersionFormatMapper
             foreach (var (os, classifier) in natives)
             {
                 // FIXME upstream: Skip unknown platforms — non-string classifiers fall
-                // back to "" like QJsonValue::toString(default)
-                outLib.NativeClassifiers[os] =
-                    classifier.ValueKind == JsonValueKind.String ? classifier.GetString() ?? "" : "";
+                // back to "" like QJsonValue::toString(default) (the natives converter
+                // already applied that)
+                outLib.NativeClassifiers[os] = classifier;
             }
         }
 
@@ -604,7 +657,7 @@ internal static class VersionFormatMapper
     }
 
     /// <summary>The OneSix MMC extension keys over the Mojang-mapped library.</summary>
-    public static void MapMmcLibrary(LibraryJson dto, Library outLib)
+    public static void MapMmcLibrary(LibraryWire dto, Library outLib)
     {
         if (dto.MmcHint is not null)
         {
