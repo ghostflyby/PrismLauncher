@@ -50,22 +50,6 @@ public class Rule
 
     private Os? _os;
 
-    public static Rule FromJson(JsonObject obj)
-    {
-        RuleWire? dto;
-        try
-        {
-            dto = obj.Deserialize(VersionFormatJsonContext.Default.RuleWire);
-        }
-        catch (JsonException e)
-        {
-            throw new JsonException("Rule: Error parsing JSON: " + e.Message);
-        }
-
-        return VersionFormatMapper.MapRule(
-            dto ?? throw new JsonException("Rule: Error parsing JSON: document is null"));
-    }
-
     /// <summary>The typed-probe seam (RuleWire arrives from the version format readers).</summary>
     internal static Rule FromWire(Action action, string? osName, string osVersion)
     {

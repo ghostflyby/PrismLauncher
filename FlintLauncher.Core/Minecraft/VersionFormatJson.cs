@@ -99,8 +99,10 @@ internal sealed record LibraryWire
     public string? MmcHint { get; init; }
 
     /// <summary>The pre-fix "absulute_url" spelling, an alias of <see cref="MmcAbsoluteUrl"/>:
-    /// both JSON names read into the one member, the last one in the document wins.</summary>
+    /// both JSON names read into the one member, the last one in the document wins; the
+    /// alias is never written.</summary>
     [JsonPropertyName("MMC-absulute_url")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWriting)]
     public string? MmcAbsuluteUrl
     {
         get => MmcAbsoluteUrl;
@@ -219,6 +221,11 @@ internal sealed class TolerantRulesWireConverter : JsonConverter<List<RuleWire>?
         writer.WriteStartArray();
         foreach (var rule in value ?? [])
         {
+            if (rule is null)
+            {
+                continue;
+            }
+
             writer.WriteStartObject();
             if (rule.Action is not null)
             {
@@ -335,6 +342,11 @@ internal sealed record OneSixVersionJson : IMojangVersionMembers
     /// <summary>The unbound formatVersion member: its presence dispatches the union; any
     /// token binds and ParseFormatVersion judges the raw token.</summary>
     public required JsonElement? FormatVersion { get; init; }
+
+    /// <summary>Prism-written patches may carry "id" (the vanilla member) alongside the
+    /// OneSix members; declaring it keeps those documents classifying as OneSix, and
+    /// readVersionProperties routes it into MinecraftVersion like upstream.</summary>
+    public string? Id { get; init; }
 
     public int? Order { get; init; }
     public string? Name { get; init; }
@@ -502,7 +514,6 @@ internal sealed record VersionFileOutJson
 [JsonSerializable(typeof(LibraryWire))]
 [JsonSerializable(typeof(RuleWire))]
 [JsonSerializable(typeof(VersionFileOutJson))]
-[JsonSerializable(typeof(LibraryWire))]
 // (the remaining probe shapes are reachable through the roots; only standalone
 // deserialize/serialize roots need explicit registration)
 internal sealed partial class VersionFormatJsonContext : JsonSerializerContext;

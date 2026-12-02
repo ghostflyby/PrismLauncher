@@ -133,6 +133,12 @@ public class JsonNullToleranceTests
             Parse("""{"formatVersion":1,"uid":"u","libraries":[{"name":"a:b:c","MMC-absulute_url":"https://prefix"}]}"""),
             "t.json", false);
         Assert.Equal("https://prefix", preFixKey.Libraries[0].AbsoluteUrl);
+
+        // both keys present: the corrected key wins
+        var bothKeys = OneSixVersionFormat.VersionFileFromJson(
+            Parse("""{"formatVersion":1,"uid":"u","libraries":[{"name":"a:b:c","MMC-absulute_url":"https://prefix","MMC-absoluteUrl":"https://fixed"}]}"""),
+            "t.json", false);
+        Assert.Equal("https://fixed", bothKeys.Libraries[0].AbsoluteUrl);
     }
 
     [Fact]
@@ -142,6 +148,18 @@ public class JsonNullToleranceTests
         var e = Assert.Throws<JsonException>(() => OneSixVersionFormat.VersionFileFromJson(
             Parse("""{"id": "1.12.2", "mainClass": "net.minecraft.client.main.Main"}"""), "t.json", false));
         Assert.Contains("does not contain a recognizable version", e.Message);
+    }
+
+    [Fact]
+    public void OneSix_BothAnchors_ClassifiesAsOneSix_AndReadsId()
+    {
+        // Prism-written patches may carry the vanilla "id" next to the OneSix members —
+        // such a document classifies as OneSix and readVersionProperties reads the id
+        var vfile = OneSixVersionFormat.VersionFileFromJson(
+            Parse("""{"formatVersion":1,"uid":"u","id":"1.12.2","version":"1","mainClass":"net.minecraft.client.main.Main"}"""),
+            "t.json", false);
+        Assert.Equal("1.12.2", vfile.MinecraftVersion);
+        Assert.Equal("u", vfile.Uid);
     }
 
     // ------------------------------------------------- Mojang download map
