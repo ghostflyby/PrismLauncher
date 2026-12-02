@@ -124,7 +124,7 @@ internal sealed record LibraryWire
 /// still fails the decode.</summary>
 internal sealed class TolerantNativesWireConverter : JsonConverter<Dictionary<string, string>?>
 {
-    public override Dictionary<string, string>? Read(ref Utf8JsonReader reader, Type typeToConvert,
+    public override Dictionary<string, string> Read(ref Utf8JsonReader reader, Type typeToConvert,
         JsonSerializerOptions options)
     {
         if (reader.TokenType is not JsonTokenType.StartObject)
@@ -166,7 +166,7 @@ internal sealed class TolerantNativesWireConverter : JsonConverter<Dictionary<st
 /// action reads Defer, a junk os reads unscoped — and a Defer rule writes no action.</summary>
 internal sealed class TolerantRulesWireConverter : JsonConverter<List<RuleWire>?>
 {
-    public override List<RuleWire>? Read(ref Utf8JsonReader reader, Type typeToConvert,
+    public override List<RuleWire> Read(ref Utf8JsonReader reader, Type typeToConvert,
         JsonSerializerOptions options)
     {
         if (reader.TokenType is not JsonTokenType.StartArray)
@@ -304,6 +304,7 @@ internal interface IMojangVersionMembers
 /// anchor: patches and meta versions never carry it, so the structural classifier drops
 /// this case for them. Unknown members are skipped (the meta carries meta-only members
 /// such as "recommended").</summary>
+[SuppressMessage("ReSharper", "UnusedAutoPropertyAccessor.Global")]
 internal sealed record MojangVersionJson : IMojangVersionMembers
 {
     public required string Id { get; init; }
@@ -328,6 +329,7 @@ internal sealed record MojangVersionJson : IMojangVersionMembers
 /// the dispatch anchor: vanilla documents never carry it. The dialect is a superset — old
 /// patches may carry the Mojang-flavored override members, and unknown members are
 /// skipped (meta versions carry meta-only members such as "recommended").</summary>
+[SuppressMessage("ReSharper", "UnusedAutoPropertyAccessor.Global")]
 internal sealed record OneSixVersionJson : IMojangVersionMembers
 {
     /// <summary>The unbound formatVersion member: its presence dispatches the union; any
