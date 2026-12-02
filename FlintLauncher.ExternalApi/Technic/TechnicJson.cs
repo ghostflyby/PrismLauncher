@@ -121,8 +121,14 @@ public static class TechnicJson
 
     /// <summary>Decodes a Solder pack listing (TechnicSolder::loadPack); a malformed document
     /// reads as null (the C++ falls back to the current version).</summary>
-    public static SolderPack? LoadSolderPack(string response) =>
-        Tolerant(response, TechnicJsonContext.Default.SolderPack);
+    public static SolderPack? LoadSolderPack(string response)
+    {
+        var listing = Tolerant(response, TechnicJsonContext.Default.SolderPack);
+        // a present-but-null builds list is the same malformed document as a decode failure:
+        // like the SolderPackBuild reads below, the binding cannot enforce a required list's
+        // nullness, so surface it as "no listing" instead of a null list downstream
+        return listing?.Builds is null ? null : listing;
+    }
 
     /// <summary>Decodes a Solder build (TechnicSolder::loadPackBuild, the
     /// SolderPackInstallTask entry); any failure throws <see cref="JsonException"/> with the

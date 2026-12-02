@@ -113,13 +113,11 @@ public class FlintApiFlameSearchTests : IDisposable
     }
 
     [Fact]
-    public async Task Flame_Search_UnsupportedLoader_Is400()
+    public async Task Flame_Search_UnsupportedLoader_IsInvalidRequest()
     {
         await using var host = await FlintApiHost.StartAsync(flame: _flameApi);
         var response = await host.GetAsync("/api/v1/modplatform/flame/search?loader=babric");
-        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-        var error = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
-        Assert.Equal("invalid_loader", error.GetProperty("error").GetProperty("code").GetString());
+        await WaveEnvelope.AssertInvalidRequestAsync(response, "loader");
     }
 }
 
@@ -211,19 +209,15 @@ public class FlintApiVersionsTests : IDisposable
     }
 
     [Fact]
-    public async Task Versions_UnknownProvider_And_MissingProjectId_Are400()
+    public async Task Versions_UnknownProvider_And_MissingProjectId_AreInvalidRequest()
     {
         await using var host = await FlintApiHost.StartAsync(_modrinthApi);
 
         var unknown = await host.GetAsync("/api/v1/modplatform/ftb/versions?projectId=x");
-        Assert.Equal(HttpStatusCode.BadRequest, unknown.StatusCode);
-        Assert.Equal("unknown_provider", JsonDocument.Parse(await unknown.Content.ReadAsStringAsync())
-            .RootElement.GetProperty("error").GetProperty("code").GetString());
+        await WaveEnvelope.AssertInvalidRequestAsync(unknown, "provider");
 
         var missing = await host.GetAsync("/api/v1/modplatform/modrinth/versions");
-        Assert.Equal(HttpStatusCode.BadRequest, missing.StatusCode);
-        Assert.Equal("invalid_request", JsonDocument.Parse(await missing.Content.ReadAsStringAsync())
-            .RootElement.GetProperty("error").GetProperty("code").GetString());
+        await WaveEnvelope.AssertInvalidRequestAsync(missing, "projectId");
     }
 }
 
@@ -426,17 +420,57 @@ public class FlintApiModsTests : IDisposable
         Assert.False(Directory.Exists(ModsDir(host, id)) && Directory.EnumerateFiles(ModsDir(host, id), "*.jar").Any());
     }
 
+    // the body's rules run ahead of the handler, so every rule failure below is answered by
+    // a ghost instance (an instance_not_found 404 would mean the rule did not)
     [Fact]
-    public async Task Mods_Install_UnknownProvider_Is400()
+    public async Task Mods_Install_UnknownProvider_IsInvalidRequest()
     {
         await using var host = await FlintApiHost.StartAsync(_modrinthApi);
-        var id = await CreateSeededInstanceAsync(host, "Bad Provider");
 
-        var post = await host.PostAsync($"/api/v1/instances/{Uri.EscapeDataString(id)}/mods/install",
+        var post = await host.PostAsync("/api/v1/instances/ghost/mods/install",
             new[] { new { provider = "ftb", projectId = "x" } });
-        Assert.Equal(HttpStatusCode.BadRequest, post.StatusCode);
-        Assert.Equal("unknown_provider", JsonDocument.Parse(await post.Content.ReadAsStringAsync())
-            .RootElement.GetProperty("error").GetProperty("code").GetString());
+        await WaveEnvelope.AssertInvalidRequestAsync(post, "selections[0].provider");
+    }
+
+    [Fact]
+    public async Task Mods_Install_BlankProjectId_IsInvalidRequest()
+    {
+        await using var host = await FlintApiHost.StartAsync(_modrinthApi);
+
+        var post = await host.PostAsync("/api/v1/instances/ghost/mods/install",
+            new[] { new { provider = "modrinth", projectId = "  " } });
+        await WaveEnvelope.AssertInvalidRequestAsync(post, "selections[0].projectId");
+    }
+
+    // the body stays a bare array: the collection rules are declared on the parameter
+    [Fact]
+    public async Task Mods_Install_EmptySelectionList_IsInvalidRequest()
+    {
+        await using var host = await FlintApiHost.StartAsync(_modrinthApi);
+
+        var post = await host.PostAsync("/api/v1/instances/ghost/mods/install", Array.Empty<object>());
+        await WaveEnvelope.AssertInvalidRequestAsync(post, "selections");
+    }
+
+    // neither the binder nor the engine refuses a null element of a non-nullable list: the
+    // parameter's collection rule does, ahead of the handler that dereferences it
+    [Fact]
+    public async Task Mods_Install_NullSelection_IsInvalidRequest()
+    {
+        await using var host = await FlintApiHost.StartAsync(_modrinthApi);
+
+        var post = await host.PostAsync("/api/v1/instances/ghost/mods/install", new object?[] { null });
+        await WaveEnvelope.AssertInvalidRequestAsync(post, "selections");
+    }
+
+    [Fact]
+    public async Task Mods_Update_UnknownReleaseType_IsInvalidRequest()
+    {
+        await using var host = await FlintApiHost.StartAsync(_modrinthApi);
+
+        var update = await host.PostAsync("/api/v1/instances/ghost/mods/update",
+            new { releaseTypes = new[] { "Stable" } });
+        await WaveEnvelope.AssertInvalidRequestAsync(update, "releaseTypes");
     }
 
     [Fact]

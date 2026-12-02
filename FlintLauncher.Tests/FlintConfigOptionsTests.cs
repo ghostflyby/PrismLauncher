@@ -18,6 +18,8 @@ using FlintLauncher.Core.IO;
 using FlintLauncher.Core.Net;
 using FlintLauncher.Web;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Primitives;
 using TruePath;
@@ -44,7 +46,8 @@ public class FlintConfigOptionsTests : IDisposable
     }
 
     private FlintConfigStore NewStore() =>
-        new(ConfigPath, FlintJsonContext.Default.FlintConfigFile);
+        new(ConfigPath, FlintJsonContext.Default.FlintConfigFile, TestValidation.Validation,
+            NullLoggerFactory.Instance.CreateLogger<FlintConfigStore>());
 
     // ------------------------------------------------------------------ the monitor
 
@@ -265,8 +268,8 @@ public class FlintConfigOptionsTests : IDisposable
 
         File.SetUnixFileMode(_dir.Value,
             UnixFileMode.UserRead | UnixFileMode.UserExecute
-            | UnixFileMode.GroupRead | UnixFileMode.GroupExecute
-            | UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
+                                  | UnixFileMode.GroupRead | UnixFileMode.GroupExecute
+                                  | UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
 
         try
         {

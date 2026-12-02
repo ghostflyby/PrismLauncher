@@ -12,11 +12,14 @@ using System.Net;
 using System.Text.Json;
 using FlintLauncher.Core;
 using FlintLauncher.Core.Config;
+using FlintLauncher.Core.Migration;
 using FlintLauncher.Core.Secrets;
 using FlintLauncher.Core.Settings;
 using FlintLauncher.Core.State;
 using FlintLauncher.ExternalApi.Paste;
 using FlintLauncher.Web;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using TruePath;
 using TruePath.SystemIo;
 using Xunit;
@@ -41,7 +44,8 @@ public class FlintConfigStoreTests : IDisposable
     }
 
     private FlintConfigStore NewStore() =>
-        new(ConfigPath, FlintJsonContext.Default.FlintConfigFile);
+        new(ConfigPath, FlintJsonContext.Default.FlintConfigFile, TestValidation.Validation,
+            NullLoggerFactory.Instance.CreateLogger<FlintConfigStore>());
 
     // ------------------------------------------------------------------------ fold
 
@@ -314,6 +318,48 @@ public class FlintConfigStoreTests : IDisposable
         FlintConfigImporter.Import(paths, store, secrets, state);
         Assert.Equal(256, store.Current.Memory.MinMemAlloc);
         Assert.Equal(90, store.Current.Launcher.RequestTimeout);
+    }
+
+    [Fact]
+    public void Import_Leaves_A_Scalar_The_Ini_Cannot_Deliver_Unset()
+    {
+        // a value that cannot be read as its member's type stays unset — it inherits the
+        // default instead of landing as the coercion's 0 (docs/VALIDATION.md section 6)
+        var paths = Paths;
+        paths.DataRoot.CreateDirectory();
+        (paths.DataRoot / "flint.cfg").WriteAllText(
+            "[General]\nMinMemAlloc=not-a-number\nProxyPort=banana\nRequestTimeout=90\nLanguage=zh_CN\n");
+        var store = NewStore();
+        var (secrets, state) = NewSideStores();
+
+        Assert.NotNull(FlintConfigImporter.Import(paths, store, secrets, state).ImportedIni);
+
+        // the resolved fold carries the DEFAULTS for the unreadable pair (512/8080 — under
+        // the old 0-coercion they would have materialized as 0), and the readable keys
+        // landed on their members
+        Assert.Equal(512, store.Current.Memory.MinMemAlloc);
+        Assert.Equal(8080, store.Current.Proxy.ProxyPort);
+        Assert.Equal(90, store.Current.Launcher.RequestTimeout);
+        Assert.Equal("zh_CN", store.Current.Language.Language);
+    }
+
+    [Fact]
+    public void Project_Leaves_Unreadable_Scalars_At_The_Inherited_Default()
+    {
+        var paths = Paths;
+        paths.DataRoot.CreateDirectory();
+        (paths.DataRoot / "flint.cfg").WriteAllText(
+            "[General]\nMinMemAlloc=not-a-number\nProxyPort=banana\nRequestTimeout=90\n");
+        var ini = new IniFile();
+        Assert.True(ini.LoadFile(paths.DataRoot / "flint.cfg"));
+
+        var projected = LegacyConfigProjection.Project(FlintConfigFile.Default(), ini);
+
+        // the unreadable scalars keep the defaults they were seeded with; the readable int
+        // landed
+        Assert.Equal(512, projected.Memory.MinMemAlloc);
+        Assert.Equal(8080, projected.Proxy.ProxyPort);
+        Assert.Equal(90, projected.Launcher.RequestTimeout);
     }
 
     [Fact]
@@ -626,6 +672,100 @@ public class FlintConfigStoreTests : IDisposable
         (paths.DataRoot / "flint.cfg").WriteAllText("[General]\nLanguage=x\n");
         Assert.NotNull(FlintConfigImporter.Import(paths, store, secrets, state).ImportedIni);
         Assert.NotNull(FlintConfigImporter.Import(paths, store, secrets, state).ImportedIni);
+    }
+
+    [Fact]
+    public void RunAll_Garbage_Ini_Values_Import_As_Unset_And_The_Instance_Half_Still_Converts()
+    {
+        // docs/VALIDATION.md section 6 across both halves: a chain file whose values the
+        // reads cannot deliver leaves those members unset (the resolved fold carries the
+        // defaults, so the commit passes the rules) while the readable members land, and
+        // the instance conversion runs in the same pass — nothing fails the run
+        var paths = Paths;
+        paths.DataRoot.CreateDirectory();
+        (paths.DataRoot / "prismlauncher.cfg").WriteAllText("""
+                                                             [General]
+                                                             MinMemAlloc=not-a-number
+                                                             ProxyPort=banana
+                                                             MaxMemAlloc=8192
+                                                             Language=zh_CN
+                                                             TotalPlayTime=oops
+                                                             """);
+        var instancesRoot = _dir / "instances";
+        var instanceDir = instancesRoot / "garbage-inst";
+        instanceDir.CreateDirectory();
+        (instanceDir / "instance.cfg").WriteAllText("[General]\nname=Garbage Inst\n");
+
+        var store = NewStore();
+        var (secrets, state) = NewSideStores();
+        var run = FlintMigration.RunAll(paths, null, store, secrets, state, [instancesRoot],
+            TestInstanceEnvironment.Default(store));
+
+        // the config half committed over the garbage values (the projection left them
+        // unset — no rule violation, no refusal) and the readable members landed
+        Assert.EndsWith("prismlauncher.cfg", run.Config.ImportedIni);
+        Assert.Empty(run.Config.Rejected);
+        Assert.Equal(512, store.Current.Memory.MinMemAlloc);
+        Assert.Equal(8080, store.Current.Proxy.ProxyPort);
+        Assert.Equal(8192, store.Current.Memory.MaxMemAlloc);
+        Assert.Equal("zh_CN", store.Current.Language.Language);
+        Assert.Equal(0, state.Current.Playtime.Total); // the unparsable trio lands the default
+
+        // the instance half ran alongside
+        Assert.Equal(1, run.Instances.Converted);
+        Assert.Equal(0, run.Instances.Failed);
+    }
+
+    [Fact]
+    public void RunAll_Drops_The_Values_The_Rules_Refuse_And_Reports_Them()
+    {
+        // a value that READS but breaks a rule is not imported (docs/VALIDATION.md section
+        // 6): its member keeps the value it had, the rest of the file lands, and the run
+        // names every value it dropped — the half completes instead of idling
+        var paths = Paths;
+        paths.DataRoot.CreateDirectory();
+        (paths.DataRoot / "prismlauncher.cfg").WriteAllText("""
+                                                             [General]
+                                                             MinMemAlloc=4
+                                                             ProxyPort=99999
+                                                             ProxyType=Bogus
+                                                             MaxMemAlloc=8192
+                                                             Language=zh_CN
+                                                             """);
+        var instancesRoot = _dir / "instances";
+        var instanceDir = instancesRoot / "violating-inst";
+        instanceDir.CreateDirectory();
+        (instanceDir / "instance.cfg").WriteAllText(
+            "[General]\nname=Violating Inst\nOverrideMemory=true\nMaxMemAlloc=9999999\nOverrideJavaArgs=true\nJvmArgs=-Xmx2G\n");
+
+        var store = NewStore();
+        var (secrets, state) = NewSideStores();
+        var run = FlintMigration.RunAll(paths, null, store, secrets, state, [instancesRoot],
+            TestInstanceEnvironment.Default(store));
+
+        // the config half completed and reports the three refused values by key
+        Assert.EndsWith("prismlauncher.cfg", run.Config.ImportedIni);
+        Assert.Equal(
+            new[] { "MinMemAlloc", "ProxyPort", "ProxyType" },
+            run.Config.Rejected.Select(static value => value.Key).Order(StringComparer.Ordinal).ToArray());
+        Assert.Equal("4", run.Config.Rejected.Single(static value => value.Key == "MinMemAlloc").Value);
+
+        // the refused members keep their defaults; everything readable landed
+        Assert.Equal(512, store.Current.Memory.MinMemAlloc);
+        Assert.Equal(8080, store.Current.Proxy.ProxyPort);
+        Assert.Equal("None", store.Current.Proxy.ProxyType);
+        Assert.Equal(8192, store.Current.Memory.MaxMemAlloc);
+        Assert.Equal("zh_CN", store.Current.Language.Language);
+
+        // the instance half converted too: its refused value is reported and left unset,
+        // the readable one landed
+        Assert.Equal(1, run.Instances.Converted);
+        var refused = Assert.Single(run.Instances.Rejected);
+        Assert.Equal("MaxMemAlloc", refused.Key);
+        Assert.Contains("violating-inst", refused.Source);
+        var converted = new InstanceConfigStore(instanceDir, TestInstanceEnvironment.Default(store));
+        Assert.Null(converted.Current.Launch.Memory.MaxMemAlloc);
+        Assert.Equal("-Xmx2G", converted.Current.Launch.Java.JvmArgs);
     }
 }
 

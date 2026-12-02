@@ -3,7 +3,6 @@
 //
 // Instance endpoints: list/get/create-vanilla/import/delete/patch + instance settings.
 
-using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using FlintLauncher.Core.Config;
@@ -13,10 +12,12 @@ using FlintLauncher.Core.IO;
 using FlintLauncher.Core.Net;
 using FlintLauncher.Core.Settings;
 using FlintLauncher.Core.Tasks;
+using FlintLauncher.Core.Validation;
 using FlintLauncher.ExternalApi.Flame;
 using FlintLauncher.ExternalApi.Modrinth;
 using FlintLauncher.Web.Models;
 using FlintLauncher.Web.Services;
+using Microsoft.AspNetCore.Mvc;
 using TruePath;
 
 namespace FlintLauncher.Web.Endpoints;
@@ -26,7 +27,7 @@ public static class InstanceEndpoints
     public static void MapInstances(this RouteGroupBuilder api)
     {
         api.WithTags("Instances");
-        api.MapGet("/instances", async (InstanceList instances, InstanceMutationLock instanceLock,
+        api.MapGet("/instances", async ([FromServices] InstanceList instances, [FromServices] InstanceMutationLock instanceLock,
             string search = "", string group = "") =>
         {
             await instanceLock.WaitAsync();
@@ -57,8 +58,8 @@ public static class InstanceEndpoints
         }).Produces<InstanceSummary[]>();
 
         // the group index of the instance list (MainWindow's group view)
-        api.MapGet("/instances/groups", async (InstanceList instances,
-            InstanceMutationLock instanceLock) =>
+        api.MapGet("/instances/groups", async ([FromServices] InstanceList instances,
+            [FromServices] InstanceMutationLock instanceLock) =>
         {
             await instanceLock.WaitAsync();
             try
@@ -94,7 +95,7 @@ public static class InstanceEndpoints
         // {ref} resolves through the addressing chain (inode → uuid → dirname); direct
         // GetInstanceById is banned at the API boundary
         api.MapGet("/instances/{ref}", async (string @ref,
-            InstanceList instances, InstanceMutationLock instanceLock) =>
+            [FromServices] InstanceList instances, [FromServices] InstanceMutationLock instanceLock) =>
         {
             await instanceLock.WaitAsync();
             try
@@ -111,13 +112,8 @@ public static class InstanceEndpoints
         }).Produces<InstanceDetail>();
 
         api.MapPost("/instances/vanilla", async (VanillaCreateRequest request,
-            InstanceList instances, InstanceMutationLock instanceLock) =>
+            [FromServices] InstanceList instances, [FromServices] InstanceMutationLock instanceLock) =>
         {
-            if (string.IsNullOrWhiteSpace(request.Name) || string.IsNullOrWhiteSpace(request.McVersion))
-            {
-                return ApiJson.Error("invalid_body", "'name' and 'mcVersion' are required", 400);
-            }
-
             await instanceLock.WaitAsync();
             try
             {
@@ -161,20 +157,13 @@ public static class InstanceEndpoints
             }
         }).Produces<InstanceCreatedResponse>(201);
 
-        api.MapPost("/instances/import", async (ImportRequest request, InstanceList instances,
-            InstanceMutationLock instanceLock, ModrinthClient modrinth, HttpClient http, FlameClient flame, HttpMetaCache metaCache, FlintTaskRegistry registry) =>
+        api.MapPost("/instances/import", async (ImportRequest request, [FromServices] InstanceList instances,
+            [FromServices] InstanceMutationLock instanceLock, [FromServices] ModrinthClient modrinth, [FromServices] HttpClient http, [FromServices] FlameClient flame, [FromServices] HttpMetaCache metaCache, [FromServices] FlintTaskRegistry registry) =>
         {
-            if (string.IsNullOrWhiteSpace(request.Url) ||
-                !Uri.TryCreate(request.Url, UriKind.Absolute, out var uri) ||
-                uri.Scheme is not ("http" or "https" or "file"))
-            {
-                return ApiJson.Error("invalid_url", "'url' must be an absolute http(s)/file URL", 400);
-            }
-
             await instanceLock.WaitAsync();
             try
             {
-                var importTask = new InstanceImportTask(uri, trustedSource: true,
+                var importTask = new InstanceImportTask(new Uri(request.Url), trustedSource: true,
                     modrinth: modrinth, http: http, flame: flame)
                 {
                     MetaCache = metaCache,
@@ -221,14 +210,9 @@ public static class InstanceEndpoints
         // CopyInstanceDialog: a selective copy runs as a staged instance task (the copy is
         // committed into instances/ on success) and is tracked like import
         api.MapPost("/instances/{ref}/copy", async (string @ref, CopyInstanceRequest request,
-            InstanceList instances, InstanceMutationLock instanceLock,
-            FlintTaskRegistry registry) =>
+            [FromServices] InstanceList instances, [FromServices] InstanceMutationLock instanceLock,
+            [FromServices] FlintTaskRegistry registry) =>
         {
-            if (string.IsNullOrWhiteSpace(request.Name))
-            {
-                return ApiJson.Error("invalid_body", "'name' is required", 400);
-            }
-
             await instanceLock.WaitAsync();
             try
             {
@@ -291,7 +275,7 @@ public static class InstanceEndpoints
         }).Produces<TaskAcceptedResponse>(202);
 
         api.MapDelete("/instances/{ref}", async (string @ref,
-            InstanceList instances, InstanceMutationLock instanceLock) =>
+            [FromServices] InstanceList instances, [FromServices] InstanceMutationLock instanceLock) =>
         {
             await instanceLock.WaitAsync();
             try
@@ -316,7 +300,7 @@ public static class InstanceEndpoints
         // so there is no directory move, no LoadList reload and no group re-attachment
         // (the old syncInstanceDirName flow is gone).
         api.MapPatch("/instances/{ref}", async (string @ref, PatchInstanceRequest request,
-            InstanceList instances, InstanceMutationLock instanceLock) =>
+            [FromServices] InstanceList instances, [FromServices] InstanceMutationLock instanceLock) =>
         {
             await instanceLock.WaitAsync();
             try
@@ -358,7 +342,7 @@ public static class InstanceEndpoints
 
         // ------------------------------------------------------------ instance settings
         api.MapGet("/instances/{ref}/settings", async (string @ref,
-            InstanceList instances, InstanceMutationLock instanceLock) =>
+            [FromServices] InstanceList instances, [FromServices] InstanceMutationLock instanceLock) =>
         {
             await instanceLock.WaitAsync();
             try
@@ -414,13 +398,8 @@ public static class InstanceEndpoints
         }).Produces<Dictionary<string, JsonElement>>();
 
         api.MapPut("/instances/{ref}/settings", async (string @ref, SettingsPutRequest request,
-            InstanceList instances, InstanceMutationLock instanceLock) =>
+            [FromServices] InstanceList instances, [FromServices] InstanceMutationLock instanceLock) =>
         {
-            if (request.Overrides.ValueKind != JsonValueKind.Object)
-            {
-                return ApiJson.Error("invalid_body", "body must be {\"overrides\": {key: value}}", 400);
-            }
-
             await instanceLock.WaitAsync();
             try
             {
@@ -432,6 +411,10 @@ public static class InstanceEndpoints
 
                 var settings = inst.Settings;
 
+                // phase 1 — the whole batch is checked before anything is written: one
+                // unknown key or one wrong-typed value refuses all of it (the same
+                // shape-checked-up-front contract as the global PUT /settings)
+                var writes = new List<(Setting Setting, object? Value)>();
                 foreach (var property in request.Overrides.EnumerateObject())
                 {
                     var setting = settings.GetSetting(property.Name);
@@ -440,8 +423,33 @@ public static class InstanceEndpoints
                         return ApiJson.Error("unknown_setting", $"no registered setting '{property.Name}'", 400);
                     }
 
-                    // value kind follows the current value (bool/int/long/double/string)
-                    setting.Set(ConvertByKind(property.Value, setting.Get()));
+                    // value kind follows the current value (bool/int/long/double/string);
+                    // a value of the wrong JSON type is refused, never coerced to a default
+                    // (docs/VALIDATION.md section 2.2)
+                    if (!TryConvertByKind(property.Value, setting.Get(), out var converted))
+                    {
+                        return ApiJson.Error([new ValidationFailure(property.Name,
+                            $"The field {property.Name} must be {KindName(setting.Get())}.")]);
+                    }
+
+                    writes.Add((setting, converted));
+                }
+
+                // phase 2 — the applied writes. Keys commit per key (the endpoint's wire
+                // shape is an overrides object, each key its own write); a rule-breaking
+                // value is refused by the instance store before that key persists, the
+                // envelope carrying the store's member failures. Keys of the batch before
+                // the refused one are their own valid writes and stay applied.
+                foreach (var (setting, converted) in writes)
+                {
+                    try
+                    {
+                        setting.Set(converted);
+                    }
+                    catch (ValidationFailedException e)
+                    {
+                        return ApiJson.Error(e.Failures);
+                    }
                 }
 
                 return Results.NoContent();
@@ -522,30 +530,83 @@ public static class InstanceEndpoints
         _ => JsonValue.Create(value.ToString()),
     };
 
-    internal static object? ConvertByKind(JsonElement value, object? current) => current switch
+    /// <summary>Accepts a JSON value only when its type matches the kind the setting
+    /// declares through its current value (bool/int/long/double/string/array-of-string):
+    /// a wrong type is refused, never silently coerced (docs/VALIDATION.md section 2.2).
+    /// An explicit JSON null on the string kind clears the value, like the global settings
+    /// handler's null-to-empty convention.</summary>
+    internal static bool TryConvertByKind(JsonElement value, object? current, out object? converted)
     {
-        bool => value.ValueKind is JsonValueKind.True or JsonValueKind.False
-            ? value.GetBoolean()
-            : bool.TryParse(value.ToString(), out var b) && b,
-        int => value.ValueKind == JsonValueKind.Number ? value.GetInt32()
-            : int.TryParse(value.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var i)
-                ? i
-                : 0,
-        long => value.ValueKind == JsonValueKind.Number ? value.GetInt64()
-            : long.TryParse(value.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var l)
-                ? l
-                : 0L,
-        double => value.ValueKind == JsonValueKind.Number ? value.GetDouble()
-            : double.TryParse(value.ToString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var d)
-                ? d
-                : 0d,
-        // typed string lists (linkedInstances): a JSON array of strings
-        IReadOnlyList<string> => value.ValueKind == JsonValueKind.Array
-            ? value.EnumerateArray()
-                .Where(e => e.ValueKind == JsonValueKind.String)
-                .Select(e => e.ToString())
-                .ToList()
-            : [],
-        _ => value.ToString(),
+        switch (current)
+        {
+            case bool:
+                if (value.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                {
+                    converted = value.GetBoolean();
+                    return true;
+                }
+
+                break;
+            case int:
+                if (value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var i))
+                {
+                    converted = i;
+                    return true;
+                }
+
+                break;
+            case long:
+                if (value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out var l))
+                {
+                    converted = l;
+                    return true;
+                }
+
+                break;
+            case double:
+                if (value.ValueKind == JsonValueKind.Number && value.TryGetDouble(out var d))
+                {
+                    converted = d;
+                    return true;
+                }
+
+                break;
+            case IReadOnlyList<string>:
+                if (value.ValueKind == JsonValueKind.Array &&
+                    value.EnumerateArray().All(static entry => entry.ValueKind == JsonValueKind.String))
+                {
+                    converted = value.EnumerateArray().Select(static entry => entry.ToString()).ToList();
+                    return true;
+                }
+
+                break;
+            default:
+                if (value.ValueKind == JsonValueKind.Null)
+                {
+                    converted = "";
+                    return true;
+                }
+
+                if (value.ValueKind == JsonValueKind.String)
+                {
+                    converted = value.GetString();
+                    return true;
+                }
+
+                break;
+        }
+
+        converted = null;
+        return false;
+    }
+
+    /// <summary>The expected JSON type of a setting, for the refusal message.</summary>
+    private static string KindName(object? current) => current switch
+    {
+        bool => "a boolean",
+        int or long => "an integer",
+        double => "a number",
+        IReadOnlyList<string> => "an array of strings",
+        _ => "a string",
     };
 }

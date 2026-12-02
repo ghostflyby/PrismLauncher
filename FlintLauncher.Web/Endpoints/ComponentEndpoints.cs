@@ -26,6 +26,7 @@ using FlintLauncher.Core.Instances;
 using FlintLauncher.Core.Minecraft;
 using FlintLauncher.Web.Models;
 using FlintLauncher.Web.Services;
+using Microsoft.AspNetCore.Mvc;
 
 namespace FlintLauncher.Web.Endpoints;
 
@@ -35,7 +36,7 @@ public static class ComponentEndpoints
     {
         api.WithTags("Components");
         // ------------------------------------------------------------------ list
-        api.MapGet("/instances/{id}/components", async (string id, InstanceList instances, InstanceMutationLock instanceLock) =>
+        api.MapGet("/instances/{id}/components", async (string id, [FromServices] InstanceList instances, [FromServices] InstanceMutationLock instanceLock) =>
         {
             await instanceLock.WaitAsync();
             try
@@ -59,18 +60,8 @@ public static class ComponentEndpoints
 
         // ------------------------------------------------- change version / important
         api.MapPatch("/instances/{id}/components/{uid}", async (string id, string uid,
-            ComponentPatchRequest request, InstanceList instances, InstanceMutationLock instanceLock) =>
+            ComponentPatchRequest request, [FromServices] InstanceList instances, [FromServices] InstanceMutationLock instanceLock) =>
         {
-            if (request.Version is null && request.Important is null)
-            {
-                return ApiJson.Error("invalid_body", "body must set 'version' and/or 'important'", 400);
-            }
-
-            if (request.Version is { Length: 0 })
-            {
-                return ApiJson.Error("invalid_body", "'version' must not be empty", 400);
-            }
-
             await instanceLock.WaitAsync();
             try
             {
@@ -114,18 +105,8 @@ public static class ComponentEndpoints
 
         // ---------------------------------------------------------------- install loader
         api.MapPost("/instances/{id}/components", async (string id, ComponentInstallRequest request,
-            InstanceList instances, InstanceMutationLock instanceLock) =>
+            [FromServices] InstanceList instances, [FromServices] InstanceMutationLock instanceLock) =>
         {
-            if (string.IsNullOrWhiteSpace(request.Uid))
-            {
-                return ApiJson.Error("invalid_body", "'uid' is required", 400);
-            }
-
-            if (request.Version is { Length: 0 })
-            {
-                return ApiJson.Error("invalid_body", "'version' must not be empty", 400);
-            }
-
             await instanceLock.WaitAsync();
             try
             {
@@ -166,7 +147,7 @@ public static class ComponentEndpoints
 
         // -------------------------------------------------------------- customize/revert
         api.MapPost("/instances/{id}/components/{uid}/customize", async (string id, string uid,
-            InstanceList instances, InstanceMutationLock instanceLock) =>
+            [FromServices] InstanceList instances, [FromServices] InstanceMutationLock instanceLock) =>
         {
             await instanceLock.WaitAsync();
             try
@@ -200,7 +181,7 @@ public static class ComponentEndpoints
         }).Produces(204);
 
         api.MapPost("/instances/{id}/components/{uid}/revert", async (string id, string uid,
-            InstanceList instances, InstanceMutationLock instanceLock) =>
+            [FromServices] InstanceList instances, [FromServices] InstanceMutationLock instanceLock) =>
         {
             await instanceLock.WaitAsync();
             try
@@ -235,7 +216,7 @@ public static class ComponentEndpoints
 
         // ----------------------------------------------------------------------- remove
         api.MapDelete("/instances/{id}/components/{uid}", async (string id, string uid,
-            InstanceList instances, InstanceMutationLock instanceLock) =>
+            [FromServices] InstanceList instances, [FromServices] InstanceMutationLock instanceLock) =>
         {
             await instanceLock.WaitAsync();
             try
@@ -269,13 +250,8 @@ public static class ComponentEndpoints
 
         // ------------------------------------------------------------------------- move
         api.MapPost("/instances/{id}/components/{uid}/move", async (string id, string uid,
-            ComponentMoveRequest request, InstanceList instances, InstanceMutationLock instanceLock) =>
+            ComponentMoveRequest request, [FromServices] InstanceList instances, [FromServices] InstanceMutationLock instanceLock) =>
         {
-            if (request.Delta is not (-1 or 1))
-            {
-                return ApiJson.Error("invalid_body", "'delta' must be -1 (up) or 1 (down)", 400);
-            }
-
             await instanceLock.WaitAsync();
             try
             {

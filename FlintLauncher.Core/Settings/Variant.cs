@@ -102,6 +102,27 @@ public static class Variant
         _ => 0,
     };
 
+    /// <summary>The value as a 32-bit integer, or null when it does not read as one. This is
+    /// the read an importer uses: a legacy value it cannot read leaves the member at its
+    /// default instead of landing as <see cref="AsInt"/>'s 0.</summary>
+    public static int? ReadInt(object? value) => value switch
+    {
+        int i => i,
+        long l => l is >= int.MinValue and <= int.MaxValue ? (int)l : null,
+        string s => int.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out var i) ? i : null,
+        _ => null,
+    };
+
+    /// <summary>The value as a 64-bit integer, or null when it does not read as one (the
+    /// same read as <see cref="ReadInt"/> for a long member).</summary>
+    public static long? ReadLong(object? value) => value switch
+    {
+        long l => l,
+        int i => i,
+        string s => long.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out var l) ? l : null,
+        _ => null,
+    };
+
     public static double AsDouble(object? value) => value switch
     {
         null => 0,

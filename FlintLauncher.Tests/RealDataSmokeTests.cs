@@ -9,6 +9,7 @@
 using FlintLauncher.Core.Config;
 using FlintLauncher.Core.Instances;
 using FlintLauncher.Web;
+using Microsoft.Extensions.Logging.Abstractions;
 using TruePath;
 using Xunit;
 
@@ -33,7 +34,8 @@ public class RealDataSmokeTests
         // for the shape assertions below
         var user = TestGlobalSettings.CreateStore();
         var environment = new InstanceEnvironment(user.Monitor,
-            FlintJsonContext.Default.InstanceConfigFile, FlintJsonContext.Default.InstanceStateFile);
+            FlintJsonContext.Default.InstanceConfigFile, FlintJsonContext.Default.InstanceStateFile,
+            TestValidation.Validation, NullLoggerFactory.Instance);
 
         var instancesDir = Path.Combine(DataDir, "instances");
         // the real data stays READ-ONLY: the metadata a load needs is mirrored into a

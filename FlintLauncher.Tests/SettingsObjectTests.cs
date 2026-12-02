@@ -9,6 +9,7 @@
 using FlintLauncher.Core.Config;
 using FlintLauncher.Core.Settings;
 using FlintLauncher.Web;
+using Microsoft.Extensions.Logging.Abstractions;
 using TruePath;
 using TruePath.SystemIo;
 using Xunit;
@@ -37,7 +38,8 @@ public class SettingsObjectTests : IDisposable
 
     private InstanceJsonSettingsObject Settings(FlintConfigStore? user = null) =>
         new(_root, new InstanceEnvironment(user?.Monitor, FlintJsonContext.Default.InstanceConfigFile,
-            FlintJsonContext.Default.InstanceStateFile));
+            FlintJsonContext.Default.InstanceStateFile, TestValidation.Validation,
+            NullLoggerFactory.Instance));
 
     /// <summary>A user layer with one non-default member (the fold's lower layer).</summary>
     private FlintConfigStore UserWith(string key, object? value)
@@ -112,15 +114,16 @@ public class SettingsObjectTests : IDisposable
     [Fact]
     public void Passthrough_Pair_ReadsTheUserLayer_AndDropsInstanceWrites()
     {
-        var user = UserWith("ConsoleMaxLines", 5000);
+        // a valid non-default user value (the refusing write rejects an out-of-range seed)
+        var user = UserWith("ConsoleMaxLines", 20000);
         var settings = Settings(user);
         settings.RegisterSetting("ConsoleMaxLines", 100000);
         settings.RegisterSetting("ConsoleOverflowStop", true);
 
         // the pair is non-layered — the instance layer cannot carry it
-        Assert.Equal(5000, Variant.AsInt(settings.Get("ConsoleMaxLines")));
+        Assert.Equal(20000, Variant.AsInt(settings.Get("ConsoleMaxLines")));
         settings.Set("ConsoleMaxLines", 77);
-        Assert.Equal(5000, Variant.AsInt(settings.Get("ConsoleMaxLines")));
+        Assert.Equal(20000, Variant.AsInt(settings.Get("ConsoleMaxLines")));
     }
 
     [Fact]

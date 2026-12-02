@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // SPDX-FileCopyrightText: 2026 FlintLauncher Contributors
 
-using System.Text.Json.Serialization.Metadata;
 using FlintLauncher.Core.Config;
 using FlintLauncher.Core.Settings;
+using FlintLauncher.Core.Validation;
 using TruePath;
 using TruePath.SystemIo;
 
@@ -13,13 +13,14 @@ namespace FlintLauncher.Core.Migration;
 public static class LegacyInstanceConversion
 {
     /// <summary>What the pass did: how many instance directories converted, how many failed
-    /// (an IO failure on one directory never stops the walk — the next pass retries it).</summary>
+    /// (an IO failure on one directory never stops the walk — the next pass retries it), and
+    /// the legacy values the configuration rules refused.</summary>
     // the counts surface with the migration API/UI; the headless port only composes them
     // ReSharper disable NotAccessedPositionalProperty.Global
-    public sealed record Result(int Converted, int Failed)
+    public sealed record Result(int Converted, int Failed, IReadOnlyList<RejectedLegacyValue> Rejected)
     // ReSharper restore NotAccessedPositionalProperty.Global
     {
-        public static readonly Result None = new(0, 0);
+        public static readonly Result None = new(0, 0, []);
     }
 
     /// <summary>The instance directories that still carry only the legacy cfg (an instance
@@ -30,36 +31,38 @@ public static class LegacyInstanceConversion
 
     /// <summary>Convert every pending instance directory under the roots. Idempotent; a
     /// failing directory counts and the walk continues.</summary>
-    public static Result Convert(IEnumerable<AbsolutePath> roots,
-        JsonTypeInfo<InstanceConfigFile> configInfo, JsonTypeInfo<InstanceStateFile> stateInfo)
+    public static Result Convert(IEnumerable<AbsolutePath> roots, InstanceEnvironment environment)
     {
         var converted = 0;
         var failed = 0;
+        var rejected = new List<RejectedLegacyValue>();
         foreach (var dir in Pending(roots))
         {
             try
             {
-                if (ConvertOne(dir, configInfo, stateInfo))
+                if (ConvertOne(dir, environment, rejected))
                 {
                     converted++;
                 }
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException
                                           or System.Security.SecurityException or NotSupportedException
-                                          or ArgumentException)
+                                          or ArgumentException or ValidationFailedException)
             {
                 failed++;
             }
         }
 
-        return new Result(converted, failed);
+        return new Result(converted, failed, rejected);
     }
 
     /// <summary>Convert one instance directory: instance.json materializes from the
-    /// gate-folded cfg payload, the runtime time trio lands in instance-state.json, and the
-    /// cfg stays untouched. Returns false when the directory is not pending.</summary>
-    public static bool ConvertOne(AbsolutePath instanceDir,
-        JsonTypeInfo<InstanceConfigFile> configInfo, JsonTypeInfo<InstanceStateFile> stateInfo)
+    /// gate-folded cfg payload through the instance store (its write path is where the rules
+    /// reach persistence), the runtime time trio lands in instance-state.json, and the cfg
+    /// stays untouched. A value the rules refuse is not imported and lands in
+    /// <paramref name="rejected"/>. Returns false when the directory is not pending.</summary>
+    public static bool ConvertOne(AbsolutePath instanceDir, InstanceEnvironment environment,
+        ICollection<RejectedLegacyValue>? rejected = null)
     {
         if (!IsPending(instanceDir))
         {
@@ -73,21 +76,40 @@ public static class LegacyInstanceConversion
         }
 
         // the trio's seed lands FIRST: a failure after the config half would leave the
-        // directory no longer pending, and the trio has no other seed — this order keeps
-        // the retry self-healing
+        // directory no longer pending, and the trio has no other seed — this order keeps the
+        // retry self-healing
         var statePath = instanceDir / "instance-state.json";
         if (!statePath.ExistsFile())
         {
-            new TypedJsonFile<InstanceStateFile>(statePath, stateInfo).Save(new InstanceStateFile
+            var state = new InstanceStateFile();
+            if (ReadTime(ini, "lastLaunchTime") is { } lastLaunchTime)
             {
-                LastLaunchTime = ReadLong(ini, "lastLaunchTime"),
-                LastTimePlayed = ReadLong(ini, "lastTimePlayed"),
-                TotalTimePlayed = ReadLong(ini, "totalTimePlayed"),
-            });
+                state = state with { LastLaunchTime = lastLaunchTime };
+            }
+
+            if (ReadTime(ini, "lastTimePlayed") is { } lastTimePlayed)
+            {
+                state = state with { LastTimePlayed = lastTimePlayed };
+            }
+
+            if (ReadTime(ini, "totalTimePlayed") is { } totalTimePlayed)
+            {
+                state = state with { TotalTimePlayed = totalTimePlayed };
+            }
+
+            new TypedJsonFile<InstanceStateFile>(statePath, environment.StateInfo).Save(state);
         }
 
-        new TypedJsonFile<InstanceConfigFile>(instanceDir / "instance.json", configInfo)
-            .Save(InstanceIniImporter.Import(ini));
+        var store = new InstanceConfigStore(instanceDir, environment);
+        var (layer, refused) = LegacyImportPruning.InstanceLayer(
+            InstanceIniImporter.Import(ini), ini, instanceDir.Value,
+            candidate => store.Validate(candidate).Failures);
+        foreach (var value in refused)
+        {
+            rejected?.Add(value);
+        }
+
+        store.Update(_ => layer);
 
         return true;
     }
@@ -112,8 +134,10 @@ public static class LegacyInstanceConversion
         }
     }
 
-    private static long ReadLong(IniFile ini, string key) =>
+    /// <summary>A time the cfg carries as a readable number, or null when it does not — the
+    /// member then keeps its default (a failed read never lands as a coerced 0).</summary>
+    private static long? ReadTime(IniFile ini, string key) =>
         ini.TryGetValue(key, out var value) && value.ValueKind != IniValue.Kind.Invalid
-            ? Variant.AsLong(Variant.FromIniValue(value))
-            : 0;
+            ? Variant.ReadLong(Variant.FromIniValue(value))
+            : null;
 }

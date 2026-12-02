@@ -393,6 +393,37 @@ public class InstanceTests : IDisposable
     }
 
     [Fact]
+    public void PrismFormat_UnreadableValues_StayUnset_OthersImport()
+    {
+        // an INI value that cannot be read as its member's type stays unset — the member
+        // inherits instead of landing as the coercion's 0 (docs/VALIDATION.md section 6);
+        // the readable members around it import normally and the conversion does not fail
+        File.WriteAllLines(_cfgPath,
+        [
+            "[General]",
+            "name=Garbage Inst",
+            "OverrideMemory=true",
+            "MinMemAlloc=not-a-number",
+            "MaxMemAlloc=2048",
+            "OverrideWindow=true",
+            "MinecraftWinWidth=wide",
+            "MinecraftWinHeight=480",
+        ]);
+
+        Assert.True(TestLegacyConversion.ConvertOne(new AbsolutePath(_root)));
+
+        // the converted instance.json: the garbage pair is absent (null — inherit; under
+        // the old AsInt coercion MinMemAlloc would read 0, a value the instance rules
+        // refuse at every later store write), the readable members landed
+        var store = new InstanceConfigStore(new AbsolutePath(_root), TestInstanceEnvironment.Default());
+        Assert.Equal("Garbage Inst", store.Current.Identity.Name);
+        Assert.Null(store.Current.Launch.Memory.MinMemAlloc);
+        Assert.Equal(2048, store.Current.Launch.Memory.MaxMemAlloc);
+        Assert.Null(store.Current.Launch.Window.MinecraftWinWidth);
+        Assert.Equal(480, store.Current.Launch.Window.MinecraftWinHeight);
+    }
+
+    [Fact]
     public void PrismFormat_AbsentGate_DropsIntoInheritance()
     {
         // a layered value whose gate key is absent resolves like the C++ OverrideSetting with

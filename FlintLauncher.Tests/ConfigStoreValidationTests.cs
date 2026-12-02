@@ -1,0 +1,423 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-FileCopyrightText: 2026 FlintLauncher Contributors
+//
+// Tests: the configuration stores' validation faces (docs/VALIDATION.md sections 1 and
+// 4.3) — a rule-breaking write is refused before anything persists (the snapshot, the file
+// and the change faces keep their state), a loaded or reloaded rule-breaking payload is
+// kept and logs exactly one warning, and the two settings endpoints surface a refused
+// write as the invalid_request envelope.
+
+using System.Net;
+using System.Text.Json;
+using FlintLauncher.Core.Config;
+using FlintLauncher.Core.Migration;
+using FlintLauncher.Core.Validation;
+using FlintLauncher.Web;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using TruePath;
+using TruePath.SystemIo;
+using Xunit;
+
+namespace FlintLauncher.Tests;
+
+public class ConfigStoreValidationTests : IDisposable
+{
+    private readonly AbsolutePath _dir = Temporary.SystemTempDirectory() / $"flint-storeval-{Guid.NewGuid():N}";
+
+    private AbsolutePath ConfigPath => _dir / "flint.json";
+
+    public ConfigStoreValidationTests() => _dir.CreateDirectory();
+
+    public void Dispose()
+    {
+        try
+        {
+            _dir.DeleteDirectoryRecursively();
+        }
+        catch (DirectoryNotFoundException) { }
+    }
+
+    // ------------------------------------------------------------- the user layer
+
+    [Fact]
+    public void Update_Refuses_A_Rule_Breaking_Value_And_Keeps_Snapshot_File_And_Notifications()
+    {
+        var sink = new TestLogSink();
+        var (store, factory) = NewStore(sink);
+        try
+        {
+            var commits = 0;
+            using var subscription = store.Monitor.OnChange(_ => commits++);
+
+            store.Set("MinMemAlloc", 2048);
+            var persisted = ConfigPath.ReadAllText();
+            Assert.Equal(1, commits);
+
+            var exception = Assert.Throws<ValidationFailedException>(() => store.Set("MinMemAlloc", 4));
+            Assert.Equal(["memory.minMemAlloc"], exception.Failures.Select(static f => f.Member));
+
+            // the snapshot, the file and the change faces keep their previous state
+            Assert.Equal(2048, store.Current.Memory.MinMemAlloc);
+            Assert.Equal(persisted, ConfigPath.ReadAllText());
+            Assert.Equal(1, commits);
+            Assert.Empty(Warnings(sink, typeof(FlintConfigStore).FullName!));
+        }
+        finally
+        {
+            factory.Dispose();
+        }
+    }
+
+    [Fact]
+    public void A_Loaded_Rule_Breaking_Payload_Is_Kept_And_Warns_Once()
+    {
+        var sink = new TestLogSink();
+        ConfigPath.WriteAllText("""{"memory":{"minMemAlloc":4}}""");
+
+        var factory = LoggerFactory.Create(builder => builder.AddProvider(sink));
+        try
+        {
+            var store = new FlintConfigStore(ConfigPath, FlintJsonContext.Default.FlintConfigFile,
+                TestValidation.Validation, factory.CreateLogger<FlintConfigStore>());
+
+            // the violating value stays — loads keep, they never refuse
+            Assert.Equal(4, store.Current.Memory.MinMemAlloc);
+
+            var warning = Assert.Single(Warnings(sink, typeof(FlintConfigStore).FullName!));
+            Assert.Contains("memory.minMemAlloc", warning.Message);
+        }
+        finally
+        {
+            factory.Dispose();
+        }
+    }
+
+    [Fact]
+    public void Reload_Keeps_A_Rule_Breaking_External_Edit_And_Warns_Once()
+    {
+        var sink = new TestLogSink();
+        var (store, factory) = NewStore(sink);
+        try
+        {
+            store.Set("RequestTimeout", 60);
+
+            ConfigPath.WriteAllText("""{"memory":{"minMemAlloc":4},"launcher":{"requestTimeout":120}}""");
+            Assert.True(store.Reload());
+            Assert.Equal(4, store.Current.Memory.MinMemAlloc);
+            Assert.Equal(120, store.Current.Launcher.RequestTimeout);
+            Assert.Single(Warnings(sink, typeof(FlintConfigStore).FullName!));
+
+            // the watcher echo of the same bytes is silent: no second warning
+            Assert.False(store.Reload());
+            Assert.Single(Warnings(sink, typeof(FlintConfigStore).FullName!));
+        }
+        finally
+        {
+            factory.Dispose();
+        }
+    }
+
+    [Fact]
+    public void An_Inherited_Violation_Stays_Advisory_And_Leaves_The_Store_Writable()
+    {
+        var sink = new TestLogSink();
+        ConfigPath.WriteAllText("""{"memory":{"minMemAlloc":4}}""");
+        var factory = LoggerFactory.Create(builder => builder.AddProvider(sink));
+        try
+        {
+            var store = new FlintConfigStore(ConfigPath, FlintJsonContext.Default.FlintConfigFile,
+                TestValidation.Validation, factory.CreateLogger<FlintConfigStore>());
+
+            // a write the violation is not part of goes through, and the inherited
+            // violation stays in the payload (kept at the load, docs/VALIDATION.md section 1)
+            store.Set("RequestTimeout", 90);
+            Assert.Equal(90, store.Current.Launcher.RequestTimeout);
+            Assert.Equal(4, store.Current.Memory.MinMemAlloc);
+
+            // the repair write clears the inherited violation
+            store.Set("MinMemAlloc", 2048);
+            Assert.Equal(2048, store.Current.Memory.MinMemAlloc);
+        }
+        finally
+        {
+            factory.Dispose();
+        }
+    }
+
+    // ---------------------------------------- the instance layer (from the environment)
+
+    [Fact]
+    public void Instance_Update_Refuses_A_Rule_Breaking_Value_And_Keeps_The_File()
+    {
+        var sink = new TestLogSink();
+        var root = _dir / "inst";
+        root.CreateDirectory();
+        var (store, factory) = NewInstanceStore(sink, root);
+        try
+        {
+            store.Update(current => current with
+            {
+                Launch = current.Launch with { Memory = new InstanceMemoryConfig { MinMemAlloc = 2048 } },
+            });
+            var persisted = (root / "instance.json").ReadAllText();
+
+            var exception = Assert.Throws<ValidationFailedException>(() => store.Update(current => current with
+            {
+                Launch = current.Launch with { Memory = new InstanceMemoryConfig { MinMemAlloc = 4 } },
+            }));
+            Assert.Equal(["launch.memory.minMemAlloc"], exception.Failures.Select(static f => f.Member));
+
+            // the payload and the file keep their previous state
+            Assert.Equal(2048, store.Current.Launch.Memory.MinMemAlloc);
+            Assert.Equal(persisted, (root / "instance.json").ReadAllText());
+        }
+        finally
+        {
+            factory.Dispose();
+        }
+    }
+
+    [Fact]
+    public void Instance_Loaded_Rule_Breaking_Payload_Is_Kept_And_Warns_Once()
+    {
+        var sink = new TestLogSink();
+        var root = _dir / "inst-loaded";
+        root.CreateDirectory();
+        (root / "instance.json").WriteAllText("""{"launch":{"memory":{"minMemAlloc":4}}}""");
+
+        var (store, factory) = NewInstanceStore(sink, root);
+        try
+        {
+            // the violating value stays — loads keep, they never refuse
+            Assert.Equal(4, store.Current.Launch.Memory.MinMemAlloc);
+
+            var warning = Assert.Single(Warnings(sink, typeof(InstanceConfigStore).FullName!));
+            Assert.Contains("launch.memory.minMemAlloc", warning.Message);
+        }
+        finally
+        {
+            factory.Dispose();
+        }
+    }
+
+    [Fact]
+    public void Instance_Inherited_Violation_Stays_Advisory_And_Leaves_The_Store_Writable()
+    {
+        var sink = new TestLogSink();
+        var root = _dir / "inst-inherited";
+        root.CreateDirectory();
+        (root / "instance.json").WriteAllText("""{"misc":{"instanceType":"Legacy"}}""");
+
+        var (store, factory) = NewInstanceStore(sink, root);
+        try
+        {
+            // the unknown discriminator was loaded as-is (the placeholder's shape); a write
+            // it is not part of goes through and the violation stays in the payload
+            store.Update(current => current with { Identity = current.Identity with { Notes = "kept" } });
+            Assert.Equal("Legacy", store.Current.Misc.InstanceType);
+            Assert.Equal("kept", store.Current.Identity.Notes);
+            Assert.Contains("\"instanceType\":\"Legacy\"", (root / "instance.json").ReadAllText());
+
+            // the repair write clears the inherited violation
+            store.Update(current => current with { Misc = current.Misc with { InstanceType = "OneSix" } });
+            Assert.Equal("OneSix", store.Current.Misc.InstanceType);
+        }
+        finally
+        {
+            factory.Dispose();
+        }
+    }
+
+    [Fact]
+    public void The_Cfg_Conversion_Drops_A_Value_The_Rules_Refuse_And_Reports_It()
+    {
+        // a parsable-but-out-of-range legacy value is not imported (docs/VALIDATION.md
+        // section 6): its member stays unset, the rest of the layer lands through the
+        // store, and the conversion names the value it dropped
+        var root = _dir / "inst-cfg";
+        root.CreateDirectory();
+        File.WriteAllText((root / "instance.cfg").Value,
+            "[General]\nOverrideMemory=true\nMinMemAlloc=4\nMaxMemAlloc=8192\n");
+        var rejected = new List<RejectedLegacyValue>();
+        Assert.True(LegacyInstanceConversion.ConvertOne(root, TestInstanceEnvironment.Default(), rejected));
+
+        var refused = Assert.Single(rejected);
+        Assert.Equal("MinMemAlloc", refused.Key);
+        Assert.Equal("4", refused.Value);
+
+        var sink = new TestLogSink();
+        var (store, factory) = NewInstanceStore(sink, root);
+        try
+        {
+            Assert.Null(store.Current.Launch.Memory.MinMemAlloc);
+            Assert.Equal(8192, store.Current.Launch.Memory.MaxMemAlloc);
+            Assert.Empty(Warnings(sink, typeof(InstanceConfigStore).FullName!));
+        }
+        finally
+        {
+            factory.Dispose();
+        }
+    }
+
+    // --------------------------------------------------------------------- the fixtures
+
+    private (FlintConfigStore Store, ILoggerFactory Factory) NewStore(TestLogSink sink)
+    {
+        var factory = LoggerFactory.Create(builder => builder.AddProvider(sink));
+        var store = new FlintConfigStore(ConfigPath, FlintJsonContext.Default.FlintConfigFile,
+            TestValidation.Validation, factory.CreateLogger<FlintConfigStore>());
+        return (store, factory);
+    }
+
+    private (InstanceConfigStore Store, ILoggerFactory Factory) NewInstanceStore(TestLogSink sink,
+        AbsolutePath root)
+    {
+        var factory = LoggerFactory.Create(builder => builder.AddProvider(sink));
+        var environment = new InstanceEnvironment(null, FlintJsonContext.Default.InstanceConfigFile,
+            FlintJsonContext.Default.InstanceStateFile, TestValidation.Validation, factory);
+        return (new InstanceConfigStore(root, environment), factory);
+    }
+
+    private static List<TestLogSink.Entry> Warnings(TestLogSink sink, string category) =>
+        sink.Entries.Where(entry => entry.Level == LogLevel.Warning && entry.Category == category).ToList();
+}
+
+// --------------------------------------------------------------- the endpoint surfaces
+
+[Collection("LauncherJars")]
+public class SettingsWriteRefusalApiTests
+{
+    [Fact]
+    public async Task A_Rule_Breaking_Group_Write_Is_Refused_As_The_Envelope()
+    {
+        await using var host = await FlintApiHost.StartAsync();
+        var store = host.Services.GetRequiredService<FlintConfigStore>();
+        store.Set("ProxyPort", 8080);
+        var configPath = Path.Combine(host.HomeDir, "config", "flint.json");
+        var persisted = await File.ReadAllTextAsync(configPath);
+
+        var put = await host.PutAsync("/api/v1/settings", new
+        {
+            group = "proxy",
+            values = new Dictionary<string, object> { ["ProxyPort"] = 70000, ["ProxyUser"] = "corpus" },
+        });
+
+        Assert.Equal(HttpStatusCode.BadRequest, put.StatusCode);
+        var error = JsonDocument.Parse(await put.Content.ReadAsStringAsync()).RootElement
+            .GetProperty("error");
+        Assert.Equal("invalid_request", error.GetProperty("code").GetString());
+        Assert.True(error.GetProperty("errors").TryGetProperty("proxy.proxyPort", out var messages),
+            $"'proxy.proxyPort' is missing from the failures: {error.GetProperty("errors").GetRawText()}");
+        Assert.NotEmpty(messages.EnumerateArray());
+
+        // the store refused the candidate: the file keeps its previous content
+        Assert.Equal(persisted, await File.ReadAllTextAsync(configPath));
+    }
+
+    [Fact]
+    public async Task A_Refused_Group_Writes_No_Secret_Either()
+    {
+        await using var host = await FlintApiHost.StartAsync();
+
+        var put = await host.PutAsync("/api/v1/settings", new
+        {
+            group = "proxy",
+            values = new Dictionary<string, object>
+            {
+                ["ProxyPass"] = "hunter2",
+                ["ProxyPort"] = 70000,
+            },
+        });
+
+        // the secret application waits for the config commit: a refused group persists
+        // nothing — the stored secret included
+        Assert.Equal(HttpStatusCode.BadRequest, put.StatusCode);
+        var secretsPath = Path.Combine(host.HomeDir, "data", "secrets.json");
+        Assert.False(File.Exists(secretsPath) && (await File.ReadAllTextAsync(secretsPath)).Contains("hunter2"),
+            "the refused group must not persist the secret");
+
+        var groups = JsonDocument.Parse(await (await host.GetAsync("/api/v1/settings")).Content
+            .ReadAsStringAsync()).RootElement.GetProperty("groups");
+        Assert.Equal("", groups.GetProperty("proxy").GetProperty("ProxyPass").GetString());
+    }
+
+    [Fact]
+    public async Task A_Rule_Breaking_Instance_Setting_Is_Refused_As_The_Envelope()
+    {
+        await using var host = await FlintApiHost.StartAsync();
+        var create = await host.PostAsync("/api/v1/instances/vanilla",
+            new { name = "Refusal", mcVersion = "1.20.1" });
+        Assert.Equal(HttpStatusCode.Created, create.StatusCode);
+        var id = JsonDocument.Parse(await create.Content.ReadAsStringAsync()).RootElement
+            .GetProperty("id").GetString();
+
+        var put = await host.PutAsync($"/api/v1/instances/{Uri.EscapeDataString(id!)}/settings",
+            new { overrides = new Dictionary<string, object> { ["MinMemAlloc"] = 4 } });
+
+        Assert.Equal(HttpStatusCode.BadRequest, put.StatusCode);
+        var error = JsonDocument.Parse(await put.Content.ReadAsStringAsync()).RootElement
+            .GetProperty("error");
+        Assert.Equal("invalid_request", error.GetProperty("code").GetString());
+        Assert.True(
+            error.GetProperty("errors").TryGetProperty("launch.memory.minMemAlloc", out var messages),
+            $"'launch.memory.minMemAlloc' is missing from the failures: {error.GetProperty("errors").GetRawText()}");
+        Assert.NotEmpty(messages.EnumerateArray());
+    }
+
+    [Fact]
+    public async Task A_Wrong_Typed_Key_Refuses_The_Whole_Instance_Batch()
+    {
+        await using var host = await FlintApiHost.StartAsync();
+        var create = await host.PostAsync("/api/v1/instances/vanilla",
+            new { name = "BatchRefusal", mcVersion = "1.20.1" });
+        Assert.Equal(HttpStatusCode.Created, create.StatusCode);
+        var id = JsonDocument.Parse(await create.Content.ReadAsStringAsync()).RootElement
+            .GetProperty("id").GetString();
+
+        // the batch is shape-checked up-front: the valid key before the bad one stays
+        // unwritten too
+        var put = await host.PutAsync($"/api/v1/instances/{Uri.EscapeDataString(id!)}/settings",
+            new { overrides = new Dictionary<string, object> { ["notes"] = "kept", ["MinMemAlloc"] = "wrong" } });
+
+        Assert.Equal(HttpStatusCode.BadRequest, put.StatusCode);
+        var error = JsonDocument.Parse(await put.Content.ReadAsStringAsync()).RootElement
+            .GetProperty("error");
+        Assert.Equal("invalid_request", error.GetProperty("code").GetString());
+        Assert.NotEmpty(error.GetProperty("errors").GetProperty("MinMemAlloc").EnumerateArray());
+
+        var settings = JsonDocument.Parse(await (await host.GetAsync(
+                $"/api/v1/instances/{Uri.EscapeDataString(id!)}/settings")).Content.ReadAsStringAsync())
+            .RootElement;
+        // nothing of the batch landed: the map carries only set keys, and notes is absent
+        Assert.False(settings.TryGetProperty("notes", out _), "notes must stay unset");
+    }
+
+    [Fact]
+    public async Task A_Rule_Breaking_Key_Refuses_Only_Its_Own_Write()
+    {
+        await using var host = await FlintApiHost.StartAsync();
+        var create = await host.PostAsync("/api/v1/instances/vanilla",
+            new { name = "PerKey", mcVersion = "1.20.1" });
+        Assert.Equal(HttpStatusCode.Created, create.StatusCode);
+        var id = JsonDocument.Parse(await create.Content.ReadAsStringAsync()).RootElement
+            .GetProperty("id").GetString();
+
+        // the endpoint's keys commit per key: the refused key names itself in the envelope,
+        // and the batch's own valid write before it stays applied
+        var put = await host.PutAsync($"/api/v1/instances/{Uri.EscapeDataString(id!)}/settings",
+            new { overrides = new Dictionary<string, object> { ["notes"] = "kept", ["MinMemAlloc"] = 4 } });
+
+        Assert.Equal(HttpStatusCode.BadRequest, put.StatusCode);
+        var error = JsonDocument.Parse(await put.Content.ReadAsStringAsync()).RootElement
+            .GetProperty("error");
+        Assert.Equal("invalid_request", error.GetProperty("code").GetString());
+        Assert.NotEmpty(error.GetProperty("errors").GetProperty("launch.memory.minMemAlloc").EnumerateArray());
+
+        var settings = JsonDocument.Parse(await (await host.GetAsync(
+                $"/api/v1/instances/{Uri.EscapeDataString(id!)}/settings")).Content.ReadAsStringAsync())
+            .RootElement;
+        Assert.Equal("kept", settings.GetProperty("notes").GetString());
+    }
+}

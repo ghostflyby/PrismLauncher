@@ -124,6 +124,12 @@ public class InstanceList : INotifyCollectionChanged, INotifyPropertyChanged, IR
     private DirectorySpace? _watchSpace;
     private int _reconcileRunning;
 
+    // one discovery pass at a time: the watcher's debounced reconcile runs on its own
+    // thread while the root-move reload and direct callers run LoadList on theirs — two
+    // unsynchronized passes can each miss the other's freshly added instance and add it
+    // again
+    private readonly Lock _loadLock = new();
+
     private readonly AbsolutePath? _storeRoot;
     private readonly LaunchUiHooks? _ui;
 
@@ -233,7 +239,19 @@ public class InstanceList : INotifyCollectionChanged, INotifyPropertyChanged, IR
 
     IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
 
+    /// <summary>Re-runs discovery over the configured roots: instances whose directories
+    /// remain are kept (soft reload), new ones are added, vanished ones are dropped and
+    /// their watch tenancy released. Serialized: the watcher's debounced reconcile, the
+    /// root-move reload and direct callers share one pass at a time.</summary>
     public InstListError LoadList()
+    {
+        lock (_loadLock)
+        {
+            return LoadListCore();
+        }
+    }
+
+    private InstListError LoadListCore()
     {
         var existingIds = new Dictionary<string, int>(StringComparer.Ordinal);
         for (var i = 0; i < _instances.Count; i++)
@@ -841,14 +859,20 @@ public class InstanceList : INotifyCollectionChanged, INotifyPropertyChanged, IR
             return;
         }
 
-        _instDirs[index] = newRoot;
-        foreach (var inst in _instances)
+        // the re-point, the tenancy release, the clear and the reload are one serialized
+        // step: a discovery pass observing the half-transition (old root dead, list
+        // cleared) would drop the instances a concurrent pass is re-adding at the new root
+        lock (_loadLock)
         {
-            inst.ReleaseWatchTenancy();
-        }
+            _instDirs[index] = newRoot;
+            foreach (var inst in _instances)
+            {
+                inst.ReleaseWatchTenancy();
+            }
 
-        _instances.Clear();
-        LoadList();
+            _instances.Clear();
+            LoadList();
+        }
     }
 
     /// <summary>The watcher-side reconcile: LoadList is idempotent, so the coalesced
@@ -904,21 +928,26 @@ public class InstanceList : INotifyCollectionChanged, INotifyPropertyChanged, IR
         }
 
         var oldDirs = _instDirs.ToArray();
-        _instDirs.Clear();
-        _instDirs.AddRange(newDirs);
-        _watchSpace?.SyncTenantRoots(oldDirs, newDirs, ReconcileFromWatcher);
-        _groupsLoaded = false;
-        // the old roots' instances leave the live list — their folder-model watches must
-        // not outlive the directories they were registered on
-        foreach (var inst in _instances)
+        // the root-set swap, the tenancy release, the clear and the reload are one
+        // serialized step (same shape as the root-move reload)
+        lock (_loadLock)
         {
-            inst.ReleaseWatchTenancy();
-        }
+            _instDirs.Clear();
+            _instDirs.AddRange(newDirs);
+            _watchSpace?.SyncTenantRoots(oldDirs, newDirs, ReconcileFromWatcher);
+            _groupsLoaded = false;
+            // the old roots' instances leave the live list — their folder-model watches must
+            // not outlive the directories they were registered on
+            foreach (var inst in _instances)
+            {
+                inst.ReleaseWatchTenancy();
+            }
 
-        _instances.Clear();
-        // (upstream emits instancesChanged; the connected providerUpdated reloads right away)
-        // — the trailing LoadList owns the Reset now
-        LoadList();
+            _instances.Clear();
+            // (upstream emits instancesChanged; the connected providerUpdated reloads right away)
+            // — the trailing LoadList owns the Reset now
+            LoadList();
+        }
     }
 
     // ---------------------------------------------------------------------- discovery

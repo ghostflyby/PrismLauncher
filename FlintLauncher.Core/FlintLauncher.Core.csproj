@@ -56,6 +56,12 @@
     <PackageReference Include="TruePath.SystemIo" Version="2.0.0"/>
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- The source-generated rules engine (MIT): this assembly's AddValidation() call and
+         the [ValidatableType] metadata the FlintValidation singleton runs come from it. -->
+    <PackageReference Include="Microsoft.Extensions.Validation" Version="11.0.0"/>
+  </ItemGroup>
+
   <Target Name="NewLaunchJar" Inputs="@(NewLaunchSource)" Outputs="$(JarOutputDir)NewLaunch.jar" Condition="'$(FlintSkipJarBuild)' != 'true'">
     <MakeDir Directories="$(JarOutputDir)classes/newlaunch"/>
     <Exec Command="javac --release 8 -d &quot;$(JarOutputDir)classes/newlaunch&quot; @(NewLaunchSource->'&quot;%(FullPath)&quot;', ' ')"/>

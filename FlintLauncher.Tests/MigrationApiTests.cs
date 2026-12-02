@@ -1,20 +1,108 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // SPDX-FileCopyrightText: 2026 FlintLauncher Contributors
 //
-// Regression at the API surface: the migration endpoints refuse an UNKNOWN source
-// directory (400 invalid_source, NO decision record — the old "prism" fallback key let a
-// ~/prism-backup style import/decline seal the canonical PrismLauncher source's key away),
-// and refuse to import into a target that already carries its own launcher config (the C++
-// existing-data protection, Application.cpp:2029/2055 "Migration was skipped, due to
-// existing data" — post-reform keyed on the config root's flint.json; the dry-run preview
-// stays open above the protection).
+// Tests: POST /migration/prism and /migration/prism/decline request rules and the checks
+// that stay in the handlers. The mode and source rules live on the request records
+// (docs/VALIDATION.md section 5.4): a failure is the section 5.3 invalid_request envelope
+// keyed on the member, and the accepted shapes keep their trimmed, case-insensitive
+// matching. The guards that stay in the handlers: an UNKNOWN source directory files NO
+// decision record (the old "prism" fallback key let a ~/prism-backup style import/decline
+// seal the canonical PrismLauncher source's key away), the detected-candidate gate of the
+// planning views, and the C++ existing-data protection (Application.cpp:2029/2055
+// "Migration was skipped, due to existing data" — post-reform keyed on the config root's
+// flint.json; the dry-run preview stays open above the protection).
 
 using System.Net;
 using System.Text.Json;
+using FlintLauncher.Core.Validation;
+using FlintLauncher.Web.Models;
+using FlintLauncher.Web.Services;
+using Microsoft.Extensions.DependencyInjection;
 using TruePath;
 using Xunit;
 
 namespace FlintLauncher.Tests;
+
+/// <summary>The migration request records' rules, host-free (docs/VALIDATION.md section 8).</summary>
+public sealed class MigrationRequestRuleTests : IDisposable
+{
+    private readonly ServiceProvider _provider;
+
+    public MigrationRequestRuleTests()
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddApiValidation();
+        _provider = services.BuildServiceProvider();
+    }
+
+    public void Dispose() => _provider.Dispose();
+
+    private FlintValidation Validation => _provider.GetRequiredService<FlintValidation>();
+
+    // a fully qualified path named like the canonical Prism launcher directory: the
+    // accepted source shape on every OS
+    private static string KnownSource() => Path.Combine(Path.GetTempPath(), "PrismLauncher");
+
+    [Fact]
+    public void An_Unknown_Mode_Fails_On_The_Mode_Member()
+    {
+        var failure = Assert.Single(
+            Validation.Validate(new PrismImportRequest(KnownSource(), false, "zip")).Failures);
+        Assert.Equal("mode", failure.Member);
+    }
+
+    [Fact]
+    public void The_Plan_Query_Mode_Is_Ruled_And_Matched_Like_The_Body_Mode()
+    {
+        foreach (var mode in new[] { "cow", " MOVE ", "copy", "" })
+        {
+            Assert.True(Validation.Validate(new PrismPlanQuery(mode)).Succeeded, mode);
+        }
+
+        var failure = Assert.Single(Validation.Validate(new PrismPlanQuery("zip")).Failures);
+        Assert.Equal("mode", failure.Member);
+    }
+
+    [Fact]
+    public void A_Relative_Source_Fails_On_The_Source_Member()
+    {
+        // the directory name is a known launcher one, so only the parse rule refuses it
+        var failure = Assert.Single(
+            Validation.Validate(new PrismImportRequest("PrismLauncher", false)).Failures);
+        Assert.Equal("source", failure.Member);
+    }
+
+    [Fact]
+    public void An_Unknown_Launcher_Directory_Fails_On_The_Source_Member()
+    {
+        // fully qualified, but "prism-backup" is no launcher data directory — the guard
+        // that keeps an unrelated directory from sealing a canonical source's key
+        var backup = Path.Combine(Path.GetTempPath(), "prism-backup");
+
+        var failure = Assert.Single(
+            Validation.Validate(new PrismImportRequest(backup, false)).Failures);
+        Assert.Equal("source", failure.Member);
+
+        var decline = Assert.Single(
+            Validation.Validate(new PrismDeclineRequest(backup)).Failures);
+        Assert.Equal("source", decline.Member);
+    }
+
+    [Fact]
+    public void The_Accepted_Shapes_Pass()
+    {
+        // the mode keeps its trimmed, case-insensitive matching, an empty value taking the
+        // 'cow' default; the source is fully qualified and named like a launcher directory
+        Assert.True(Validation.Validate(new PrismImportRequest(KnownSource(), false)).Succeeded);
+        Assert.True(Validation.Validate(new PrismImportRequest(KnownSource(), true, " MOVE ")).Succeeded);
+        Assert.True(Validation.Validate(new PrismImportRequest(KnownSource(), false, "")).Succeeded);
+        Assert.True(Validation.Validate(new PrismDeclineRequest(KnownSource())).Succeeded);
+        // the decline matches the directory name only: a relative path carrying a known
+        // launcher directory's name passes (the decline carries no parse rule)
+        Assert.True(Validation.Validate(new PrismDeclineRequest("PrismLauncher")).Succeeded);
+    }
+}
 
 public class MigrationApiTests
 {
@@ -52,6 +140,17 @@ public class MigrationApiTests
         return code;
     }
 
+    private static async Task AssertInvalidRequestAsync(HttpResponseMessage response, string member)
+    {
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var error = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement
+            .GetProperty("error");
+        Assert.Equal("invalid_request", error.GetProperty("code").GetString());
+        Assert.True(error.GetProperty("errors").TryGetProperty(member, out var messages),
+            $"'{member}' is missing from the failures: {error.GetProperty("errors").GetRawText()}");
+        Assert.NotEmpty(messages.EnumerateArray());
+    }
+
     // ------------------------------------------------------------- unknown-source guard
 
     // the finding's exact scenario: declining ~/prism-backup must not write the "prism"
@@ -65,8 +164,9 @@ public class MigrationApiTests
 
         var response = await host.PostAsync("/api/v1/migration/prism/decline", new { source = backup });
 
-        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-        Assert.Equal("invalid_source", ErrorCode(response));
+        // the known-directory rule lives on PrismDeclineRequest: the refusal is the
+        // invalid_request envelope keyed on the member, and no record is written
+        await AssertInvalidRequestAsync(response, "source");
         Assert.False(File.Exists(PrismRecordPath(host)));
     }
 
@@ -122,11 +222,70 @@ public class MigrationApiTests
             var response = await host.PostAsync("/api/v1/migration/prism",
                 new { source = backup, mode = "copy", dryRun });
 
-            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-            Assert.Equal("invalid_source", ErrorCode(response));
+            await AssertInvalidRequestAsync(response, "source");
         }
 
         Assert.False(File.Exists(PrismRecordPath(host)));
+    }
+
+    // --------------------------------------------------- the request records' rules (5.3/5.4)
+
+    // the mode rule lives on PrismImportRequest: an off-set mode is the invalid_request
+    // envelope keyed on the member, refused before the handler runs
+    [Fact]
+    public async Task An_Unknown_Mode_Is_Invalid_Request_On_The_Mode_Member()
+    {
+        await using var host = await FlintApiHost.StartAsync();
+        var source = MakePrismSource(TempRoot());
+
+        var response = await host.PostAsync("/api/v1/migration/prism",
+            new { source, mode = "zip", dryRun = false });
+
+        await AssertInvalidRequestAsync(response, "mode");
+    }
+
+    // the source's parse rule lives on PrismImportRequest: a relative path is refused even
+    // when its directory name is a known launcher one
+    [Fact]
+    public async Task A_Relative_Source_Is_Invalid_Request_On_The_Source_Member()
+    {
+        await using var host = await FlintApiHost.StartAsync();
+
+        var response = await host.PostAsync("/api/v1/migration/prism",
+            new { source = "PrismLauncher", mode = "copy", dryRun = false });
+
+        await AssertInvalidRequestAsync(response, "source");
+    }
+
+    // the mode keeps its trimmed, case-insensitive matching (the TryParseMode parity)
+    [Fact]
+    public async Task The_Mode_Keeps_Its_Trimmed_Case_Insensitive_Matching()
+    {
+        var root = TempRoot();
+        var source = MakePrismSource(root);
+        await using var host = await FlintApiHost.StartAsync(
+            migrationSourceParents: [new AbsolutePath(root)]);
+
+        var response = await host.PostAsync("/api/v1/migration/prism",
+            new { source, mode = " MOVE ", dryRun = true });
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    }
+
+    // the decline matches the directory name only (parity with the pre-migration guard): no
+    // fully-qualified rule was added to it, so a relative path carrying a known launcher
+    // directory's name still files its record under that launcher's key
+    [Fact]
+    public async Task A_Relative_Source_Still_Declines_When_The_Directory_Name_Is_Known()
+    {
+        await using var host = await FlintApiHost.StartAsync();
+
+        var response = await host.PostAsync("/api/v1/migration/prism/decline",
+            new { source = "PrismLauncher" });
+
+        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+        using var record = JsonDocument.Parse(await File.ReadAllTextAsync(PrismRecordPath(host)));
+        Assert.Equal("prism", record.RootElement.GetProperty("source").GetString());
     }
 
     // ------------------------------------------------- the existing-data protection (C++)
@@ -170,6 +329,17 @@ public class MigrationApiTests
         var plan = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
         Assert.True(plan.GetProperty("dryRun").GetBoolean());
         Assert.True(plan.GetProperty("totalFiles").GetInt64() > 0);
+    }
+
+    [Fact]
+    public async Task Plan_Unknown_Mode_Is_InvalidRequest()
+    {
+        await using var host = await FlintApiHost.StartAsync();
+
+        // the mode rule runs ahead of the handler, so a source no candidate gate would
+        // admit still reaches it
+        var plan = await host.GetAsync("/api/v1/migration/prism/plan?source=/nowhere&mode=zip");
+        await AssertInvalidRequestAsync(plan, "mode");
     }
 
     // ------------------------------------------- the planning probe gate (CodeQL cs/path-injection)

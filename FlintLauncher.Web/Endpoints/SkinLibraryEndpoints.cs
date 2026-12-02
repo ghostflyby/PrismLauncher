@@ -19,9 +19,11 @@
 using System.Diagnostics.CodeAnalysis;
 using FlintLauncher.Core.Auth;
 using FlintLauncher.Core.Skins;
+using FlintLauncher.Core.Validation;
 using FlintLauncher.ExternalApi.Mojang;
 using FlintLauncher.Web.Models;
 using FlintLauncher.Web.OpenApi;
+using Microsoft.AspNetCore.Mvc;
 using TruePath;
 using TruePath.SystemIo;
 
@@ -32,28 +34,28 @@ public static class SkinLibraryEndpoints
     public static void MapSkinLibrary(this RouteGroupBuilder api)
     {
         api.WithTags("Skins");
-        api.MapGet("/skins", (SkinsLibrary skins) =>
+        api.MapGet("/skins", ([FromServices] SkinsLibrary skins) =>
             Results.Ok(skins.List()
                 .Select(ToView)
                 .ToArray())).Produces<SkinView[]>();
 
-        api.MapGet("/skins/{name}", (string name, SkinsLibrary skins) =>
+        api.MapGet("/skins/{name}", (string name, [FromServices] SkinsLibrary skins) =>
             skins.Get(name) is { } skin
                 ? Results.Ok(ToView(skin))
                 : ApiJson.NotFound("skin_not_found", $"no stored skin '{name}'")).Produces<SkinView>();
 
-        api.MapPost("/skins", async (HttpRequest request, SkinsLibrary skins) =>
+        api.MapPost("/skins", async (HttpRequest request, [FromServices] SkinsLibrary skins) =>
         {
             if (!request.HasFormContentType)
             {
-                return ApiJson.Error("invalid_body",
+                return ApiJson.Error("invalid_request",
                     "a multipart 'file' part with a skin png is required", 400);
             }
 
             var file = request.Form.Files.FirstOrDefault();
             if (file is null || file.Length == 0)
             {
-                return ApiJson.Error("invalid_body",
+                return ApiJson.Error("invalid_request",
                     "a multipart 'file' part with a skin png is required", 400);
             }
 
@@ -65,7 +67,7 @@ public static class SkinLibraryEndpoints
 
             if (name.Length == 0)
             {
-                return ApiJson.Error("invalid_body", "the skin needs a non-empty 'name'", 400);
+                return ApiJson.Error([new ValidationFailure("name", "The field Name must not be blank.")]);
             }
 
             if (!TryParseModel(request.Form["model"].ToString(), out var model, out var modelError))
@@ -102,7 +104,7 @@ public static class SkinLibraryEndpoints
             }
         }).WithMetadata(new FormUploadMarker("multipart form: skin image file (png) + optional name/model fields")).Produces<SkinStoredResponse>(201);
 
-        api.MapDelete("/skins/{name}", (string name, SkinsLibrary skins) =>
+        api.MapDelete("/skins/{name}", (string name, [FromServices] SkinsLibrary skins) =>
             skins.Delete(name)
                 ? Results.NoContent()
                 : ApiJson.NotFound("skin_not_found", $"no stored skin '{name}'")).Produces(204);
@@ -110,14 +112,9 @@ public static class SkinLibraryEndpoints
         // apply = the composition: SkinUpload (the account upload core) over the stored
         // texture; the model override picks classic/slim, defaulting to the stored variant
         api.MapPost("/skins/{name}/apply", async Task<IResult> (string name,
-            SkinApplyRequest? request, SkinsLibrary skins, AccountList accounts,
-            AuthEndpointsOptions auth, HttpClient http) =>
+            SkinApplyRequest request, [FromServices] SkinsLibrary skins, [FromServices] AccountList accounts,
+            [FromServices] AuthEndpointsOptions auth, [FromServices] HttpClient http) =>
         {
-            if (string.IsNullOrWhiteSpace(request?.ProfileId))
-            {
-                return ApiJson.Error("invalid_body", "'profileId' is required", 400);
-            }
-
             var skin = skins.Get(name);
             if (skin is null)
             {
@@ -179,7 +176,8 @@ public static class SkinLibraryEndpoints
                 return true;
             default:
                 kind = SkinModelKind.Classic;
-                error = ApiJson.Error("invalid_model", "'model' must be 'classic' or 'slim'", 400);
+                error = ApiJson.Error(
+                    [new ValidationFailure("model", "The field Model must be one of: 'classic', 'slim'.")]);
                 return false;
         }
     }

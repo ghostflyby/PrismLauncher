@@ -16,6 +16,7 @@ using FlintLauncher.Core.Meta;
 using FlintLauncher.Core.Minecraft;
 using FlintLauncher.Core.Net;
 using FlintLauncher.Core.Store;
+using Microsoft.AspNetCore.Mvc;
 
 namespace FlintLauncher.Web.Endpoints;
 
@@ -26,7 +27,7 @@ public static class StoreEndpoints
         api.WithTags("Store");
         var group = api.MapGroup("/store");
 
-        group.MapGet("/status/libraries/{versionRef}", (FlintPaths paths, HttpMetaCache metaCache, string versionRef) =>
+        group.MapGet("/status/libraries/{versionRef}", ([FromServices] FlintPaths paths, [FromServices] HttpMetaCache metaCache, string versionRef) =>
         {
             StoreStatusReport? report;
             try
@@ -46,7 +47,7 @@ public static class StoreEndpoints
                 : Results.Ok(report);
         }).Produces<StoreStatusReport>();
 
-        group.MapGet("/status/assets/{assetsId}", (FlintPaths paths, string assetsId) =>
+        group.MapGet("/status/assets/{assetsId}", ([FromServices] FlintPaths paths, string assetsId) =>
         {
             var report = StoreCompleteness.AssetsStatus(paths.AssetsRoot, assetsId);
             return report is null

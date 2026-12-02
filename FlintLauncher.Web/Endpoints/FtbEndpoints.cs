@@ -24,6 +24,7 @@ using FlintLauncher.ExternalApi.Ftb;
 using FlintLauncher.ExternalApi.Modrinth;
 using FlintLauncher.Web.Models;
 using FlintLauncher.Web.Services;
+using Microsoft.AspNetCore.Mvc;
 using TruePath;
 
 namespace FlintLauncher.Web.Endpoints;
@@ -36,7 +37,7 @@ public static class FtbEndpoints
         // ---------------------------------------------------- modplatform/ftb/packs
         // the /modpack/all index pass-through (FtbListModel::requestFinished's parse): the
         // index payload only carries pack ids, so the response is {"packs":[{"id"},...]}
-        api.MapGet("/modplatform/ftb/packs", async (FtbClient ftb, HttpClient http) =>
+        api.MapGet("/modplatform/ftb/packs", async ([FromServices] FtbClient ftb, [FromServices] HttpClient http) =>
         {
             List<int> ids;
             try
@@ -56,14 +57,14 @@ public static class FtbEndpoints
         // ---------------------------------------------- modplatform/ftb/packs/{id}
         // the /modpack/{id} description (FtbListModel::packRequestFinished's mapping)
         api.MapGet("/modplatform/ftb/packs/{id:int}", async Task<IResult> (int id,
-                    FtbClient ftb, HttpClient http) =>
+                    [FromServices] FtbClient ftb, [FromServices] HttpClient http) =>
                 await WithPackAsync(ftb, http, id, pack => Results.Ok(PackView(pack))))
             .Produces<FtbPackView>();
 
         // -------------------------------------- modplatform/ftb/packs/{id}/versions
         // the description's version list (the FTB App API has no separate version index)
         api.MapGet("/modplatform/ftb/packs/{id:int}/versions", async Task<IResult> (int id,
-                    FtbClient ftb, HttpClient http) =>
+                    [FromServices] FtbClient ftb, [FromServices] HttpClient http) =>
                 await WithPackAsync(ftb, http, id, pack => Results.Ok(pack.Versions
                     .Select(version => new FtbPackVersionView(version.Id, version.Name,
                         version.Type, version.Updated))
@@ -72,20 +73,11 @@ public static class FtbEndpoints
 
         // -------------------------------------------------- modplatform/ftb/install
         api.MapPost("/modplatform/ftb/install", async Task<IResult> (
-            FtbInstallRequest request, FtbClient ftbApi, ModrinthClient modrinth, HttpClient http, FlameClient flame, InstanceList instances, InstanceMutationLock instanceLock) =>
+            FtbInstallRequest request, [FromServices] FtbClient ftbApi, [FromServices] ModrinthClient modrinth, [FromServices] HttpClient http, [FromServices] FlameClient flame, [FromServices] InstanceList instances, [FromServices] InstanceMutationLock instanceLock) =>
         {
-            if (request.PackId <= 0)
-            {
-                return ApiJson.Error("invalid_body", "'packId' is required", 400);
-            }
-
             // the request's client is resolved up front: a serverUrl override derives its own
             // client, the shared one is never mutated (nothing to restore)
-            var ftb = ResolveApi(ftbApi, request.ServerUrl, out var serverError);
-            if (serverError is not null)
-            {
-                return serverError;
-            }
+            var ftb = ResolveApi(ftbApi, request.ServerUrl);
 
             await instanceLock.WaitAsync();
             try
@@ -169,28 +161,19 @@ public static class FtbEndpoints
     // ----------------------------------------------------------------- helpers
 
     /// <summary>The request's FTB client: the shared one, or — with a `serverUrl`
-    /// override — a derived client, leaving the shared instance untouched. Returns the error
-    /// result for a malformed override.</summary>
-    private static FtbClient ResolveApi(FtbClient ftb, string? serverUrl, out IResult? error)
+    /// override — a derived client, leaving the shared instance untouched. The override's
+    /// absolute http/https shape is a rule on <see cref="FtbInstallRequest"/>; a blank
+    /// override stays "no override".</summary>
+    private static FtbClient ResolveApi(FtbClient ftb, string? serverUrl)
     {
-        error = null;
         if (string.IsNullOrWhiteSpace(serverUrl))
         {
             return ftb;
         }
 
-        var trimmed = serverUrl.Trim();
-        if (!Uri.TryCreate(trimmed, UriKind.Absolute, out var server) ||
-            server.Scheme is not ("http" or "https"))
-        {
-            error = ApiJson.Error("invalid_server_url",
-                "'serverUrl' must be an absolute http(s) URL", 400);
-            return ftb;
-        }
-
         // the FTB operations concatenate "/modpack/..." onto the base, so unlike the
         // ATLauncher one this derived base must NOT carry a trailing slash
-        return new FtbClient(new FtbClientOptions { BaseUrl = trimmed.TrimEnd('/') });
+        return new FtbClient(new FtbClientOptions { BaseUrl = serverUrl.Trim().TrimEnd('/') });
     }
 
     /// <summary>Fetch + parse /modpack/{id} (the shared logic of the two GET endpoints) and

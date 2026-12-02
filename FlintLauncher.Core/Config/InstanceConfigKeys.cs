@@ -21,6 +21,7 @@
 // The passthrough pair (ConsoleMaxLines/ConsoleOverflowStop) is deliberately global-only:
 // reads come from the user layer, instance-side writes are dropped (non-layered).
 
+using System.Globalization;
 using FlintLauncher.Core.Instances;
 using FlintLauncher.Core.Settings;
 
@@ -92,8 +93,20 @@ public static class InstanceConfigKeys
     /// <summary>
     ///     null-preserving coercions: a null write RESETS the member to "not set"
     ///     (inherit) — coercing first would materialize zero/false/"" as a real override.
+    ///     A legacy value that cannot be read as the member's type stays unset too
+    ///     (docs/VALIDATION.md section 6): the ints the INI era cannot deliver (a
+    ///     non-numeric string, a list) never land as the coercion's 0.
     /// </summary>
-    private static int? IntOf(object? v) => v is null ? null : Variant.AsInt(v);
+    private static int? IntOf(object? v) => v switch
+    {
+        null => null,
+        int i => i,
+        long l => checked((int)l),
+        bool b => b ? 1 : 0,
+        double d => (int)d,
+        string s => int.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out var i) ? i : null,
+        _ => null, // the kinds the INI era cannot deliver as a number (lists, byte arrays)
+    };
 
     private static bool? BoolOf(object? v) => v is null ? null : Variant.AsBool(v);
 

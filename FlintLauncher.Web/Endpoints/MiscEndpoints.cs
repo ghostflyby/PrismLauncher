@@ -15,6 +15,7 @@ using FlintLauncher.Core.Tools;
 using FlintLauncher.ExternalApi.Paste;
 using FlintLauncher.Web.Models;
 using FlintLauncher.Web.Services;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
 
 namespace FlintLauncher.Web.Endpoints;
@@ -25,12 +26,12 @@ public static class MiscEndpoints
     {
         api.WithTags("Misc");
         // --------------------------------------------------------------- java
-        api.MapGet("/java", async (JavaScanService scan) =>
+        api.MapGet("/java", async ([FromServices] JavaScanService scan) =>
             Results.Ok((await scan.GetAsync()).ToArray())).Produces<JavaView[]>();
 
         // discovery is a fast filesystem scan plus a bounded concurrent `java` probe —
         // synchronous by design (documented decision)
-        api.MapPost("/java/scan", async (JavaScanService scan) =>
+        api.MapPost("/java/scan", async ([FromServices] JavaScanService scan) =>
             Results.Ok((await scan.ScanAsync()).ToArray())).Produces<JavaView[]>();
 
         // (the /news endpoint is gone — the news checker was GUI-bound and the
@@ -38,7 +39,7 @@ public static class MiscEndpoints
 
         // --------------------------------------------------------------- about
         // the static identity of the launcher (BuildConfig); no dynamic state
-        api.MapGet("/about", (FlintConfig config) => new AboutResponse(
+        api.MapGet("/about", ([FromServices] FlintConfig config) => new AboutResponse(
             config.LauncherDisplayName,
             config.PrintableVersionString(),
             config.LauncherCopyright,
@@ -52,7 +53,7 @@ public static class MiscEndpoints
         // a profiler is a launch-time wrapper the C++ drives from readyForLaunch, which this
         // launcher does not port. What is useful here is which tools are configured, whether
         // each passes its factory's check, and the command line the host would run.
-        api.MapGet("/tools/profilers", (FlintConfigStore config, string? instance, InstanceList instances) =>
+        api.MapGet("/tools/profilers", ([FromServices] FlintConfigStore config, string? instance, [FromServices] InstanceList instances) =>
         {
             var settings = new ToolSettings(config);
             Profilers.RegisterSettings(settings);
@@ -84,27 +85,13 @@ public static class MiscEndpoints
         // GuiUtil::uploadPaste: either the raw content or a finished task's buffered log goes
         // to the configured paste provider (PastebinType + PastebinCustomAPIBase global
         // settings, provider default = mclo.gs). Paste bodies are small; this runs synchronously.
-        api.MapPost("/paste", async (PasteRequest? request, IOptionsMonitor<FlintConfigFile> config, HttpClient http, FlintTaskRegistry registry) =>
+        api.MapPost("/paste", async (PasteRequest request, [FromServices] IOptionsMonitor<FlintConfigFile> config, [FromServices] HttpClient http, [FromServices] FlintTaskRegistry registry) =>
         {
-            if (request is null)
-            {
-                return ApiJson.Error("invalid_body",
-                    "body must be {\"content\": ...} or {\"taskId\": ...} (exactly one)", 400);
-            }
-
-            // exactly one of taskId (a finished task's log) or content (inline text); an
-            // explicitly supplied empty content is still "supplied" and therefore rejected
+            // a blank taskId selects nothing — the absence the DTO's exactly-one rule reads
             var taskId = string.IsNullOrWhiteSpace(request.TaskId) ? null : request.TaskId;
-            var inline = request.Content;
             string content;
             if (taskId is not null)
             {
-                if (inline is not null)
-                {
-                    return ApiJson.Error("invalid_body",
-                        "body must be {\"content\": ...} or {\"taskId\": ...} (exactly one)", 400);
-                }
-
                 var entry = registry.Get(taskId);
                 if (entry is null)
                 {
@@ -118,14 +105,10 @@ public static class MiscEndpoints
                         $"task '{taskId}' has no log lines to paste", 400);
                 }
             }
-            else if (inline is { Length: > 0 } text)
-            {
-                content = text;
-            }
             else
             {
-                return ApiJson.Error("invalid_body",
-                    "body must be {\"content\": ...} or {\"taskId\": ...} (exactly one)", 400);
+                // the request contract rules the content leg non-empty; only a blank taskId lands here
+                content = request.Content!;
             }
 
             // the typed user layer (the SettingsObject view retired)
@@ -148,7 +131,7 @@ public static class MiscEndpoints
         // --------------------------------------------------------------- meta cache
         // evict every cached download (index entries + cached files at the base roots);
         // subsequent fetches re-download like a cold cache
-        api.MapDelete("/meta-cache", (HttpMetaCache metaCache) =>
+        api.MapDelete("/meta-cache", ([FromServices] HttpMetaCache metaCache) =>
             metaCache.EvictAll()
                 ? Results.NoContent()
                 : ApiJson.Error("meta_cache_evict_failed",

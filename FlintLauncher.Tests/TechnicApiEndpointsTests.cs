@@ -15,7 +15,11 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using FlintLauncher.Core.Validation;
 using FlintLauncher.ExternalApi.Technic;
+using FlintLauncher.Web.Models;
+using FlintLauncher.Web.Services;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace FlintLauncher.Tests;
@@ -109,9 +113,7 @@ public class TechnicApiEndpointsTests : IDisposable
         await using var host = await FlintApiHost.StartAsync(technic: _api);
 
         var response = await host.GetAsync("/api/v1/modplatform/technic/search?query=bevo&serverUrl=nope");
-        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-        Assert.Equal("invalid_server_url", JsonDocument.Parse(await response.Content.ReadAsStringAsync())
-            .RootElement.GetProperty("error").GetProperty("code").GetString());
+        await WaveEnvelope.AssertInvalidRequestAsync(response, "serverUrl");
     }
 
     // -------------------------------------------------------------- pack metadata
@@ -381,13 +383,17 @@ public class TechnicApiEndpointsTests : IDisposable
     {
         await using var host = await FlintApiHost.StartAsync(technic: _api);
 
-        // neither shape
+        // neither shape: the request record's shape rule is the invalid_request envelope,
+        // keyed on both members it spans
         var empty = await host.PostAsync("/api/v1/modplatform/technic/install", new { });
         Assert.Equal(HttpStatusCode.BadRequest, empty.StatusCode);
-        Assert.Equal("invalid_body", JsonDocument.Parse(await empty.Content.ReadAsStringAsync())
-            .RootElement.GetProperty("error").GetProperty("code").GetString());
+        var emptyError = JsonDocument.Parse(await empty.Content.ReadAsStringAsync())
+            .RootElement.GetProperty("error");
+        Assert.Equal("invalid_request", emptyError.GetProperty("code").GetString());
+        Assert.NotEmpty(emptyError.GetProperty("errors").GetProperty("url").EnumerateArray());
+        Assert.NotEmpty(emptyError.GetProperty("errors").GetProperty("solder").EnumerateArray());
 
-        // both shapes at once
+        // both shapes at once: the same exclusivity rule
         var both = await host.PostAsync("/api/v1/modplatform/technic/install", new
         {
             url = "http://example.com/pack.zip",
@@ -395,20 +401,26 @@ public class TechnicApiEndpointsTests : IDisposable
             slug = "pack",
         });
         Assert.Equal(HttpStatusCode.BadRequest, both.StatusCode);
-        Assert.Equal("invalid_body", JsonDocument.Parse(await both.Content.ReadAsStringAsync())
-            .RootElement.GetProperty("error").GetProperty("code").GetString());
+        var bothError = JsonDocument.Parse(await both.Content.ReadAsStringAsync())
+            .RootElement.GetProperty("error");
+        Assert.Equal("invalid_request", bothError.GetProperty("code").GetString());
+        Assert.NotEmpty(bothError.GetProperty("errors").GetProperty("url").EnumerateArray());
+        Assert.NotEmpty(bothError.GetProperty("errors").GetProperty("solder").EnumerateArray());
 
         // solder without slug
         var noSlug = await host.PostAsync("/api/v1/modplatform/technic/install",
             new { solder = "http://example.com/solder" });
-        Assert.Equal(HttpStatusCode.BadRequest, noSlug.StatusCode);
+        await WaveEnvelope.AssertInvalidRequestAsync(noSlug, "slug");
+
+        // bad solder url
+        var badSolder = await host.PostAsync("/api/v1/modplatform/technic/install",
+            new { solder = "not-a-url", slug = "pack" });
+        await WaveEnvelope.AssertInvalidRequestAsync(badSolder, "solder");
 
         // bad zip url
         var badUrl = await host.PostAsync("/api/v1/modplatform/technic/install",
             new { url = "not-a-url" });
-        Assert.Equal(HttpStatusCode.BadRequest, badUrl.StatusCode);
-        Assert.Equal("invalid_url", JsonDocument.Parse(await badUrl.Content.ReadAsStringAsync())
-            .RootElement.GetProperty("error").GetProperty("code").GetString());
+        await WaveEnvelope.AssertInvalidRequestAsync(badUrl, "url");
 
         // bad serverUrl
         var badServer = await host.PostAsync("/api/v1/modplatform/technic/install", new
@@ -416,8 +428,117 @@ public class TechnicApiEndpointsTests : IDisposable
             url = "http://example.com/pack.zip",
             serverUrl = "not a url",
         });
-        Assert.Equal(HttpStatusCode.BadRequest, badServer.StatusCode);
-        Assert.Equal("invalid_server_url", JsonDocument.Parse(await badServer.Content.ReadAsStringAsync())
-            .RootElement.GetProperty("error").GetProperty("code").GetString());
+        await WaveEnvelope.AssertInvalidRequestAsync(badServer, "serverUrl");
+    }
+}
+
+/// <summary>The Technic request records' rules without a host (docs/VALIDATION.md section
+/// 8): the install body's url/solder shape exclusivity, the selected shape's URL, the slug
+/// requirement and the serverUrl override's URL rule, which the two query records share.</summary>
+public class TechnicInstallRequestValidationTests : IDisposable
+{
+    private readonly ServiceProvider _provider;
+
+    public TechnicInstallRequestValidationTests()
+    {
+        var services = new ServiceCollection();
+        services.AddApiValidation();
+        _provider = services.BuildServiceProvider();
+    }
+
+    public void Dispose() => _provider.Dispose();
+
+    private FlintValidation Validation => _provider.GetRequiredService<FlintValidation>();
+
+    [Fact]
+    public void Exactly_One_Of_The_Two_Shapes_Is_Required()
+    {
+        // a blank member counts as unset: the values are compared trimmed
+        var neither = Validation.Validate(new TechnicInstallRequest(Url: "  "));
+        Assert.False(neither.Succeeded);
+        Assert.Equal(["solder", "url"], neither.Failures.Select(static failure => failure.Member).Order());
+
+        var both = Validation.Validate(new TechnicInstallRequest(
+            Url: "http://example.com/pack.zip", Solder: "http://example.com/solder", Slug: "pack"));
+        Assert.False(both.Succeeded);
+        Assert.Equal(["solder", "url"], both.Failures.Select(static failure => failure.Member).Order());
+    }
+
+    [Fact]
+    public void Each_Shape_Passes_With_Its_Own_Members()
+    {
+        Assert.True(Validation.Validate(
+            new TechnicInstallRequest(Url: "http://example.com/pack.zip")).Succeeded);
+        Assert.True(Validation.Validate(
+            new TechnicInstallRequest(Solder: "http://solder.example/", Slug: "pack")).Succeeded);
+    }
+
+    [Fact]
+    public void The_Shape_Url_Must_Be_An_Absolute_Http_Url()
+    {
+        var notUrl = Validation.Validate(new TechnicInstallRequest(Url: "not-a-url"));
+        Assert.False(notUrl.Succeeded);
+        Assert.Equal(["url"], notUrl.Failures.Select(static failure => failure.Member).Order());
+
+        var wrongScheme = Validation.Validate(
+            new TechnicInstallRequest(Url: "ftp://example.com/pack.zip"));
+        Assert.False(wrongScheme.Succeeded);
+        Assert.Equal(["url"], wrongScheme.Failures.Select(static failure => failure.Member).Order());
+
+        var solderNotUrl = Validation.Validate(
+            new TechnicInstallRequest(Solder: "example.com/solder", Slug: "pack"));
+        Assert.False(solderNotUrl.Succeeded);
+        Assert.Equal(["solder"], solderNotUrl.Failures.Select(static failure => failure.Member).Order());
+    }
+
+    [Fact]
+    public void A_Solder_Install_Needs_Its_Slug()
+    {
+        var blank = Validation.Validate(new TechnicInstallRequest(Solder: "http://solder.example/"));
+        Assert.False(blank.Succeeded);
+        Assert.Equal(["slug"], blank.Failures.Select(static failure => failure.Member).Order());
+
+        // the slug requirement rides on the solder shape: a zip install has no slug
+        Assert.True(Validation.Validate(
+            new TechnicInstallRequest(Url: "http://example.com/pack.zip")).Succeeded);
+    }
+
+    [Fact]
+    public void A_Set_ServerUrl_Must_Be_An_Absolute_Http_Url()
+    {
+        Assert.True(Validation.Validate(new TechnicInstallRequest(
+            Url: "http://example.com/pack.zip", ServerUrl: "https://mirror.invalid/")).Succeeded);
+        // a blank override passes as "no override": the endpoint keeps its shared client
+        Assert.True(Validation.Validate(new TechnicInstallRequest(
+            Url: "http://example.com/pack.zip", ServerUrl: "  ")).Succeeded);
+
+        var notUrl = Validation.Validate(new TechnicInstallRequest(
+            Url: "http://example.com/pack.zip", ServerUrl: "not a url"));
+        Assert.False(notUrl.Succeeded);
+        Assert.Equal(["serverUrl"], notUrl.Failures.Select(static failure => failure.Member).Order());
+
+        var wrongScheme = Validation.Validate(new TechnicInstallRequest(
+            Url: "http://example.com/pack.zip", ServerUrl: "ftp://mirror.invalid/"));
+        Assert.False(wrongScheme.Succeeded);
+        Assert.Equal(["serverUrl"], wrongScheme.Failures.Select(static failure => failure.Member).Order());
+    }
+
+    [Fact]
+    public void The_Query_Records_Carry_The_Same_ServerUrl_Rule()
+    {
+        Assert.True(Validation.Validate(new TechnicQuery("bevo", " http://127.0.0.1:9/ ")).Succeeded);
+        Assert.True(Validation.Validate(new TechnicQuery(ServerUrl: "  ")).Succeeded);
+        Assert.Equal(["serverUrl"], Validation.Validate(new TechnicQuery("bevo", "nope"))
+            .Failures.Select(static failure => failure.Member));
+        Assert.Equal(["serverUrl"], Validation.Validate(new TechnicPackQuery("zippack", "ftp://mirror.invalid/"))
+            .Failures.Select(static failure => failure.Member));
+    }
+
+    [Fact]
+    public void A_Pack_Query_Needs_Its_Slug()
+    {
+        Assert.True(Validation.Validate(new TechnicPackQuery("zippack")).Succeeded);
+        Assert.Equal(["slug"], Validation.Validate(new TechnicPackQuery(" "))
+            .Failures.Select(static failure => failure.Member));
     }
 }

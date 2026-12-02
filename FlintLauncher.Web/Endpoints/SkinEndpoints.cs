@@ -21,9 +21,11 @@
 using System.Diagnostics.CodeAnalysis;
 using FlintLauncher.Core.Auth;
 using FlintLauncher.Core.Skins;
+using FlintLauncher.Core.Validation;
 using FlintLauncher.ExternalApi.Mojang;
 using FlintLauncher.Web.Models;
 using FlintLauncher.Web.OpenApi;
+using Microsoft.AspNetCore.Mvc;
 
 namespace FlintLauncher.Web.Endpoints;
 
@@ -33,7 +35,7 @@ public static class SkinEndpoints
     {
         api.WithTags("Accounts");
         // ------------------------------------------------- accounts/{id}/skin (read)
-        api.MapGet("/accounts/{profileId}/skin", (string profileId, AccountList accounts) =>
+        api.MapGet("/accounts/{profileId}/skin", (string profileId, [FromServices] AccountList accounts) =>
         {
             if (!TryLookupAccount(accounts, profileId, out var account, out var notFound))
             {
@@ -48,7 +50,8 @@ public static class SkinEndpoints
 
         // ------------------------------------------------- accounts/{id}/skin (upload)
         api.MapPut("/accounts/{profileId}/skin", async Task<IResult> (string profileId,
-            HttpRequest request, AccountList accounts, AuthEndpointsOptions auth, HttpClient http) =>
+            HttpRequest request, [FromServices] AccountList accounts, [FromServices] AuthEndpointsOptions auth, [FromServices] HttpClient http,
+            [FromServices] FlintValidation validation) =>
         {
             if (!TryLookupAccount(accounts, profileId, out var account, out var notFound))
             {
@@ -56,26 +59,25 @@ public static class SkinEndpoints
             }
 
             var form = await request.ReadFormAsync();
-            var file = form.Files.FirstOrDefault();
-            if (file is null || file.Length == 0)
+            var skin = new SkinUploadRequest(form.Files.FirstOrDefault(), form["model"].ToString());
+            var outcome = validation.Validate(skin);
+            if (!outcome.Succeeded)
             {
-                return ApiJson.Error("invalid_body", "a multipart 'file' part with a skin image is required", 400);
+                return ApiJson.Error(outcome.Failures);
             }
 
-            // the SkinManageDialog's model choice: classic (wide) or slim (Alex)
-            var model = form["model"].ToString().Trim().ToLowerInvariant();
-            if (model.Length == 0)
+            // the SkinManageDialog's model choice: classic (wide) or slim (Alex); the
+            // record's rule matched the value trimmed and case-insensitively, so the only
+            // non-choice shapes left here are the empty ones — the classic default
+            var model = skin.Model?.Trim().ToLowerInvariant();
+            if (model is not ("classic" or "slim"))
             {
                 model = "classic";
             }
 
-            if (model is not ("classic" or "slim"))
-            {
-                return ApiJson.Error("invalid_model", "'model' must be 'classic' or 'slim'", 400);
-            }
-
             using var body = new MemoryStream();
-            await file.CopyToAsync(body);
+            // the record's file rule guarantees a part with content
+            await skin.File!.CopyToAsync(body);
             var upload = SkinUpload.Make(account.AccessToken() ?? "", body.ToArray(), model, auth, http);
             try
             {
@@ -91,7 +93,7 @@ public static class SkinEndpoints
 
         // ------------------------------------------------- accounts/{id}/skin (delete)
         api.MapDelete("/accounts/{profileId}/skin", async Task<IResult> (string profileId,
-            AccountList accounts, AuthEndpointsOptions auth) =>
+            [FromServices] AccountList accounts, [FromServices] AuthEndpointsOptions auth) =>
         {
             if (!TryLookupAccount(accounts, profileId, out var account, out var notFound))
             {
@@ -112,7 +114,8 @@ public static class SkinEndpoints
 
         // ------------------------------------------------- accounts/{id}/cape (equip)
         api.MapPut("/accounts/{profileId}/cape", async Task<IResult> (string profileId,
-            HttpRequest request, AccountList accounts, AuthEndpointsOptions auth) =>
+            HttpRequest request, [FromServices] AccountList accounts, [FromServices] AuthEndpointsOptions auth,
+            [FromServices] FlintValidation validation) =>
         {
             if (!TryLookupAccount(accounts, profileId, out var account, out var notFound))
             {
@@ -120,18 +123,16 @@ public static class SkinEndpoints
             }
 
             var form = await request.ReadFormAsync();
-            var capeId = form["capeId"].ToString().Trim();
-            if (capeId.Length == 0)
+            var change = new CapeChangeRequest(form["capeId"].ToString());
+            var outcome = validation.Validate(change);
+            if (!outcome.Succeeded)
             {
-                // equip works by id only (CapeChange makes a {"capeId": ...} PUT); there is
-                // no cape *file* upload in the Minecraft services API
-                return ApiJson.Error("invalid_body",
-                    "a 'capeId' form field is required (capes cannot be uploaded as files)", 400);
+                return ApiJson.Error(outcome.Failures);
             }
 
             try
             {
-                await CapeChange.ChangeAsync(account.AccessToken() ?? "", capeId, auth);
+                await CapeChange.ChangeAsync(account.AccessToken() ?? "", change.CapeId.Trim(), auth);
             }
             catch (MojangApiException e)
             {
@@ -145,7 +146,7 @@ public static class SkinEndpoints
         // CapeChange's delete semantics: the empty cape id turns the request into a bare
         // DELETE of minecraft/profile/capes/active
         api.MapDelete("/accounts/{profileId}/cape", async Task<IResult> (string profileId,
-            AccountList accounts, AuthEndpointsOptions auth) =>
+            [FromServices] AccountList accounts, [FromServices] AuthEndpointsOptions auth) =>
         {
             if (!TryLookupAccount(accounts, profileId, out var account, out var notFound))
             {

@@ -99,13 +99,19 @@ public sealed class LogModel : IReadOnlyList<(MessageLevel Level, string Line)>
     {
         for (var i = 0; i < _numLines; i++)
         {
-            yield return _content[(_firstLine + i) % MaxLines];
+            var entry = _content[(_firstLine + i) % MaxLines];
+            if (entry.Line is not null)
+            {
+                yield return entry;
+            }
         }
     }
 
     IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
 
-    /// <summary>The (level, line) entries in chronological order.</summary>
+    /// <summary>The (level, line) entries in chronological order. Safe to pull while the
+    /// game appends from its thread: a slot whose line has not landed yet is skipped
+    /// instead of read as the default (null-line) tuple.</summary>
     public IReadOnlyList<(MessageLevel Level, string Line)> Entries
     {
         get
@@ -113,7 +119,11 @@ public sealed class LogModel : IReadOnlyList<(MessageLevel Level, string Line)>
             var result = new List<(MessageLevel, string)>(_numLines);
             for (var i = 0; i < _numLines; i++)
             {
-                result.Add(_content[(_firstLine + i) % MaxLines]);
+                var entry = _content[(_firstLine + i) % MaxLines];
+                if (entry.Line is not null)
+                {
+                    result.Add(entry);
+                }
             }
 
             return result;
@@ -148,8 +158,11 @@ public sealed class LogModel : IReadOnlyList<(MessageLevel Level, string Line)>
             line = OverflowMessage ?? "";
         }
 
-        _numLines++;
+        // the slot write precedes the count bump: Entries is pulled from another thread
+        // while the game appends, so a slot must never be counted before its content is
+        // in place
         _content[lineNum] = (level, line);
+        _numLines++;
     }
 
     public void Suspend(bool suspend) => _suspended = suspend;

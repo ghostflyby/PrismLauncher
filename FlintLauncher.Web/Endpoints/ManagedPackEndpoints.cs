@@ -19,6 +19,7 @@ using FlintLauncher.ExternalApi.Flame;
 using FlintLauncher.ExternalApi.Modrinth;
 using FlintLauncher.Web.Models;
 using FlintLauncher.Web.Services;
+using Microsoft.AspNetCore.Mvc;
 
 namespace FlintLauncher.Web.Endpoints;
 
@@ -28,7 +29,7 @@ public static class ManagedPackEndpoints
     {
         api.WithTags("ManagedPack");
         api.MapGet("/instances/{ref}/managedpack", async (string @ref,
-            InstanceList instances, InstanceMutationLock instanceLock) =>
+            [FromServices] InstanceList instances, [FromServices] InstanceMutationLock instanceLock) =>
         {
             await instanceLock.WaitAsync();
             try
@@ -54,8 +55,8 @@ public static class ManagedPackEndpoints
         }).Produces<ManagedPackView>();
 
         api.MapPost("/instances/{ref}/managedpack/update-check", async (string @ref,
-            HttpContext httpContext, InstanceList instances, InstanceMutationLock instanceLock,
-            ModrinthClient modrinth, HttpClient http, FlameClient flame) =>
+            HttpContext httpContext, [FromServices] InstanceList instances, [FromServices] InstanceMutationLock instanceLock,
+            [FromServices] ModrinthClient modrinth, [FromServices] HttpClient http, [FromServices] FlameClient flame) =>
         {
             await instanceLock.WaitAsync();
             try

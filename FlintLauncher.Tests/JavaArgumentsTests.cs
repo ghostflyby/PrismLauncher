@@ -4,6 +4,7 @@
 // Tests for MinecraftInstance::javaArguments(): Xms/Xmx orderings, FirstThreadOnMacOS on
 // macOS, the PermGen hack for old Java and the --add-opens online-fixes rule.
 
+using FlintLauncher.Core.Config;
 using Xunit;
 
 namespace FlintLauncher.Tests;
@@ -28,8 +29,11 @@ public class JavaArgumentsTests
     public async Task MemoryFlags_Reversed_WhenMinAboveMax()
     {
         using var fixture = new LaunchFixture();
-        fixture.Global.StubSet("MinMemAlloc", 4096);
-        fixture.Global.StubSet("MaxMemAlloc", 512);
+        // the write path refuses this pair; a file that already carries it is kept on load
+        fixture.Global.StubLoadRaw(fixture.Global.Store.Current with
+        {
+            Memory = new MemoryConfig { MinMemAlloc = 4096, MaxMemAlloc = 512 },
+        });
         var instance = await fixture.CreateInstance();
 
         var args = instance.JavaArguments();

@@ -13,7 +13,11 @@
 using System.Net;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using FlintLauncher.Core.Validation;
 using FlintLauncher.ExternalApi.AtLauncher;
+using FlintLauncher.Web.Models;
+using FlintLauncher.Web.Services;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace FlintLauncher.Tests;
@@ -239,16 +243,94 @@ public class AtLauncherApiEndpointsTests : IDisposable
     {
         await using var host = await FlintApiHost.StartAsync(atlauncher: _api);
 
+        // version is mandatory by its declaration: the absent member is a binding failure,
+        // refused before the handler runs (an absent member keys the document root, the
+        // shape the contract tests pin for the pipeline)
         var missingVersion = await host.PostAsync("/api/v1/modplatform/atlauncher/install",
             new { name = "Test Pack" });
         Assert.Equal(HttpStatusCode.BadRequest, missingVersion.StatusCode);
-        Assert.Equal("invalid_body", JsonDocument.Parse(await missingVersion.Content.ReadAsStringAsync())
-            .RootElement.GetProperty("error").GetProperty("code").GetString());
+        var missingVersionError = JsonDocument.Parse(await missingVersion.Content.ReadAsStringAsync())
+            .RootElement.GetProperty("error");
+        Assert.Equal("invalid_request", missingVersionError.GetProperty("code").GetString());
+        Assert.NotEmpty(missingVersionError.GetProperty("errors").GetProperty("$").EnumerateArray());
 
+        // name and version carry the blank-string rule on the record: whitespace-only
+        // values are invalid_request, grouped under their member
+        var blankName = await host.PostAsync("/api/v1/modplatform/atlauncher/install",
+            new { name = "   ", version = "1.0.0" });
+        Assert.Equal(HttpStatusCode.BadRequest, blankName.StatusCode);
+        var blankNameError = JsonDocument.Parse(await blankName.Content.ReadAsStringAsync())
+            .RootElement.GetProperty("error");
+        Assert.Equal("invalid_request", blankNameError.GetProperty("code").GetString());
+        Assert.NotEmpty(blankNameError.GetProperty("errors").GetProperty("name").EnumerateArray());
+
+        var blankVersion = await host.PostAsync("/api/v1/modplatform/atlauncher/install",
+            new { name = "Test Pack", version = "  " });
+        Assert.Equal(HttpStatusCode.BadRequest, blankVersion.StatusCode);
+        var blankVersionError = JsonDocument.Parse(await blankVersion.Content.ReadAsStringAsync())
+            .RootElement.GetProperty("error");
+        Assert.Equal("invalid_request", blankVersionError.GetProperty("code").GetString());
+        Assert.NotEmpty(blankVersionError.GetProperty("errors").GetProperty("version").EnumerateArray());
+
+        // serverUrl carries the record's URL rule: a non-blank override must be an
+        // absolute http(s) URL
         var badServer = await host.PostAsync("/api/v1/modplatform/atlauncher/install",
             new { name = "Test Pack", version = "1.0.0", serverUrl = "not a url" });
         Assert.Equal(HttpStatusCode.BadRequest, badServer.StatusCode);
-        Assert.Equal("invalid_server_url", JsonDocument.Parse(await badServer.Content.ReadAsStringAsync())
-            .RootElement.GetProperty("error").GetProperty("code").GetString());
+        var badServerError = JsonDocument.Parse(await badServer.Content.ReadAsStringAsync())
+            .RootElement.GetProperty("error");
+        Assert.Equal("invalid_request", badServerError.GetProperty("code").GetString());
+        Assert.NotEmpty(badServerError.GetProperty("errors").GetProperty("serverUrl").EnumerateArray());
+    }
+}
+
+/// <summary>The install request record's rules without a host (docs/VALIDATION.md section
+/// 8): the blank-string rule on name/version and the serverUrl override's URL rule.</summary>
+public class AtLauncherInstallRequestValidationTests : IDisposable
+{
+    private readonly ServiceProvider _provider;
+
+    public AtLauncherInstallRequestValidationTests()
+    {
+        var services = new ServiceCollection();
+        services.AddApiValidation();
+        _provider = services.BuildServiceProvider();
+    }
+
+    public void Dispose() => _provider.Dispose();
+
+    private FlintValidation Validation => _provider.GetRequiredService<FlintValidation>();
+
+    [Fact]
+    public void A_Set_ServerUrl_Must_Be_An_Absolute_Http_Url()
+    {
+        Assert.True(Validation.Validate(
+            new AtLauncherInstallRequest("Test Pack", "1.0.0", ServerUrl: "https://mirror.invalid/"))
+            .Succeeded);
+        // a blank override passes as "no override": the endpoint keeps its shared client
+        Assert.True(Validation.Validate(
+            new AtLauncherInstallRequest("Test Pack", "1.0.0", ServerUrl: "  ")).Succeeded);
+
+        var notUrl = Validation.Validate(
+            new AtLauncherInstallRequest("Test Pack", "1.0.0", ServerUrl: "not a url"));
+        Assert.False(notUrl.Succeeded);
+        Assert.Equal(["serverUrl"], notUrl.Failures.Select(static failure => failure.Member).Order());
+
+        var wrongScheme = Validation.Validate(
+            new AtLauncherInstallRequest("Test Pack", "1.0.0", ServerUrl: "ftp://mirror.invalid/"));
+        Assert.False(wrongScheme.Succeeded);
+        Assert.Equal(["serverUrl"], wrongScheme.Failures.Select(static failure => failure.Member).Order());
+    }
+
+    [Fact]
+    public void Name_And_Version_Must_Not_Be_Blank()
+    {
+        var blankName = Validation.Validate(new AtLauncherInstallRequest("   ", "1.0.0"));
+        Assert.False(blankName.Succeeded);
+        Assert.Equal(["name"], blankName.Failures.Select(static failure => failure.Member).Order());
+
+        var blankVersion = Validation.Validate(new AtLauncherInstallRequest("Test Pack", "  "));
+        Assert.False(blankVersion.Succeeded);
+        Assert.Equal(["version"], blankVersion.Failures.Select(static failure => failure.Member).Order());
     }
 }

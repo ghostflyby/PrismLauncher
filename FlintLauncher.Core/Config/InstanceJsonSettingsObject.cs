@@ -31,7 +31,7 @@ public sealed class InstanceJsonSettingsObject(AbsolutePath instanceRoot, Instan
     private readonly IOptionsMonitor<FlintConfigFile>? _userConfig = environment.UserConfig;
 
     /// <summary>The typed instance.json store (dual-track marker + write target).</summary>
-    public InstanceConfigStore ConfigStore { get; } = new(instanceRoot, environment.ConfigInfo);
+    public InstanceConfigStore ConfigStore { get; } = new(instanceRoot, environment);
 
     /// <summary>The typed instance-state.json store (the runtime time trio).</summary>
     public InstanceStateStore StateStore { get; } = new(instanceRoot, environment.StateInfo);

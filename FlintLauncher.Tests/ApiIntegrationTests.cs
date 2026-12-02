@@ -354,9 +354,11 @@ public class FlintApiIntegrationTests
         Assert.False(string.IsNullOrEmpty(error.GetProperty("error").GetProperty("message").GetString()));
 
         // validation errors ------------------------------------------------------------
+        // mcVersion is mandatory by its declaration: the absent member is a binding
+        // failure, refused before the handler runs
         var invalid = await host.PostAsync("/api/v1/instances/vanilla", new { name = "x" });
         Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
-        Assert.Equal("invalid_body", JsonDocument.Parse(await invalid.Content.ReadAsStringAsync())
+        Assert.Equal("invalid_request", JsonDocument.Parse(await invalid.Content.ReadAsStringAsync())
             .RootElement.GetProperty("error").GetProperty("code").GetString());
     }
 
@@ -407,6 +409,22 @@ public class FlintApiIntegrationTests
         Assert.Equal(HttpStatusCode.BadRequest, unknown.StatusCode);
         Assert.Equal("unknown_setting", JsonDocument.Parse(await unknown.Content.ReadAsStringAsync())
             .RootElement.GetProperty("error").GetProperty("code").GetString());
+
+        // a wrong-typed value is refused under the entry's key, never coerced to a default
+        // (docs/VALIDATION.md section 2.2), and nothing is written ---------------------
+        var wrongType = await host.PutAsync($"/api/v1/instances/{Uri.EscapeDataString(id)}/settings",
+            new { overrides = new Dictionary<string, object> { ["OverrideJavaLocation"] = "yes" } });
+        Assert.Equal(HttpStatusCode.BadRequest, wrongType.StatusCode);
+        var wrongTypeError = JsonDocument.Parse(await wrongType.Content.ReadAsStringAsync())
+            .RootElement.GetProperty("error");
+        Assert.Equal("invalid_request", wrongTypeError.GetProperty("code").GetString());
+        Assert.NotEmpty(wrongTypeError.GetProperty("errors").GetProperty("OverrideJavaLocation")
+            .EnumerateArray());
+        var afterWrongType = JsonDocument.Parse(await (await host.GetAsync(
+                $"/api/v1/instances/{Uri.EscapeDataString(id)}/settings")).Content.ReadAsStringAsync())
+            .RootElement;
+        // the earlier valid PUT set it true: the refusal must not have touched it
+        Assert.Equal(JsonValueKind.True, afterWrongType.GetProperty("OverrideJavaLocation").ValueKind);
 
         // unknown instance -> 404 ------------------------------------------------------
         var missing = await host.PutAsync("/api/v1/instances/ghost/settings",
@@ -491,9 +509,13 @@ public class FlintApiIntegrationTests
         Assert.Equal(HttpStatusCode.NoContent,
             (await host.DeleteAsync($"/api/v1/instances/{Uri.EscapeDataString(importedId)}")).StatusCode);
 
-        // invalid URL -> 400 -----------------------------------------------------------
+        // invalid URL -> the rule failure envelope -------------------------------------
         var invalid = await host.PostAsync("/api/v1/instances/import", new { url = "not-a-url" });
         Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+        var invalidError = JsonDocument.Parse(await invalid.Content.ReadAsStringAsync())
+            .RootElement.GetProperty("error");
+        Assert.Equal("invalid_request", invalidError.GetProperty("code").GetString());
+        Assert.NotEmpty(invalidError.GetProperty("errors").GetProperty("url").EnumerateArray());
     }
 
     [Fact]
@@ -922,9 +944,7 @@ public class FlintApiModrinthSearchTests : IDisposable
         await using var host = await FlintApiHost.StartAsync(_modrinth);
 
         var response = await host.GetAsync("/api/v1/modplatform/modrinth/search?loader=unknown-thing");
-        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-        var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
-        Assert.Equal("invalid_loader", body.GetProperty("error").GetProperty("code").GetString());
+        await WaveEnvelope.AssertInvalidRequestAsync(response, "loader");
     }
 }
 

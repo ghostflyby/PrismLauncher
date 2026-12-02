@@ -28,6 +28,7 @@ using TruePath;
 using Xunit;
 using MetaIndex = FlintLauncher.Core.Meta.Index;
 using ModrinthJsonContext = FlintLauncher.ExternalApi.Modrinth.ModrinthJsonContext;
+using PackConfigJsonContext = FlintLauncher.Core.Minecraft.PackConfigJsonContext;
 
 namespace FlintLauncher.Tests;
 
@@ -281,5 +282,32 @@ public class JsonNullToleranceTests
         Assert.Throws<JsonException>(() => JsonSerializer.Deserialize("""
             {"hits": [{"project_id": "p", "slug": null, "title": "T", "author": "a", "downloads": 1}]}
             """, ModrinthJsonContext.Default.ModrinthSearchResults));
+    }
+
+    // ------------------------------------------------- Solder pack listing (direct decode)
+
+    [Fact]
+    public void Solder_Pack_NullBuilds_ReadsAsNoListing()
+    {
+        // a present-but-null builds list is the same malformed document as a decode
+        // failure (the binding cannot enforce a required list's nullness): the callers
+        // fall back to the platform's version field instead of a null list downstream
+        Assert.Null(TechnicJson.LoadSolderPack(
+            """{"recommended":"1.2.1","latest":"1.2.2","builds":null}"""));
+        Assert.NotNull(TechnicJson.LoadSolderPack(
+            """{"recommended":"1.2.1","latest":"1.2.2","builds":["1.2.1"]}"""));
+    }
+
+    // ------------------------------------------------------- mmc-pack (direct decode)
+
+    [Fact]
+    public void MmcPack_NullUid_FailsTheDocument()
+    {
+        // the component's uid is required (the former RequireString): a present-but-null
+        // uid fails the decode (RespectNullableAnnotations) instead of landing as a null
+        // reference the component list would carry into the API's component view
+        Assert.Throws<JsonException>(() => JsonSerializer.Deserialize(
+            """{"formatVersion":1,"components":[{"uid":null,"version":"x"}]}""",
+            PackConfigJsonContext.Default.PackConfigJson));
     }
 }

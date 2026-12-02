@@ -24,6 +24,7 @@ using FlintLauncher.Core.Tasks;
 using FlintLauncher.ExternalApi.Technic;
 using FlintLauncher.Web.Models;
 using FlintLauncher.Web.Services;
+using Microsoft.AspNetCore.Mvc;
 using TruePath;
 
 namespace FlintLauncher.Web.Endpoints;
@@ -37,33 +38,26 @@ public static class TechnicEndpoints
         // ListModel::performSearch: a query selects the search URL, an empty one trending
         // (GET /modplatform/technic/trending below). Results map through
         // TechnicPackIndex.LoadSearchResults (the "vanilla" slug exclusion included).
-        api.MapGet("/modplatform/technic/search", async Task<IResult> (TechnicClient technic, HttpClient http,
-                    string query = "", string? serverUrl = null) =>
-                await SearchAsync(string.IsNullOrWhiteSpace(query) ? "" : query.Trim(), serverUrl, technic, http))
+        api.MapGet("/modplatform/technic/search", async Task<IResult> ([AsParameters] TechnicQuery query,
+                    [FromServices] TechnicClient technic, [FromServices] HttpClient http) =>
+                await SearchAsync(string.IsNullOrWhiteSpace(query.Query) ? "" : query.Query.Trim(), query.ServerUrl, technic, http))
             .Produces<TechnicSearchResultView[]>();
 
         // ----------------------------------------------- modplatform/technic/trending
-        api.MapGet("/modplatform/technic/trending", async Task<IResult> (TechnicClient technic, HttpClient http,
-                    string? serverUrl = null) =>
-                await SearchAsync("", serverUrl, technic, http))
+        api.MapGet("/modplatform/technic/trending", async Task<IResult> ([AsParameters] TechnicQuery query,
+                    [FromServices] TechnicClient technic, [FromServices] HttpClient http) =>
+                await SearchAsync("", query.ServerUrl, technic, http))
             .Produces<TechnicSearchResultView[]>();
 
         // --------------------------------------------- modplatform/technic/modpack/{slug}
         // TechnicPage::suggestCurrent's metadata step (+ metadataLoaded's Solder build
         // listing for Solder packs, with the "fall back to the current version" rule).
-        api.MapGet("/modplatform/technic/modpack/{slug}", async Task<IResult> (string slug, TechnicClient technic,
-            HttpClient http, string? serverUrl = null) =>
+        api.MapGet("/modplatform/technic/modpack/{slug}", async Task<IResult> ([AsParameters] TechnicPackQuery query,
+            [FromServices] TechnicClient technic, [FromServices] HttpClient http) =>
         {
-            if (string.IsNullOrWhiteSpace(slug))
-            {
-                return ApiJson.Error("invalid_request", "'slug' is required", 400);
-            }
+            var slug = query.Slug;
 
-            var technicApi = ResolveApi(technic, serverUrl, out var hookError);
-            if (hookError is not null)
-            {
-                return hookError;
-            }
+            var technicApi = ResolveApi(technic, query.ServerUrl);
 
             TechnicMetadataJson? metadata;
             try
@@ -142,46 +136,20 @@ public static class TechnicEndpoints
 
         // ------------------------------------------------- modplatform/technic/install
         api.MapPost("/modplatform/technic/install", async Task<IResult> (
-            TechnicInstallRequest request, TechnicClient technic, HttpClient http, InstanceList instances,
-            InstanceMutationLock instanceLock, HttpMetaCache metaCache) =>
+            TechnicInstallRequest request, [FromServices] TechnicClient technic, [FromServices] HttpClient http,
+            [FromServices] InstanceList instances, [FromServices] InstanceMutationLock instanceLock,
+            [FromServices] HttpMetaCache metaCache) =>
         {
             // two request shapes: {url, minecraftVersion?} (zip download) or
             // {solder, slug, build?} (Solder instance); build omitted = the recommended one
             var zipUrl = request.Url?.Trim() ?? "";
             var solderUrl = request.Solder?.Trim() ?? "";
             var slug = request.Slug?.Trim() ?? "";
-            if ((zipUrl.Length == 0) == (solderUrl.Length == 0))
-            {
-                return ApiJson.Error("invalid_body",
-                    "either 'url' (zip pack) or 'solder' + 'slug' (Solder pack) is required", 400);
-            }
-
-            if (zipUrl.Length != 0 &&
-                (!Uri.TryCreate(zipUrl, UriKind.Absolute, out var zipUri) ||
-                 zipUri.Scheme is not ("http" or "https")))
-            {
-                return ApiJson.Error("invalid_url", "'url' must be an absolute http(s) URL", 400);
-            }
-
-            if (solderUrl.Length != 0 &&
-                (!Uri.TryCreate(solderUrl, UriKind.Absolute, out var solderUri) ||
-                 solderUri.Scheme is not ("http" or "https")))
-            {
-                return ApiJson.Error("invalid_url", "'solder' must be an absolute http(s) URL", 400);
-            }
-
-            if (zipUrl.Length == 0 && slug.Length == 0)
-            {
-                return ApiJson.Error("invalid_body", "'slug' is required with 'solder'", 400);
-            }
 
             // the request's client is resolved up front: a serverUrl override derives its own
-            // client, the shared one is never mutated (nothing to restore)
-            var technicApi = ResolveApi(technic, request.ServerUrl, out var serverError);
-            if (serverError is not null)
-            {
-                return serverError;
-            }
+            // client, the shared one is never mutated (nothing to restore); the override's
+            // shape is a rule on the request record, so there is no failure branch here
+            var technicApi = ResolveApi(technic, request.ServerUrl);
 
             await instanceLock.WaitAsync();
             try
@@ -266,24 +234,16 @@ public static class TechnicEndpoints
 
     /// <summary>The request's Technic client: the shared one, or — with a `serverUrl`
     /// override — a derived client (same API build), leaving the shared instance untouched.
-    /// Returns the error result for a malformed override.</summary>
-    private static TechnicClient ResolveApi(TechnicClient technic, string? serverUrl, out IResult? error)
+    /// The override's absolute http/https shape is a rule on <see cref="TechnicInstallRequest"/>
+    /// and on the query records, so there is no failure branch here.</summary>
+    private static TechnicClient ResolveApi(TechnicClient technic, string? serverUrl)
     {
-        error = null;
         if (string.IsNullOrWhiteSpace(serverUrl))
         {
             return technic;
         }
 
         var trimmed = serverUrl.Trim();
-        if (!Uri.TryCreate(trimmed, UriKind.Absolute, out var server) ||
-            server.Scheme is not ("http" or "https"))
-        {
-            error = ApiJson.Error("invalid_server_url",
-                "'serverUrl' must be an absolute http(s) URL", 400);
-            return technic;
-        }
-
         // the operations concatenate directly onto the base, so keep the slash
         return new TechnicClient(new TechnicClientOptions
         {
@@ -298,11 +258,7 @@ public static class TechnicEndpoints
     private static async Task<IResult> SearchAsync(string term, string? serverUrl, TechnicClient technic,
         HttpClient http)
     {
-        var technicApi = ResolveApi(technic, serverUrl, out var hookError);
-        if (hookError is not null)
-        {
-            return hookError;
-        }
+        var technicApi = ResolveApi(technic, serverUrl);
 
         TechnicSearchResponse response;
         try

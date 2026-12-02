@@ -4,7 +4,10 @@
 // The flint.json store: one TypedJsonFile per config root, load-or-default with
 // the record-merge fold (absent members take the record property defaults), atomic writes,
 // and an immediate save on every mutation (the C++ INI settings object saved per Set; the
-// /settings PUT path relies on that).
+// /settings PUT path relies on that). Writes validate the candidate against the
+// configuration rules before anything is touched (a write that introduces a violation is
+// refused with ValidationFailedException); loads and reloads keep a rule-breaking snapshot
+// and log one warning (docs/VALIDATION.md section 1).
 //
 // <see cref="Current"/> is the RESOLVED fold (defaults ← user layer; the typed instance
 // layer joins the stack as the instance layer). Storing the resolved shape keeps flint.json
@@ -26,6 +29,8 @@ using System.Security;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using FlintLauncher.Core.IO;
+using FlintLauncher.Core.Validation;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Primitives;
 using TruePath;
@@ -37,17 +42,25 @@ public sealed class FlintConfigStore : IOptionsFactory<FlintConfigFile>, IOption
     private readonly Lock _lock = new();
     private readonly TypedJsonFile<FlintConfigFile> _file;
     private readonly JsonTypeInfo<FlintConfigFile> _typeInfo;
+    private readonly FlintValidation _validation;
+    private readonly ILogger<FlintConfigStore> _logger;
     private CancellationTokenSource _changeSource = new();
     private byte[]? _observedPayload;
 
     /// <summary>Build (and load) the store for one flint.json. A missing file yields the
     /// record defaults; the payload is folded over a fresh default before it becomes
-    /// <see cref="Current"/>.</summary>
-    public FlintConfigStore(AbsolutePath filePath, JsonTypeInfo<FlintConfigFile> typeInfo)
+    /// <see cref="Current"/>. A loaded snapshot that breaks a rule is kept, and the load
+    /// logs one warning (docs/VALIDATION.md section 1: writes refuse, loads keep).</summary>
+    public FlintConfigStore(AbsolutePath filePath, JsonTypeInfo<FlintConfigFile> typeInfo,
+        FlintValidation validation, ILogger<FlintConfigStore> logger)
     {
         _file = new TypedJsonFile<FlintConfigFile>(filePath, typeInfo);
         _typeInfo = typeInfo;
-        Current = Load();
+        _validation = validation;
+        _logger = logger;
+        var resolved = Load();
+        WarnWhenViolating(resolved);
+        Current = resolved;
         Monitor = new OptionsMonitor<FlintConfigFile>(this, [this], new OptionsCache<FlintConfigFile>());
     }
 
@@ -77,14 +90,27 @@ public sealed class FlintConfigStore : IOptionsFactory<FlintConfigFile>, IOption
     /// RetrieveValue path). Unknown keys yield null.</summary>
     public object? Get(string key) => FlintConfigKeys.Resolve(key)?.Get(Current);
 
+    /// <summary>The rule check a legacy import runs before it commits: the outcome the
+    /// store's own refusal is computed from, for a candidate snapshot.</summary>
+    internal ValidationOutcome Validate(FlintConfigFile snapshot) => _validation.Validate(snapshot);
+
     /// <summary>Apply <paramref name="mutate"/> to the resolved snapshot and persist
-    /// immediately (atomic temp+rename). Serialized internally; the change faces hear the
+    /// immediately (atomic temp+rename). A write that introduces a rule violation is
+    /// refused before anything is swapped or persisted: the exception carries the failures
+    /// the write introduces, and the snapshot, the file and the change faces keep their
+    /// previous state (docs/VALIDATION.md section 1). A violation the loaded snapshot
+    /// already carried stays advisory — the store stays writable, so the violation can
+    /// also be repaired through it. Serialized internally; the change faces hear the
     /// replaced snapshot before this returns.</summary>
+    /// <exception cref="ValidationFailedException">The write introduces a rule violation;
+    /// nothing was written.</exception>
     public void Update(Func<FlintConfigFile, FlintConfigFile> mutate)
     {
         lock (_lock)
         {
-            Current = mutate(Current);
+            var candidate = mutate(Current);
+            ThrowIfIntroducesViolations(candidate);
+            Current = candidate;
             Exception? persistFailure = null;
             try
             {
@@ -190,6 +216,9 @@ public sealed class FlintConfigStore : IOptionsFactory<FlintConfigFile>, IOption
                 return false;
             }
 
+            // an adopted snapshot that breaks a rule stays adopted — a reload violation is
+            // a warning, never a refusal (docs/VALIDATION.md section 1)
+            WarnWhenViolating(resolved);
             Current = resolved;
             RaiseChanged();
             return true;
@@ -237,6 +266,39 @@ public sealed class FlintConfigStore : IOptionsFactory<FlintConfigFile>, IOption
     /// <summary>Load from disk (the merge + atomic-swap path the ctor runs).</summary>
     private FlintConfigFile Load() =>
         _file.LoadOrDefault(CurrentDefault, FlintConfigFold.MergeOverDefault);
+
+    /// <summary>The refusal check of every write: the candidate is validated against the
+    /// rules, and the failures the current snapshot does not already carry are the write's
+    /// own — they refuse it. A violation inherited from the loaded payload is not the
+    /// write's doing: refusing it would lock the store (every later candidate carries the
+    /// same violation) against the write's design in docs/VALIDATION.md section 1, where
+    /// kept loads stay usable and repairable.</summary>
+    /// <exception cref="ValidationFailedException">Carries only the failures the write
+    /// introduces.</exception>
+    private void ThrowIfIntroducesViolations(FlintConfigFile candidate)
+    {
+        var introduced = _validation.Validate(candidate).Failures
+            .Except(_validation.Validate(Current).Failures)
+            .ToArray();
+        if (introduced.Length > 0)
+        {
+            throw new ValidationFailedException(introduced);
+        }
+    }
+
+    /// <summary>One warning for a loaded snapshot that breaks a rule — the data stays (the
+    /// load face of docs/VALIDATION.md section 1).</summary>
+    private void WarnWhenViolating(FlintConfigFile resolved)
+    {
+        var outcome = _validation.Validate(resolved);
+        if (!outcome.Succeeded)
+        {
+            _logger.LogWarning(
+                "flint.json breaks {Count} configuration rule(s), the values stay: {Failures}",
+                outcome.Failures.Count,
+                string.Join("; ", outcome.Failures.Select(static f => $"{f.Member}: {f.Message}")));
+        }
+    }
 
     // called under the lock: the spent token's callbacks (the monitor's eviction and its
     // listeners) run right here, so notifications arrive in commit order

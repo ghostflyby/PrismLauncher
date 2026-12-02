@@ -22,6 +22,7 @@ using FlintLauncher.Core.Net;
 using FlintLauncher.Core.Secrets;
 using FlintLauncher.Core.Skins;
 using FlintLauncher.Core.State;
+using FlintLauncher.Core.Validation;
 using FlintLauncher.ExternalApi.AtLauncher;
 using FlintLauncher.ExternalApi.Flame;
 using FlintLauncher.ExternalApi.Ftb;
@@ -95,7 +96,10 @@ public static class WebHostBuilder
                 $"Flint: the logs directory '{paths.LogsDir.Value}' is unusable — console-only logging");
         }
 
-        builder.Services.ConfigureHttpJsonOptions(options => { options.SerializerOptions.TypeInfoResolverChain.Insert(0, FlintJsonContext.Default); });
+        // the validation pipeline and its error-envelope face (docs/VALIDATION.md section
+        // 5.2): the two AddValidation() registrations, the ApiErrorService, and the HTTP
+        // JSON options (the resolver chain plus section 5.1's declaration-strict options)
+        builder.Services.AddApiValidation();
 
         // machine-readable API surface: source-generated under Native AOT, served
         // unauthenticated next to /healthz as a discovery-plane artifact
@@ -117,21 +121,20 @@ public static class WebHostBuilder
         // The singletons a C++ Application object would own, built once against the resolved
         // roots. The order IS the dependency graph: platform clients over the shared
         // transport → the watch tenancy and its lock → secrets → state → the migration
-        // decision store → config → dir settings → cache ledger → instances → icons/skins →
-        // accounts. NOTHING here migrates: every migration (the flint-legacy remount, the
-        // INI config projection, the instance.cfg conversion) is a user-triggered operation
-        // behind the migration endpoints — the host boots on whatever layout it finds.
+        // decision store → the cache ledger → accounts. The container-service-backed roots
+        // (config → dir settings → instances → icons/skins — they take FlintValidation and
+        // the loggers, which exist only through the container's options pipeline) register
+        // as factories and resolve after Build(); the assembly statements then run on the
+        // resolved instances, in the same order as before (docs/VALIDATION.md section 4.4).
+        // NOTHING here migrates: every migration (the flint-legacy remount, the INI config
+        // projection, the instance.cfg conversion) is a user-triggered operation behind the
+        // migration endpoints — the host boots on whatever layout it finds.
         InstanceMutationLock instanceLock;
         DirectorySpace watchSpace;
         ISecretStore secrets;
         LauncherStateStore state;
         MigrationDecisionStore migrationDecisions;
-        FlintConfigStore config;
-        ConfiguredDirs dirs;
         HttpMetaCache metaCache;
-        InstanceList instances;
-        IconPool icons;
-        SkinsLibrary skins;
         AccountList accounts;
         ModrinthClient modrinthClient;
         FlameClient flameClient;
@@ -182,62 +185,14 @@ public static class WebHostBuilder
             migrationDecisions = new MigrationDecisionStore(
                 paths.MigrationDir, FlintJsonContext.Default.MigrationDecisionRecord);
 
-            // flint.json is the authoritative user layer; a legacy INI chain lands on it
-            // through the manual migration (FlintMigration), never at startup
-            config = new FlintConfigStore(paths.ConfigFile, FlintJsonContext.Default.FlintConfigFile);
-            dirs = new ConfiguredDirs(paths, config.Monitor);
-
-            // the standard base table, registered exactly once before any use, then the
-            // ledger Load(): the persisted index restores, so existing entries do not
-            // re-download on every run
+            // the standard base table, registered exactly once before any use; the ledger
+            // Load() runs with the other assembly statements after Build — the persisted
+            // index restores, so existing entries do not re-download on every run
             metaCache = HttpMetaCache.ForRoots(paths, http);
-            metaCache.Load();
 
-            // instance discovery over <data>/instances; the typed environment carries the
-            // user flint.json layer, and discovered instances also carry the cache, the
-            // state store and the launch-pipeline stamp
-            var instanceDirs = MaterializedDirectory.Ensure(paths.InstancesDir)!;
-            instances = new InstanceList(
-                [instanceDirs],
-                new InstanceEnvironment(
-                    config.Monitor, FlintJsonContext.Default.InstanceConfigFile,
-                    FlintJsonContext.Default.InstanceStateFile),
-                paths.GroupsFile,
-                [paths.InstgroupsFile, instanceDirs.Path / "instgroups.json"],
-                storeRoot: paths.StoreRoot,
-                metaCache: metaCache,
-                launcherState: state);
-            instances.LoadList();
-            // external changes to the instance roots reload the list (coalesced, serialized
-            // through the instance lock) instead of waiting for a caller
-            instances.AttachWatcher(watchSpace);
-            // the same tenancy for flint.json: an external edit reloads the user layer (the
-            // store's own writes resolve to the current snapshot and fire nothing)
-            config.AttachWatcher(watchSpace);
-
-            // icon library and local skin library over their dir-kind settings
-            icons = new IconPool(MaterializedDirectory.Ensure(dirs.IconsDir)!);
-            skins = new SkinsLibrary(MaterializedDirectory.Ensure(dirs.SkinsDir)!);
-            icons.AttachWatcher(watchSpace);
-            skins.AttachWatcher(watchSpace);
-            // a rename/move of a watched root re-points the dir-kind models
-            watchSpace.TenantMoved += (oldDir, newDir) =>
-            {
-                if (oldDir == icons.IconsDir)
-                {
-                    icons.SetIconsDir(newDir);
-                }
-
-                if (oldDir == skins.SkinsDir)
-                {
-                    skins.SetSkinsDir(newDir);
-                }
-            };
-
-            // accounts: <data>/accounts.json, autosaved on every change
+            // accounts: <data>/accounts.json; the file path and the load run with the other
+            // assembly statements after Build (construction is container-independent)
             accounts = new AccountList();
-            accounts.SetListFilePath(paths.AccountsFile, enableAutosave: true);
-            accounts.LoadList();
         }
         catch (Exception e)
         {
@@ -266,25 +221,52 @@ public static class WebHostBuilder
         builder.Services.AddSingleton(primaryHandler);
         builder.Services.AddSingleton(retryHandler);
         builder.Services.AddSingleton(http);
-        builder.Services.AddSingleton(config);
+        // the container-service-backed roots (docs/VALIDATION.md section 4.4): factories
+        // that resolve FlintValidation and the loggers from sp — those exist only through
+        // the container's options pipeline, so the singletons cannot be built before Build()
+        builder.Services.AddSingleton(sp => new FlintConfigStore(paths.ConfigFile,
+            FlintJsonContext.Default.FlintConfigFile,
+            sp.GetRequiredService<FlintValidation>(),
+            sp.GetRequiredService<ILoggerFactory>().CreateLogger<FlintConfigStore>()));
         // the Options faces over the same store: the closed registrations win over the
         // host's open-generic ones, so IOptions/IOptionsSnapshot/IOptionsMonitor of the user
         // layer all hand the store's record (no binder, no Activator) and follow its changes
-        builder.Services.AddSingleton<IOptionsFactory<FlintConfigFile>>(config);
-        builder.Services.AddSingleton<IOptionsChangeTokenSource<FlintConfigFile>>(config);
-        builder.Services.AddSingleton(config.Monitor);
-        builder.Services.AddSingleton(dirs);
+        builder.Services.AddSingleton<IOptionsFactory<FlintConfigFile>>(sp => sp.GetRequiredService<FlintConfigStore>());
+        builder.Services.AddSingleton<IOptionsChangeTokenSource<FlintConfigFile>>(sp => sp.GetRequiredService<FlintConfigStore>());
+        builder.Services.AddSingleton(sp => sp.GetRequiredService<FlintConfigStore>().Monitor);
+        builder.Services.AddSingleton(sp => new ConfiguredDirs(paths, sp.GetRequiredService<FlintConfigStore>().Monitor));
         builder.Services.AddSingleton(state);
         builder.Services.AddSingleton(secrets);
         builder.Services.AddSingleton(migrationDecisions);
         builder.Services.AddSingleton(metaCache);
-        builder.Services.AddSingleton(instances);
+        // instance discovery over <data>/instances; the typed environment carries the user
+        // flint.json layer, the validation engine and the loggers the instance-side stores
+        // take, and discovered instances also carry the cache, the state store and the
+        // launch-pipeline stamp
+        builder.Services.AddSingleton(sp =>
+        {
+            var instanceDirs = MaterializedDirectory.Ensure(paths.InstancesDir)!;
+            return new InstanceList(
+                [instanceDirs],
+                new InstanceEnvironment(
+                    sp.GetRequiredService<IOptionsMonitor<FlintConfigFile>>(),
+                    FlintJsonContext.Default.InstanceConfigFile,
+                    FlintJsonContext.Default.InstanceStateFile,
+                    sp.GetRequiredService<FlintValidation>(),
+                    sp.GetRequiredService<ILoggerFactory>()),
+                paths.GroupsFile,
+                [paths.InstgroupsFile, instanceDirs.Path / "instgroups.json"],
+                storeRoot: paths.StoreRoot,
+                metaCache: sp.GetRequiredService<HttpMetaCache>(),
+                launcherState: sp.GetRequiredService<LauncherStateStore>());
+        });
         builder.Services.AddSingleton(instanceLock);
         // the watch tenancy itself: embedding hosts and tests reconcile it synchronously
         // (Pulse) instead of waiting on watcher timing
         builder.Services.AddSingleton(watchSpace);
-        builder.Services.AddSingleton(icons);
-        builder.Services.AddSingleton(skins);
+        // icon library and local skin library over their dir-kind settings
+        builder.Services.AddSingleton(sp => new IconPool(MaterializedDirectory.Ensure(sp.GetRequiredService<ConfiguredDirs>().IconsDir)!));
+        builder.Services.AddSingleton(sp => new SkinsLibrary(MaterializedDirectory.Ensure(sp.GetRequiredService<ConfiguredDirs>().SkinsDir)!));
         builder.Services.AddSingleton(accounts);
         builder.Services.AddSingleton(modrinthClient);
         builder.Services.AddSingleton(flameClient);
@@ -307,20 +289,93 @@ public static class WebHostBuilder
         builder.Services.AddHostedService<AccountRefreshService>();
 
         // the launch pipeline's composition point (the C++ APPLICATION singleton's launch
-        // half): the globals assembled above, the logger factory from the app services (it
-        // only exists after Build — hence the factory). The launch endpoints inject it.
+        // half): the globals registered above, the logger factory and the config/dirs faces
+        // from the app services (they only exist after Build — hence the factory). The
+        // launch endpoints inject it.
         builder.Services.AddSingleton(sp => new LaunchFactory(
             paths, sp.GetRequiredService<ILoggerFactory>(), http,
             // the C++ LaunchTask always parses log4j XML events out of the game output
             // (LaunchTask::parseXmlLogs); the port keeps it behind an opt-in gate for
             // pure-core consumers and this host turns it on
             new LaunchOptions(XmlLogParsing: true),
-            config: config.Monitor,
-            dirs: dirs,
+            config: sp.GetRequiredService<FlintConfigStore>().Monitor,
+            dirs: sp.GetRequiredService<ConfiguredDirs>(),
             auth: authOptions));
 
         var app = builder.Build();
         var loggerFactory = app.Services.GetRequiredService<ILoggerFactory>();
+
+        // the assembly statements the pre-Build phase could not run: the container-backed
+        // singletons only exist after Build, so their resolution and the load/watch wiring
+        // run here, in the order it ran before (docs/VALIDATION.md section 4.4) — inside
+        // the block that logs and rethrows an assembly failure (fail-fast startup and the
+        // startup failure log stay)
+        FlintConfigStore config;
+        ConfiguredDirs dirs;
+        InstanceList instances;
+        IconPool icons;
+        SkinsLibrary skins;
+        try
+        {
+            // resolution runs the factories in the dependency order: config → dir settings
+            // → instances (their environment rides the store's monitor) → icons/skins
+            config = app.Services.GetRequiredService<FlintConfigStore>();
+            dirs = app.Services.GetRequiredService<ConfiguredDirs>();
+            instances = app.Services.GetRequiredService<InstanceList>();
+            icons = app.Services.GetRequiredService<IconPool>();
+            skins = app.Services.GetRequiredService<SkinsLibrary>();
+
+            // the ledger Load(): the persisted index restores, so existing entries do not
+            // re-download on every run
+            metaCache.Load();
+
+            instances.LoadList();
+            // external changes to the instance roots reload the list (coalesced, serialized
+            // through the instance lock) instead of waiting for a caller
+            instances.AttachWatcher(watchSpace);
+            // the same tenancy for flint.json: an external edit reloads the user layer (the
+            // store's own writes resolve to the current snapshot and fire nothing)
+            config.AttachWatcher(watchSpace);
+
+            icons.AttachWatcher(watchSpace);
+            skins.AttachWatcher(watchSpace);
+            // a rename/move of a watched root re-points the dir-kind models
+            watchSpace.TenantMoved += (oldDir, newDir) =>
+            {
+                if (oldDir == icons.IconsDir)
+                {
+                    icons.SetIconsDir(newDir);
+                }
+
+                if (oldDir == skins.SkinsDir)
+                {
+                    skins.SetSkinsDir(newDir);
+                }
+            };
+
+            // accounts: <data>/accounts.json, autosaved on every change
+            accounts.SetListFilePath(paths.AccountsFile, enableAutosave: true);
+            accounts.LoadList();
+        }
+        catch (Exception e)
+        {
+            // the file sink exists since before the assembly — the failure is diagnosable, not
+            // unwritten; in the degraded (console-only) mode the same line goes to stderr.
+            // Either way: fail-fast as before (no silent degradation, no half-booted host)
+            if (fileLogger is { } sink)
+            {
+                sink.CreateLogger(LogCategories.Startup).LogError(e,
+                    "runtime assembly failed — the process cannot start");
+                sink.Dispose();
+            }
+            else
+            {
+                Console.Error.WriteLine(
+                    "Flint: runtime assembly failed — the process cannot start: " + e.Message);
+            }
+
+            throw;
+        }
 
         // proxy / NumberOfManualRetries / RequestTimeout / UserAgentOverride reach the
         // shared Http stack now, and again on every committed change of the user layer (a
@@ -409,6 +464,11 @@ public static class WebHostBuilder
             }
         });
 
+        // the token gate inside the request log and the error middleware, so a 401 keeps
+        // its log line and lands in the envelope on an unhandled fault too; ahead of the
+        // endpoints so an unauthenticated request is 401 before any rule runs
+        app.UseApiAuth(apiAuth);
+
         app.MapOpenApi();
 
         app.MapGet("/healthz", () => Results.Ok(new HealthResponse("ok")))
@@ -416,7 +476,6 @@ public static class WebHostBuilder
             .Produces<HealthResponse>();
 
         var api = app.MapGroup("/api/v1");
-        api.AddApiAuth(apiAuth);
         api.MapGet("/info", (FlintConfig activeConfig) => new InfoResponse(
                 activeConfig.LauncherDisplayName,
                 activeConfig.PrintableVersionString(),

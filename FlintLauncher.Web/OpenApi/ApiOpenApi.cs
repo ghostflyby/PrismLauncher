@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // SPDX-FileCopyrightText: 2026 FlintLauncher Contributors
 //
-// OpenAPI document shaping for the /api/v1 surface: security schemes, the blanket error
-// responses every endpoint can produce through ApiJson, and small endpoint markers for the
-// handful of shapes Minimal API cannot infer (SSE streams, plain-text bodies, multipart
-// form uploads).
+// OpenAPI document shaping for the /api/v1 surface: security schemes, the shared error
+// responses every endpoint can produce (the 400 being the validation envelope with its
+// errors member), and small endpoint markers for the handful of shapes Minimal API cannot
+// infer (SSE streams, plain-text bodies, multipart form uploads).
 
 using Microsoft.AspNetCore.OpenApi;
 using Microsoft.OpenApi;
@@ -27,7 +27,7 @@ internal sealed record FormUploadMarker(string Description);
 internal static class ApiOpenApi
 {
     /// <summary>The error shape every /api/v1 endpoint can return (ApiJson helpers + the
-    /// auth filter), inlined by hand — the envelope never appears as endpoint response
+    /// auth middleware), inlined by hand — the envelope never appears as endpoint response
     /// metadata, so the generator would not emit a schema for it.</summary>
     internal static OpenApiSchema ErrorEnvelopeSchema() => new()
     {
@@ -41,6 +41,16 @@ internal static class ApiOpenApi
                 {
                     ["code"] = new OpenApiSchema { Type = JsonSchemaType.String },
                     ["message"] = new OpenApiSchema { Type = JsonSchemaType.String },
+                    ["errors"] = new OpenApiSchema
+                    {
+                        Type = JsonSchemaType.Object,
+                        Description = "The invalid_request failures keyed by camelCase member path.",
+                        AdditionalProperties = new OpenApiSchema
+                        {
+                            Type = JsonSchemaType.Array,
+                            Items = new OpenApiSchema { Type = JsonSchemaType.String },
+                        },
+                    },
                 },
             },
         },
@@ -96,7 +106,9 @@ internal static class ApiOpenApi
                 operation.Responses.TryAdd("401", ErrorResponse("unauthorized"));
             }
 
-            operation.Responses.TryAdd("400", ErrorResponse("invalid_request"));
+            // the 400 replaces (not adds to) whatever the generator inferred: it is the
+            // validation envelope, so its entry documents the errors member
+            operation.Responses["400"] = ErrorResponse("invalid_request");
             operation.Responses.TryAdd("404", ErrorResponse("not_found"));
             operation.Responses.TryAdd("409", ErrorResponse("conflict"));
 

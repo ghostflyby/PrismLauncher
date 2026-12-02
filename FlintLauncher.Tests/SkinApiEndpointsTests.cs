@@ -17,9 +17,14 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using FlintLauncher.Core.Auth;
+using FlintLauncher.Core.Validation;
 using FlintLauncher.ExternalApi.Mojang;
 using FlintLauncher.Web;
+using FlintLauncher.Web.Models;
+using FlintLauncher.Web.Services;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace FlintLauncher.Tests;
@@ -244,20 +249,43 @@ public class SkinApiEndpointsTests : IDisposable
     }
 
     [Fact]
+    public async Task Put_Skin_Matches_The_Model_Trimmed_And_Case_Insensitively()
+    {
+        await using var host = await SeededHost();
+
+        using var form = Multipart(("model", " SLIM "));
+        var fileContent = new ByteArrayContent([1, 2, 3]);
+        fileContent.Headers.ContentType = new MediaTypeHeaderValue("image/png");
+        form.Add(fileContent, "file", "skin.png");
+
+        var response = await host.Client.PutAsync($"/api/v1/accounts/{ProfileId}/skin", form);
+        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+
+        var recorded = _server.Request("POST", "/minecraft/profile/skins");
+        Assert.NotNull(recorded);
+        var boundary = MultipartAssertions.BoundaryFromContentType(recorded.Headers["Content-Type"]);
+        var parts = MultipartAssertions.SplitParts(Encoding.Latin1.GetBytes(recorded.Body), boundary);
+        Assert.Equal("slim", Encoding.UTF8.GetString(MultipartAssertions.Field(parts, "variant")!));
+    }
+
+    [Fact]
     public async Task Put_Skin_Validation_Errors()
     {
         await using var host = await SeededHost();
 
-        // missing file part
+        // missing file part: the rule failure under the file member of the invalid_request
+        // envelope
         using (var noFile = Multipart(("model", "classic")))
         {
             var missing = await host.Client.PutAsync($"/api/v1/accounts/{ProfileId}/skin", noFile);
             Assert.Equal(HttpStatusCode.BadRequest, missing.StatusCode);
-            Assert.Equal("invalid_body", JsonDocument.Parse(await missing.Content.ReadAsStringAsync())
-                .RootElement.GetProperty("error").GetProperty("code").GetString());
+            var missingBody = JsonDocument.Parse(await missing.Content.ReadAsStringAsync()).RootElement;
+            Assert.Equal("invalid_request", missingBody.GetProperty("error").GetProperty("code").GetString());
+            Assert.NotEmpty(missingBody.GetProperty("error").GetProperty("errors")
+                .GetProperty("file").EnumerateArray());
         }
 
-        // unknown model
+        // unknown model: the failure under the model member
         using (var badModel = Multipart(("model", "round")))
         {
             var fileContent = new ByteArrayContent([1, 2, 3]);
@@ -265,8 +293,22 @@ public class SkinApiEndpointsTests : IDisposable
             badModel.Add(fileContent, "file", "skin.png");
             var invalid = await host.Client.PutAsync($"/api/v1/accounts/{ProfileId}/skin", badModel);
             Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
-            Assert.Equal("invalid_model", JsonDocument.Parse(await invalid.Content.ReadAsStringAsync())
-                .RootElement.GetProperty("error").GetProperty("code").GetString());
+            var invalidBody = JsonDocument.Parse(await invalid.Content.ReadAsStringAsync()).RootElement;
+            Assert.Equal("invalid_request", invalidBody.GetProperty("error").GetProperty("code").GetString());
+            Assert.NotEmpty(invalidBody.GetProperty("error").GetProperty("errors")
+                .GetProperty("model").EnumerateArray());
+        }
+
+        // a zero-length file part is no file either
+        using (var emptyFile = new MultipartFormDataContent())
+        {
+            emptyFile.Add(new ByteArrayContent([]), "file", "skin.png");
+            var empty = await host.Client.PutAsync($"/api/v1/accounts/{ProfileId}/skin", emptyFile);
+            Assert.Equal(HttpStatusCode.BadRequest, empty.StatusCode);
+            var emptyBody = JsonDocument.Parse(await empty.Content.ReadAsStringAsync()).RootElement;
+            Assert.Equal("invalid_request", emptyBody.GetProperty("error").GetProperty("code").GetString());
+            Assert.NotEmpty(emptyBody.GetProperty("error").GetProperty("errors")
+                .GetProperty("file").EnumerateArray());
         }
 
         // unknown account wins over the body validation
@@ -344,8 +386,26 @@ public class SkinApiEndpointsTests : IDisposable
 
         var response = await host.Client.PutAsync($"/api/v1/accounts/{ProfileId}/cape", form);
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-        Assert.Equal("invalid_body", JsonDocument.Parse(await response.Content.ReadAsStringAsync())
-            .RootElement.GetProperty("error").GetProperty("code").GetString());
+        var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
+        Assert.Equal("invalid_request", body.GetProperty("error").GetProperty("code").GetString());
+        Assert.NotEmpty(body.GetProperty("error").GetProperty("errors")
+            .GetProperty("capeId").EnumerateArray());
+        Assert.Null(_server.Request("PUT", "/minecraft/profile/capes/active"));
+    }
+
+    [Fact]
+    public async Task Put_Cape_Blank_Id_Is_Rejected()
+    {
+        await using var host = await SeededHost();
+
+        // a blank capeId is the removal's shape, never a valid equip body
+        using var blank = Multipart(("capeId", "   "));
+        var response = await host.Client.PutAsync($"/api/v1/accounts/{ProfileId}/cape", blank);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
+        Assert.Equal("invalid_request", body.GetProperty("error").GetProperty("code").GetString());
+        Assert.NotEmpty(body.GetProperty("error").GetProperty("errors")
+            .GetProperty("capeId").EnumerateArray());
         Assert.Null(_server.Request("PUT", "/minecraft/profile/capes/active"));
     }
 
@@ -378,5 +438,82 @@ public class SkinApiEndpointsTests : IDisposable
         using var form = Multipart(("capeId", "x"));
         Assert.Equal(HttpStatusCode.NotFound,
             (await host.Client.PutAsync("/api/v1/accounts/ghost/cape", form)).StatusCode);
+    }
+}
+
+// ------------------------------------------------------------------------- request rules
+
+/// <summary>The no-host rule tests of the form-derived skin request records (docs/VALIDATION.md
+/// section 8): the rules the endpoints surface as invalid_request envelopes, run straight
+/// through the container's <see cref="FlintValidation"/>.</summary>
+public class SkinRequestRuleTests
+{
+    private readonly FlintValidation _validation;
+
+    public SkinRequestRuleTests()
+    {
+        var services = new ServiceCollection();
+        services.AddApiValidation();
+        _validation = services.BuildServiceProvider().GetRequiredService<FlintValidation>();
+    }
+
+    /// <summary>A skin image part with content, the shape an accepted upload carries.</summary>
+    private static IFormFile SkinFile() =>
+        new FormFile(new MemoryStream([1, 2, 3]), 0, 3, "file", "skin.png");
+
+    [Fact]
+    public void SkinUpload_Fails_On_A_File_Part_Without_Content()
+    {
+        var missing = _validation.Validate(new SkinUploadRequest(null, "classic"));
+        Assert.False(missing.Succeeded);
+        Assert.Equal(["file"], missing.Failures.Select(static failure => failure.Member).Order().ToArray());
+
+        var empty = _validation.Validate(new SkinUploadRequest(
+            new FormFile(new MemoryStream([]), 0, 0, "file", "skin.png"), "classic"));
+        Assert.False(empty.Succeeded);
+        Assert.Equal(["file"], empty.Failures.Select(static failure => failure.Member).Order().ToArray());
+    }
+
+    [Fact]
+    public void SkinUpload_Fails_On_A_Model_Outside_The_Classic_Slim_Pair()
+    {
+        var outcome = _validation.Validate(new SkinUploadRequest(SkinFile(), "round"));
+        Assert.False(outcome.Succeeded);
+        Assert.Equal(["model"], outcome.Failures.Select(static failure => failure.Member).Order().ToArray());
+    }
+
+    [Fact]
+    public void SkinUpload_Fails_On_Both_Members_When_Both_Break_Their_Rules()
+    {
+        var outcome = _validation.Validate(new SkinUploadRequest(null, "round"));
+        Assert.False(outcome.Succeeded);
+        Assert.Equal(["file", "model"], outcome.Failures.Select(static failure => failure.Member).Order().ToArray());
+    }
+
+    [Fact]
+    public void SkinUpload_Accepts_A_Real_File_And_The_Model_Pair_Trimmed_And_Case_Insensitively()
+    {
+        Assert.True(_validation.Validate(new SkinUploadRequest(SkinFile())).Succeeded);
+        Assert.True(_validation.Validate(new SkinUploadRequest(SkinFile(), "")).Succeeded);
+        Assert.True(_validation.Validate(new SkinUploadRequest(SkinFile(), "classic")).Succeeded);
+        Assert.True(_validation.Validate(new SkinUploadRequest(SkinFile(), " SLIM ")).Succeeded);
+    }
+
+    [Fact]
+    public void CapeChange_Fails_On_A_Blank_Cape_Id()
+    {
+        foreach (var capeId in new[] { "", "   " })
+        {
+            var outcome = _validation.Validate(new CapeChangeRequest(capeId));
+            Assert.False(outcome.Succeeded);
+            Assert.Equal(["capeId"], outcome.Failures.Select(static failure => failure.Member).Order().ToArray());
+        }
+    }
+
+    [Fact]
+    public void CapeChange_Accepts_The_Id_Of_The_Cape_To_Equip()
+    {
+        Assert.True(_validation.Validate(new CapeChangeRequest("1234-abcd")).Succeeded);
+        Assert.True(_validation.Validate(new CapeChangeRequest(" 1234-abcd ")).Succeeded);
     }
 }
