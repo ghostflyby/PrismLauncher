@@ -38,36 +38,33 @@ public static partial class OneSixVersionFormat
 {
     /// <summary>The probe read over a JsonObject: shape failures keep the "{what}: Error
     /// parsing JSON: ..." wrapper family.</summary>
-    private static T Probe<T>(JsonNode node, string what, JsonTypeInfo<T> typeInfo) where T : class
+    private static T Probe<T>(JsonNode node, string what, JsonTypeInfo<T> typeInfo)
     {
-        T? dto;
         try
         {
-            dto = node.Deserialize(typeInfo);
+            return node.Deserialize(typeInfo) ?? throw new JsonException(what + ": Error parsing JSON: document is null");
         }
         catch (JsonException e)
         {
             throw new JsonException(what + ": Error parsing JSON: " + e.Message);
         }
-
-        return dto ?? throw new JsonException(what + ": Error parsing JSON: document is null");
     }
 
     public static Library LibraryFromJson(ProblemContainer problems, JsonObject libObj, string filename)
     {
-        var dto = Probe(libObj, filename, VersionFormatJsonContext.Default.LibraryJson);
+        var dto = Probe(libObj, filename, VersionFormatJsonContext.Default.LibraryWire);
         return MapLib(dto, problems, filename);
     }
 
     /// <summary>The OneSix library mapping: the Mojang half plus the MMC extension keys.</summary>
-    private static Library MapLib(LibraryJson dto, ProblemContainer problems, string filename)
+    private static Library MapLib(LibraryWire dto, ProblemContainer problems, string filename)
     {
         var outLib = VersionFormatMapper.MapLibrary(dto, problems, filename);
         VersionFormatMapper.MapMmcLibrary(dto, outLib);
         return outLib;
     }
 
-    internal static LibraryOutJson LibraryToJson(Library library)
+    internal static LibraryWire LibraryToJson(Library library)
     {
         var wire = MojangVersionFormat.LibraryToJson(library);
         if (library.AbsoluteUrl is { Length: > 0 } || library.Hint is { Length: > 0 } ||
@@ -92,7 +89,11 @@ public static partial class OneSixVersionFormat
     {
         var outInfo = new VersionFile();
 
-        var dto = Probe(root, filename, VersionFormatJsonContext.Default.VersionFileJson);
+        var wire = Probe(root, filename, VersionFormatJsonContext.Default.VersionFileJson);
+        if (wire is not OneSixVersionJson dto)
+        {
+            throw new JsonException(filename + " does not contain a recognizable version of the metadata format.");
+        }
 
         var formatVersion = MetaJsonFormat.ParseFormatVersion(dto.FormatVersion, false);
         switch (formatVersion)
@@ -412,7 +413,7 @@ public static partial class OneSixVersionFormat
         return LibraryFromJson(problems, libObj, filename);
     }
 
-    internal static LibraryOutJson JarModToJson(Library jarmod)
+    internal static LibraryWire JarModToJson(Library jarmod)
     {
         return LibraryToJson(jarmod);
     }
@@ -422,7 +423,7 @@ public static partial class OneSixVersionFormat
         return LibraryFromJson(problems, libObj, filename);
     }
 
-    internal static LibraryOutJson ModToJson(Library jarmod)
+    internal static LibraryWire ModToJson(Library jarmod)
     {
         return LibraryToJson(jarmod);
     }

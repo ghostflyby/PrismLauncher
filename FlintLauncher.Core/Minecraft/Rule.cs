@@ -23,9 +23,6 @@
 // Port of launcher/minecraft/Rule.{h,cpp} (allow/disallow rules with an optional OS
 // condition; the OS check delegates to RuntimeContext::classifierMatches).
 
-using System.Text.Json;
-using System.Text.Json.Nodes;
-
 namespace FlintLauncher.Core.Minecraft;
 
 public class Rule
@@ -50,23 +47,7 @@ public class Rule
 
     private Os? _os;
 
-    public static Rule FromJson(JsonObject obj)
-    {
-        RuleJson? dto;
-        try
-        {
-            dto = obj.Deserialize(VersionFormatJsonContext.Default.RuleJson);
-        }
-        catch (JsonException e)
-        {
-            throw new JsonException("Rule: Error parsing JSON: " + e.Message);
-        }
-
-        return VersionFormatMapper.MapRule(
-            dto ?? throw new JsonException("Rule: Error parsing JSON: document is null"));
-    }
-
-    /// <summary>The typed-probe seam (RuleJson arrives from the version format readers).</summary>
+    /// <summary>The typed-probe seam (RuleWire arrives from the version format readers).</summary>
     internal static Rule FromWire(Action action, string? osName, string osVersion)
     {
         var result = new Rule { _action = action };
@@ -84,28 +65,20 @@ public class Rule
 
     /// <summary>The typed write wire (the former ToJson node): the action string — a Defer
     /// rule writes nothing — and the os object when present.</summary>
-    internal RuleOutJson ToWire()
+    internal RuleWire ToWire()
     {
-        RuleOsOutJson? osWire = null;
+        RuleOsWire? osWire = null;
         if (_os is { } ruleOs)
         {
-            osWire = new RuleOsOutJson
-            {
-                Name = ruleOs.Name,
-                Version = ruleOs.Version.Length != 0 ? ruleOs.Version : null,
-            };
+            osWire = new RuleOsWire(ruleOs.Name, ruleOs.Version.Length != 0 ? ruleOs.Version : null);
         }
 
-        return new RuleOutJson
+        return new RuleWire(_action switch
         {
-            Action = _action switch
-            {
-                Action.Allow => "allow",
-                Action.Disallow => "disallow",
-                _ => null,
-            },
-            Os = osWire,
-        };
+            Action.Allow => "allow",
+            Action.Disallow => "disallow",
+            _ => null,
+        }, osWire);
     }
 
     public Action Apply(RuntimeContext runtimeContext)

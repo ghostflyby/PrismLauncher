@@ -78,6 +78,16 @@ public class MojangVersionFormatTests
         Assert.Equal("test.json" + expectedSuffix, e.Message);
     }
 
+    [Fact]
+    public void VersionFileFromJson_Rejects_OneSixDocuments()
+    {
+        // the union dispatches on the member sets: a patch (formatVersion + uid, no id)
+        // does not classify as the vanilla case
+        var e = Assert.Throws<JsonException>(() => MojangVersionFormat.VersionFileFromJson(
+            ParseNode("""{"formatVersion": 1, "uid": "org.lwjgl3", "version": "3.2.2"}"""), "t.json"));
+        Assert.Equal("t.json is not a vanilla version document.", e.Message);
+    }
+
     // --------------------------------------------------- version file read behavior
 
     [Fact]
@@ -133,7 +143,7 @@ public class MojangVersionFormatTests
     [Fact]
     public void ReadVersionProperties_MinimumLauncherVersionAboveSupported_Warns()
     {
-        var root = ParseNode("""{"minimumLauncherVersion": 99}""");
+        var root = ParseNode("""{"id": "1.0", "minimumLauncherVersion": 99}""");
         var vfile = new VersionFile();
         MojangVersionFormat.ReadVersionProperties(root, vfile);
 
@@ -147,14 +157,14 @@ public class MojangVersionFormatTests
     {
         // the typed readers fail the whole document on malformed or missing required
         // members, wrapped in the "{what}: Error parsing JSON: ..." family
-        Assert.StartsWith("version file: Error parsing JSON: ", ReadError("""{"assetIndex": 3}"""));
-        Assert.StartsWith("version file: Error parsing JSON: ", ReadError("""{"downloads": {"client": {"url": "u"}}}"""));
-        Assert.StartsWith("version file: Error parsing JSON: ", ReadError("""{"downloads": {"client": {"sha1": "s", "size": 1.5, "url": "u"}}}"""));
-        Assert.StartsWith("version file: Error parsing JSON: ", ReadError("""{"downloads": {"client": 3}}"""));
-        Assert.StartsWith("version file: Error parsing JSON: ", ReadError("""{"minimumLauncherVersion": 1.5}"""));
+        Assert.StartsWith("version file: Error parsing JSON: ", ReadError("""{"id": "1.0", "assetIndex": 3}"""));
+        Assert.StartsWith("version file: Error parsing JSON: ", ReadError("""{"id": "1.0", "downloads": {"client": {"url": "u"}}}"""));
+        Assert.StartsWith("version file: Error parsing JSON: ", ReadError("""{"id": "1.0", "downloads": {"client": {"sha1": "s", "size": 1.5, "url": "u"}}}"""));
+        Assert.StartsWith("version file: Error parsing JSON: ", ReadError("""{"id": "1.0", "downloads": {"client": 3}}"""));
+        Assert.StartsWith("version file: Error parsing JSON: ", ReadError("""{"id": "1.0", "minimumLauncherVersion": 1.5}"""));
         Assert.StartsWith("version file: Error parsing JSON: ", ReadError("""{"id": 3}"""));
-        Assert.StartsWith("version file: Error parsing JSON: ", ReadError("""{"compatibleJavaMajors": 8}"""));
-        Assert.StartsWith("version file: Error parsing JSON: ", ReadError("""{"compatibleJavaMajors": ["8"]}"""));
+        Assert.StartsWith("version file: Error parsing JSON: ", ReadError("""{"id": "1.0", "compatibleJavaMajors": 8}"""));
+        Assert.StartsWith("version file: Error parsing JSON: ", ReadError("""{"id": "1.0", "compatibleJavaMajors": ["8"]}"""));
     }
 
     private static string ReadError(string json)

@@ -49,6 +49,7 @@ public sealed class FlintConfig
 
     /// <summary>Build-time git metadata; null when the build embedded none.</summary>
     public string? GitCommit { get; init; }
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("ReSharper", "UnusedAutoPropertyAccessor.Global")]
     public string? GitTag { get; init; }
     public string? GitRefspec { get; init; }
 
@@ -91,6 +92,7 @@ public sealed class FlintConfig
     // IMPORTANT: the CurseForge API key in the upstream CMakeLists is issued specifically to
     // Prism Launcher and must NOT be reused by derivative works (see upstream CMakeLists.txt
     // comment). Flint ships without one; users set their own key via the FlameKeyOverride setting.
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("ReSharper", "UnusedAutoPropertyAccessor.Global")]
     public string? FlameApiKey { get; init; }
 
     // ---- Mod platforms ----------------------------------------------------------

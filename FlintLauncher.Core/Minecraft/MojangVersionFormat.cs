@@ -43,68 +43,63 @@ public static class MojangVersionFormat
 
     /// <summary>The probe read over a node: shape failures keep the "{what}: Error parsing
     /// JSON: ..." wrapper family of the former RequireDocument reads.</summary>
-    private static T Probe<T>(JsonNode node, string what, JsonTypeInfo<T> typeInfo) where T : class
+    private static T Probe<T>(JsonNode node, string what, JsonTypeInfo<T> typeInfo)
     {
-        T? dto;
         try
         {
-            dto = node.Deserialize(typeInfo);
+            return node.Deserialize(typeInfo) ?? throw new JsonException(what + ": Error parsing JSON: document is null");
         }
         catch (JsonException e)
         {
             throw new JsonException(what + ": Error parsing JSON: " + e.Message);
         }
-
-        return dto ?? throw new JsonException(what + ": Error parsing JSON: document is null");
     }
 
     // ------------------------------------------------------------------ download info
 
     public static MojangDownloadInfo DownloadInfoFromJson(JsonNode obj) =>
-        VersionFormatMapper.MapDownloadInfo(Probe(obj, "download info", VersionFormatJsonContext.Default.MojangDownloadInfoJson));
+        VersionFormatMapper.MapDownloadInfo(Probe(obj, "download info", VersionFormatJsonContext.Default.DownloadInfoWire));
 
     public static MojangAssetIndexInfo AssetIndexFromJson(JsonNode obj) =>
-        VersionFormatMapper.MapAssetIndex(Probe(obj, "asset index", VersionFormatJsonContext.Default.MojangAssetIndexJson));
+        VersionFormatMapper.MapAssetIndex(Probe(obj, "asset index", VersionFormatJsonContext.Default.AssetIndexWire));
 
     public static MojangLibraryDownloadInfo LibDownloadInfoFromJson(JsonNode libObj) =>
         VersionFormatMapper.MapLibDownloads(
-            Probe(libObj, "library downloads", VersionFormatJsonContext.Default.MojangLibraryDownloadsJson));
+            Probe(libObj, "library downloads", VersionFormatJsonContext.Default.LibDownloadsWire));
 
     // ------------------------------------------------------------------ write side
     //
-    // The write side maps the domain objects onto the *OutJson records (the typed wire) and
-    // serializes them through the shared context — the member conditions of the former
+    // The write side maps the domain objects onto the wire records (shared with the read)
+    // and serializes them through the shared context — the member conditions of the former
     // node writes become null members (WhenWritingNull skips them).
 
-    internal static DownloadInfoOutJson DownloadInfoToJson(MojangDownloadInfo info)
+    internal static DownloadInfoWire DownloadInfoToJson(MojangDownloadInfo info)
     {
-        return new DownloadInfoOutJson
+        return new DownloadInfoWire
         {
             Path = info.Path,
-            Sha1 = info.Sha1,
+            Sha1 = info.Sha1 ?? "",
             Size = info.Size,
             Url = info.Url,
         };
     }
 
-    internal static LibDownloadsOutJson LibDownloadInfoToJson(MojangLibraryDownloadInfo libinfo)
+    internal static LibDownloadsWire LibDownloadInfoToJson(MojangLibraryDownloadInfo libinfo)
     {
         var classifiers = libinfo.Classifiers.Count != 0
             ? libinfo.Classifiers.ToDictionary(pair => pair.Key, pair => DownloadInfoToJson(pair.Value))
             : null;
-        return new LibDownloadsOutJson
-        {
-            Artifact = libinfo.Artifact is { } artifact ? DownloadInfoToJson(artifact) : null,
-            Classifiers = classifiers,
-        };
+        return new LibDownloadsWire(
+            libinfo.Artifact is { } artifact ? DownloadInfoToJson(artifact) : null,
+            classifiers);
     }
 
-    internal static AssetIndexOutJson AssetIndexToJson(MojangAssetIndexInfo info)
+    internal static AssetIndexWire AssetIndexToJson(MojangAssetIndexInfo info)
     {
-        return new AssetIndexOutJson
+        return new AssetIndexWire
         {
             Path = info.Path,
-            Sha1 = info.Sha1,
+            Sha1 = info.Sha1 ?? "",
             Size = info.Size,
             Url = info.Url,
             TotalSize = info.TotalSize,
@@ -116,7 +111,7 @@ public static class MojangVersionFormat
 
     /// <summary>does not include libraries</summary>
     public static void ReadVersionProperties(JsonNode inObj, VersionFile outInfo) =>
-        VersionFormatMapper.MapVersionProperties(Probe(inObj, "version file", VersionFormatJsonContext.Default.VersionFileJson), outInfo);
+        VersionFormatMapper.MapVersionProperties(Probe(inObj, "version file", VersionFormatJsonContext.Default.MojangVersionJson), outInfo);
 
     public static VersionFile VersionFileFromJson(JsonNode? root, string filename)
     {
@@ -139,7 +134,12 @@ public static class MojangVersionFormat
     /// </summary>
     public static VersionFile VersionFileFromJsonObject(JsonObject root, string filename)
     {
-        var dto = Probe(root, filename, VersionFormatJsonContext.Default.VersionFileJson);
+        var wire = Probe(root, filename, VersionFormatJsonContext.Default.VersionFileJson);
+        if (wire is not MojangVersionJson dto)
+        {
+            throw new JsonException(filename + " is not a vanilla version document.");
+        }
+
         var outInfo = new VersionFile();
 
         VersionFormatMapper.MapVersionProperties(dto, outInfo);
@@ -205,11 +205,11 @@ public static class MojangVersionFormat
 
     public static Library LibraryFromJson(ProblemContainer problems, JsonNode libObj, string filename) =>
         VersionFormatMapper.MapLibrary(
-            Probe(libObj, filename, VersionFormatJsonContext.Default.LibraryJson), problems, filename);
+            Probe(libObj, filename, VersionFormatJsonContext.Default.LibraryWire), problems, filename);
 
-    internal static LibraryOutJson LibraryToJson(Library library)
+    internal static LibraryWire LibraryToJson(Library library)
     {
-        return new LibraryOutJson
+        return new LibraryWire
         {
             Name = library.Name.Serialize(),
             Url = library.RepositoryUrl is { Length: > 0 } repositoryUrl ? repositoryUrl : null,
@@ -225,5 +225,5 @@ public static class MojangVersionFormat
     }
 
     /// <summary>The C++ Rule::ToJson shape as the typed wire.</summary>
-    internal static RuleOutJson RuleToJson(Rule rule) => rule.ToWire();
+    internal static RuleWire RuleToJson(Rule rule) => rule.ToWire();
 }

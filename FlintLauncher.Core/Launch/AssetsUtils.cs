@@ -101,9 +101,6 @@ public sealed class AssetObject
 /// <summary>Port of AssetsIndex.</summary>
 public sealed class AssetsIndex
 {
-    /// <summary>the assets id the index document was loaded for.</summary>
-    public required string Id { get; set; }
-
     /// <summary>the object entries; a null entry is a JSON null in the index document.</summary>
     public SortedDictionary<string, AssetObject?> Objects { get; } = new(StringComparer.Ordinal);
 
@@ -151,7 +148,7 @@ public static class AssetsUtils
             return null;
         }
 
-        var index = new AssetsIndex { Id = assetsId };
+        var index = new AssetsIndex();
 
         if (document.Virtual is { } virtualFlag)
         {
