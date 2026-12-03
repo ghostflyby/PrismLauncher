@@ -57,12 +57,12 @@ public class ApiErrorServiceTests : IDisposable
     {
         // the exact problem shape the validation filter and the JSON binding failure produce
         var (response, body) = await WriteAsync(new HttpValidationProblemDetails(
-            new Dictionary<string, string[]>
-            {
-                ["$.name"] = ["The JSON value could not be converted to System.String."],
-                ["Server.Port"] = ["The field Port must be between 0 and 65535."],
-                ["Items[0].Kind"] = ["The field Kind must be one of: 'Release', 'Beta'."],
-            })
+                new Dictionary<string, string[]>
+                {
+                    ["$.name"] = ["The JSON value could not be converted to System.String."],
+                    ["Server.Port"] = ["The field Port must be between 0 and 65535."],
+                    ["Items[0].Kind"] = ["The field Kind must be one of: 'Release', 'Beta'."],
+                })
         { Status = StatusCodes.Status400BadRequest });
 
         Assert.Equal(400, response.StatusCode);
@@ -152,7 +152,7 @@ public class ApiErrorServiceTests : IDisposable
         {
             HttpContext = context,
             ProblemDetails = new HttpValidationProblemDetails(
-                new Dictionary<string, string[]> { ["name"] = ["fail"] })
+                    new Dictionary<string, string[]> { ["name"] = ["fail"] })
             { Status = StatusCodes.Status400BadRequest },
         });
 
@@ -188,16 +188,16 @@ public class ApiErrorServiceTests : IDisposable
         // record the endpoints take proves the two registrations cover them all
         var validation = _provider.GetRequiredService<FlintValidation>();
 
-        Assert.True(validation.Validate(new VanillaCreateRequest("x", "1.21.4", null, null)).Succeeded);
+        Assert.True(validation.Validate(new VanillaCreateRequest("x", "1.21.4")).Succeeded);
         Assert.True(validation.Validate(new ImportRequest("https://example.com/pack.mrpack")).Succeeded);
-        Assert.True(validation.Validate(new PatchInstanceRequest(null, null, null, null)).Succeeded);
+        Assert.True(validation.Validate(new PatchInstanceRequest()).Succeeded);
         Assert.True(validation.Validate(new SettingsPutRequest(
             JsonDocument.Parse("""{"notes":"typed"}""").RootElement.Clone())).Succeeded);
         Assert.True(validation.Validate(new LaunchRequest()).Succeeded);
         Assert.True(validation.Validate(new LaunchJoinServer("addr")).Succeeded);
         Assert.True(validation.Validate(new OfflineAccountRequest("n")).Succeeded);
-        Assert.True(validation.Validate(new ModsUpdateRequest(null)).Succeeded);
-        Assert.True(validation.Validate(new ModInstallSelection("modrinth", "p", null)).Succeeded);
+        Assert.True(validation.Validate(new ModsUpdateRequest()).Succeeded);
+        Assert.True(validation.Validate(new ModInstallSelection("modrinth", "p")).Succeeded);
         Assert.True(validation.Validate(new CopyInstanceRequest("n")).Succeeded);
         Assert.True(validation.Validate(new WorldRenameRequest("n")).Succeeded);
         Assert.True(validation.Validate(new WorldCopyRequest("n")).Succeeded);
@@ -205,8 +205,8 @@ public class ApiErrorServiceTests : IDisposable
         Assert.True(validation.Validate(new ScreenshotUploadRequest(["a.png"])).Succeeded);
         Assert.True(validation.Validate(new GameOptionsPutRequest(
             [new GameOptionView("difficulty", "hard")])).Succeeded);
-        Assert.True(validation.Validate(new ComponentPatchRequest("1.21.4", null)).Succeeded);
-        Assert.True(validation.Validate(new ComponentInstallRequest("u", null, null)).Succeeded);
+        Assert.True(validation.Validate(new ComponentPatchRequest("1.21.4")).Succeeded);
+        Assert.True(validation.Validate(new ComponentInstallRequest("u")).Succeeded);
         Assert.True(validation.Validate(new ComponentMoveRequest(1)).Succeeded);
         Assert.True(validation.Validate(new ExportRequest("modrinth")).Succeeded);
         Assert.True(validation.Validate(new GlobalSettingsPutRequest("launcher",

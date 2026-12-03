@@ -159,11 +159,11 @@ public sealed class ComponentRequestRulesTests : IDisposable
     [Fact]
     public void A_Patch_Body_Must_Set_Version_Or_Important_And_Never_An_Empty_Version()
     {
-        Assert.True(Validation.Validate(new ComponentPatchRequest("1.21.4", null)).Succeeded);
+        Assert.True(Validation.Validate(new ComponentPatchRequest("1.21.4")).Succeeded);
         Assert.True(Validation.Validate(new ComponentPatchRequest(null, true)).Succeeded);
         Assert.True(Validation.Validate(new ComponentPatchRequest("1.21.4", false)).Succeeded);
 
-        var empty = Validation.Validate(new ComponentPatchRequest(null, null));
+        var empty = Validation.Validate(new ComponentPatchRequest());
         Assert.False(empty.Succeeded);
         Assert.Equal(["important", "version"],
             empty.Failures.Select(static failure => failure.Member).Order());
@@ -177,7 +177,7 @@ public sealed class ComponentRequestRulesTests : IDisposable
     public void An_Install_Uid_Must_Not_Be_Blank_And_A_Version_Never_Empty()
     {
         Assert.True(Validation.Validate(new ComponentInstallRequest("org.some.mod")).Succeeded);
-        Assert.True(Validation.Validate(new ComponentInstallRequest("org.some.mod", "1.0.0", null)).Succeeded);
+        Assert.True(Validation.Validate(new ComponentInstallRequest("org.some.mod", "1.0.0")).Succeeded);
 
         foreach (var uid in new[] { "   ", "" })
         {

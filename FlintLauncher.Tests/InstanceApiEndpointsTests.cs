@@ -36,15 +36,15 @@ public class InstanceApiRequestRuleTests : IDisposable
     [Fact]
     public void Vanilla_Name_And_McVersion_Must_Not_Be_Blank()
     {
-        Assert.True(Validation.Validate(new VanillaCreateRequest("New Instance", "1.20.1", null, null))
+        Assert.True(Validation.Validate(new VanillaCreateRequest("New Instance", "1.20.1"))
             .Succeeded);
 
-        var name = Validation.Validate(new VanillaCreateRequest("   ", "1.20.1", null, null));
+        var name = Validation.Validate(new VanillaCreateRequest("   ", "1.20.1"));
         Assert.False(name.Succeeded);
         Assert.Equal(["name"], name.Failures.Select(static f => f.Member));
         Assert.Contains("must not be blank", Assert.Single(name.Failures).Message);
 
-        var mcVersion = Validation.Validate(new VanillaCreateRequest("New Instance", " ", null, null));
+        var mcVersion = Validation.Validate(new VanillaCreateRequest("New Instance", " "));
         Assert.False(mcVersion.Succeeded);
         Assert.Equal(["mcVersion"], mcVersion.Failures.Select(static f => f.Member));
     }

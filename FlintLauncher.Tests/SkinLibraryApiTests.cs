@@ -284,7 +284,7 @@ public sealed class SkinApplyRequestRulesTests : IDisposable
     public void The_Model_Override_Is_The_Classic_Slim_Pair()
     {
         // empty counts as unset; matching is trimmed and case-insensitive
-        Assert.True(Validation.Validate(new SkinApplyRequest("p", null)).Succeeded);
+        Assert.True(Validation.Validate(new SkinApplyRequest("p")).Succeeded);
         Assert.True(Validation.Validate(new SkinApplyRequest("p", "")).Succeeded);
         Assert.True(Validation.Validate(new SkinApplyRequest("p", " SLIM ")).Succeeded);
         Assert.True(Validation.Validate(new SkinApplyRequest("p", "Classic")).Succeeded);

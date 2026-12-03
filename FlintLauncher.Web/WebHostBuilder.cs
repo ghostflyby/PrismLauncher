@@ -311,8 +311,6 @@ public static class WebHostBuilder
         // the block that logs and rethrows an assembly failure (fail-fast startup and the
         // startup failure log stay)
         FlintConfigStore config;
-        ConfiguredDirs dirs;
-        InstanceList instances;
         IconPool icons;
         SkinsLibrary skins;
         try
@@ -320,8 +318,8 @@ public static class WebHostBuilder
             // resolution runs the factories in the dependency order: config → dir settings
             // → instances (their environment rides the store's monitor) → icons/skins
             config = app.Services.GetRequiredService<FlintConfigStore>();
-            dirs = app.Services.GetRequiredService<ConfiguredDirs>();
-            instances = app.Services.GetRequiredService<InstanceList>();
+            app.Services.GetRequiredService<ConfiguredDirs>();
+            var instances = app.Services.GetRequiredService<InstanceList>();
             icons = app.Services.GetRequiredService<IconPool>();
             skins = app.Services.GetRequiredService<SkinsLibrary>();
 
