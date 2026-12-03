@@ -1018,7 +1018,8 @@ public sealed record PrismImportRequest(
 
 /// <summary>GET /migration/prism/plan's mode query parameter: one of 'cow', 'move', 'copy'
 /// (default 'cow'). A query value binds no converter, so it stays a string: its rule
-/// asserts the parse the handler then runs, matched like the POST body's mode.</summary>
+/// asserts the parse the handler then runs, matched like the POST body's mode, and an empty
+/// query value takes the default where the body's enum refuses an empty string.</summary>
 public sealed record PrismPlanQuery(
     [property: OneOf("cow", "move", "copy", IgnoreCase = true, Trim = true, AllowEmpty = true)]
     string Mode = "cow");

@@ -4,7 +4,8 @@
 // Tests: the enum-typed request members of docs/VALIDATION.md section 5.4 — a member bound
 // through CamelCaseEnumConverter reads its wire name trimmed and case-insensitively, an
 // integer, an integer string, an empty string or a name outside the enum is a binding
-// failure keyed by the member, and the wire enums map onto their domain counterparts.
+// failure keyed by the member, the wire enums map onto their domain counterparts, and the
+// hand-written wire spellings agree with the converter.
 
 using System.Text.Json;
 using FlintLauncher.Core.Instances;
@@ -12,26 +13,34 @@ using FlintLauncher.Core.IO;
 using FlintLauncher.Core.ModPlatform;
 using FlintLauncher.Core.ModPlatform.Helpers;
 using FlintLauncher.Core.Skins;
-using FlintLauncher.Web;
 using FlintLauncher.Web.Endpoints;
 using FlintLauncher.Web.Models;
 using FlintLauncher.Web.Services;
+using Microsoft.AspNetCore.Http.Json;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Xunit;
 
 namespace FlintLauncher.Tests;
 
-public sealed class WireEnumBindingTests
+public sealed class WireEnumBindingTests : IDisposable
 {
-    // the HTTP JSON options' contract without a host: the generated context of the Web
-    // assembly resolves the records, under the camelCase naming policy of the HTTP defaults
-    // and the two declaration-strict switches (ApiErrorService.AddApiValidation)
-    private static readonly JsonSerializerOptions Options = new()
+    private readonly ServiceProvider _provider;
+
+    public WireEnumBindingTests()
     {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        TypeInfoResolverChain = { FlintJsonContext.Default },
-        RespectNullableAnnotations = true,
-        RespectRequiredConstructorParameters = true,
-    };
+        var services = new ServiceCollection();
+        services.AddApiValidation();
+        _provider = services.BuildServiceProvider();
+    }
+
+    public void Dispose() => _provider.Dispose();
+
+    // the HTTP JSON options exactly as the API registers them, without a host: the Web
+    // assembly's generated context resolves the records, and the declaration-strict
+    // switches are on (ApiErrorService.AddApiValidation)
+    private JsonSerializerOptions Options =>
+        _provider.GetRequiredService<IOptions<JsonOptions>>().Value.SerializerOptions;
 
     [Fact]
     public void Enum_Members_Read_Their_Wire_Names_Trimmed_And_Case_Insensitively()
@@ -103,11 +112,27 @@ public sealed class WireEnumBindingTests
 
         // every settings page group has a key table, and the table names no other group
         Assert.Equal(Enum.GetValues<SettingsGroup>().Order(), SettingsAndIconsEndpoints.Groups.Keys.Order());
-        Assert.Equal("proxy", SettingsGroup.Proxy.WireName());
+    }
+
+    [Fact]
+    public void The_Hand_Written_Wire_Spellings_Are_The_Converter_s()
+    {
+        // the settings view keys its groups by hand, and the task views spell the provider
+        // by hand: both must write what the converter writes
+        foreach (var group in Enum.GetValues<SettingsGroup>())
+        {
+            Assert.Equal(group.WireName(), Written(group).GetString());
+        }
+
+        foreach (var provider in Enum.GetValues<ResourceProvider>())
+        {
+            Assert.Equal(ModPlatformTasks.ProviderKey(provider), Written(provider).GetString());
+        }
     }
 
     // every shape an enum member refuses: a name outside the enum, an integer, an integer
-    // string, an empty string, a JSON null on a non-nullable member — keyed by JSON path
+    // string, an empty string, a JSON null on a non-nullable member, a required member
+    // that is absent — keyed by JSON path
     private static readonly (Type Type, string Json, string Path)[] RefusedCases =
     [
         (typeof(LaunchRequest), """{"mode":"survival"}""", "$.mode"),
@@ -116,25 +141,32 @@ public sealed class WireEnumBindingTests
         (typeof(LaunchRequest), """{"mode":""}""", "$.mode"),
         (typeof(LaunchRequest), """{"mode":null}""", "$.mode"),
         (typeof(ModInstallSelection), """{"provider":"ftb","projectId":"p"}""", "$.provider"),
+        (typeof(ModInstallSelection), """{"provider":null,"projectId":"p"}""", "$.provider"),
+        (typeof(ModInstallSelection), """{"projectId":"p"}""", "$"),
         (typeof(ModsUpdateRequest), """{"releaseTypes":["gamma"]}""", "$.releaseTypes[0]"),
         (typeof(ModsUpdateRequest), """{"releaseTypes":["release",2]}""", "$.releaseTypes[1]"),
         (typeof(ExportRequest), """{"format":"curseforge"}""", "$.format"),
+        (typeof(ExportRequest), """{"format":null}""", "$.format"),
+        (typeof(ExportRequest), "{}", "$"),
         (typeof(ExportRequest), """{"format":"modlist","format2":"yaml"}""", "$.format2"),
         (typeof(ExportRequest), """{"format":"modlist","format2":""}""", "$.format2"),
         (typeof(GlobalSettingsPutRequest), """{"group":"not-a-group","values":{}}""", "$.group"),
+        (typeof(GlobalSettingsPutRequest), """{"group":null,"values":{}}""", "$.group"),
+        (typeof(GlobalSettingsPutRequest), """{"values":{}}""", "$"),
         (typeof(SkinApplyRequest), """{"profileId":"p","model":"wide"}""", "$.model"),
         (typeof(SkinApplyRequest), """{"profileId":"p","model":""}""", "$.model"),
         (typeof(PrismImportRequest), """{"source":"/x","dryRun":false,"mode":"zip"}""", "$.mode"),
         (typeof(PrismImportRequest), """{"source":"/x","dryRun":false,"mode":1}""", "$.mode"),
+        (typeof(PrismImportRequest), """{"source":"/x","dryRun":false,"mode":""}""", "$.mode"),
     ];
 
-    private static T Read<T>(string json) => JsonSerializer.Deserialize<T>(json, Options)!;
+    private T Read<T>(string json) => JsonSerializer.Deserialize<T>(json, Options)!;
 
-    private static JsonElement Written<T>(T value) =>
+    private JsonElement Written<T>(T value) =>
         JsonDocument.Parse(JsonSerializer.Serialize(value, Options)).RootElement;
 
     /// <summary>The binding failure of a body, or null when it bound.</summary>
-    private static JsonException? Bind(Type type, string json)
+    private JsonException? Bind(Type type, string json)
     {
         try
         {
@@ -155,7 +187,7 @@ public sealed class WireEnumOpenApiTests
     public async Task The_OpenAPI_Document_Lists_The_Accepted_Names_Of_Every_Enum_Member()
     {
         // the enum is the contract a client reads: the schema of each typed member names
-        // its accepted spellings, and a default is one of them
+        // its accepted spellings, and a defaulted member's default is one of them
         await using var host = await FlintApiHost.StartAsync();
         var schemas = JsonDocument.Parse(
                 await (await host.GetAsync("/openapi/v1.json")).Content.ReadAsStringAsync())

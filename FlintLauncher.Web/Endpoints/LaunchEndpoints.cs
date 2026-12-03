@@ -26,10 +26,6 @@ public static class LaunchEndpoints
             [FromServices] LaunchFactory factory,
             [FromServices] FlintTaskRegistry registry) =>
         {
-            // the mode is the enum the body bound: outside its range the request was
-            // already refused as a binding failure
-            var mode = request.Mode;
-
             // direct join target (LaunchController.setTargetToJoin): bypasses the instance
             // JoinServerOnLaunch setting
             MinecraftTarget? targetToJoin = null;
@@ -88,7 +84,7 @@ public static class LaunchEndpoints
                 // diagnostics logger are the factory's injected globals (C++
                 // APPLICATION->settings()/logger), AutoProceed=false — the client drives the
                 // ReadyForLaunch gate through POST /tasks/{id}/proceed
-                var controller = factory.CreateController(instance, mode,
+                var controller = factory.CreateController(instance, request.Mode,
                     request.OfflineName ?? "", account, () => accounts, autoProceed: false,
                     targetToJoin);
 

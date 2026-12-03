@@ -42,8 +42,8 @@ using FlintLauncher.Core.Minecraft;
 
 namespace FlintLauncher.Core.ModPlatform;
 
-/// <summary>Port of ModPlatform::ResourceProvider. On the wire it is its camelCase name
-/// ("modrinth"/"flame"), never a number.</summary>
+/// <summary>Port of ModPlatform::ResourceProvider. Serialized as JSON it is its camelCase
+/// name ("modrinth"/"flame"), never a number.</summary>
 [JsonConverter(typeof(CamelCaseEnumConverter<ResourceProvider>))]
 public enum ResourceProvider : byte
 {

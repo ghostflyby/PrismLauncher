@@ -136,14 +136,9 @@ public static class SkinLibraryEndpoints
             }
 
             var account = accounts[index];
-            var variant = request.Model switch
-            {
-                // the account upload spelling of the model override; an omitted one is the
-                // stored variant
-                SkinModelKind.Classic => "classic",
-                SkinModelKind.Slim => "slim",
-                _ => skin.Model == SkinModelKind.Slim ? "slim" : "classic",
-            };
+            // the account upload spelling of the model override, or of the stored variant
+            // when it is omitted
+            var variant = (request.Model ?? skin.Model) == SkinModelKind.Slim ? "slim" : "classic";
             var upload = SkinUpload.Make(account.AccessToken() ?? "", texture, variant, auth, http);
             try
             {

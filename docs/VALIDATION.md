@@ -18,8 +18,8 @@
   for a rule that spans members, for the shape of a dynamic body, and for a domain rule no
   attribute expresses. Member rules are reported first: a record's `IValidatableObject`
   rules are evaluated only once every member rule passed.
-- **A closed set on the wire is an enum.** A JSON body member whose values are a fixed
-  vocabulary is an enum bound through `JsonStringEnumConverter<TEnum>`: the type is the
+- **A closed set of names on the wire is an enum.** A JSON body member whose values are a
+  fixed vocabulary is an enum bound through `JsonStringEnumConverter<TEnum>`: the type is the
   rule, a value outside it is a binding failure, and no rule is declared for it. A
   configuration record keeps such a member a string — a value outside the set is a kept
   violation, and an enum could neither load it nor write the user's own value back.
@@ -80,7 +80,8 @@ to a Flint API request: there a wrong type is a binding failure.
 At a request boundary a string input is placed by channel:
 
 - **Route and query parameters** bind to the domain type. Minimal APIs bind a type that
-  offers `TryParse`, and a failed parse is a binding failure.
+  offers `TryParse`, and a failed parse is a binding failure. An enum-like parameter stays
+  a ruled string (section 5.4).
 - **JSON body members** are the domain type when a converter exists (`AbsolutePathJsonConverter`
   is the precedent; an enum goes through `CamelCaseEnumConverter<TEnum>`); otherwise the
   member stays a string and carries a rule asserting that it parses, so the handler's
@@ -134,9 +135,11 @@ time, not at build time.
   integer strings; an empty string is refused on every setting. A member named by
   `JsonStringEnumMemberNameAttribute` is matched by case as well, and `EnumMemberAttribute`
   is not read.
-- The binding failure of an element in a bare-array body is keyed by its JSON path from the
-  document root (`$[0].provider`): the body has no member name to key by, where a rule on the
-  same element keys it by the parameter (`selections[0].projectId`).
+- The binding failure of an element is keyed by its JSON path. In a bare-array body that
+  path starts at the document root (`$[0].provider`), since the body has no member name to
+  key by, where a rule on the same element keys it by the parameter
+  (`selections[0].projectId`); an element of an object's list is keyed by its path as well
+  (`releaseTypes[0]`), where a rule on the list keyed the list.
 
 ## 4. Core
 
@@ -250,13 +253,15 @@ HTTP JSON options. A request record is then read by its declaration.
 |---|---|---|
 | `string Name` (no default) | binding failure | binding failure |
 | `required string Name` | binding failure | binding failure |
+| `ExportFormat Format` (no default) | binding failure | binding failure |
 | `LaunchMode Mode = LaunchMode.Normal` | `default` | binding failure |
 | `string? Group = null` | `default` | accepted |
 | `SkinModelKind? Model = null` | `default` | accepted |
 
-Every optional member carries a default. An enum member with a natural default is
-non-nullable and takes that default; one that may be unset is a nullable enum. A name
-outside the enum is a binding failure on both (section 3), so neither carries a rule.
+Every optional member carries a default. An enum member is declared like a string one:
+mandatory without a default, non-nullable with a default where it has a natural one, and
+nullable where it may be unset. A name outside the enum is a binding failure on each
+(section 3), so none carries a rule.
 
 This is a tightening of the request contract, accepted deliberately: a member that is
 mandatory by its declaration is now refused when absent, where it used to arrive as `null`.
@@ -287,7 +292,8 @@ after the response records are audited for non-nullable members that can be `nul
   member — an absent required member of the body object — keys the document root (`$`).
 - A binding failure carries the converter's message, which names the type and the JSON path
   and not the accepted values. The accepted names of an enum member are in the served
-  OpenAPI document: the schema of the member's enum lists them and its default.
+  OpenAPI document: the member's schema references its enum's schema, which lists the names
+  — and `null` for a nullable member — and the default of a defaulted member.
 - `ApiJson` gains an overload that takes the failures, for a handler that caught
   `ValidationFailedException`.
 - `ApiOpenApi` replaces its blanket `400` entry instead of adding one, and documents `errors`
@@ -310,17 +316,19 @@ after the response records are audited for non-nullable members that can be `nul
   download-server override and a Technic pack or Solder URL accept `http` and `https` only,
   are trimmed, and declare a blank value unset, as the handlers that build the clients read
   them.
-- A JSON body member whose values are a closed set is an enum bound through
+- A JSON body member whose values are a closed set of names is an enum bound through
   `CamelCaseEnumConverter<TEnum>` (section 4.1): the domain enum where its names are the wire
   names (`LaunchMode`, `ResourceProvider`, `SkinModelKind`), otherwise a wire enum that maps
   onto its domain counterpart (`ExportFormat`, `ModListRendering` without the core format's
   Custom, `ReleaseChannel` without Unknown, `ImportMethod` whose `cow` is the migration's
-  spelling of copy-on-write, `SettingsGroup`). The converter keeps the matching every one of
-  these members had — trimmed and case-insensitive — and drops the rule; what it does not
-  keep is an empty string meaning unset, which is now a binding failure where a member used
-  to accept one (the import mode, the skin model). A value the handler used to ignore is
-  refused too: a mod-list rendering is refused on every export leg, not ruled on the modlist
-  leg only.
+  spelling of copy-on-write, `SettingsGroup`). The converter reads every name trimmed and
+  case-insensitively — the matching these members had, except the release channels, which it
+  trims as well where their rule did not — and drops the rule. What it does not keep is an
+  empty string meaning unset, which is now a binding failure where a member used to accept
+  one (the import mode, the skin model). A name outside the enum is refused whatever the
+  handler would have done with it: a mod-list rendering outside the enum is refused on every
+  export leg, where its rule looked on the modlist leg only; a valid one is still accepted
+  and ignored off that leg.
 - Dynamic-shape bodies (`JsonElement` members such as `overrides` and `values`) validate their
   shape in `IValidatableObject`; a value of the wrong type inside them is refused by the
   handler as the `invalid_request` envelope, never coerced to a default (section 2.2). The
@@ -354,7 +362,9 @@ after the response records are audited for non-nullable members that can be `nul
   record with the same conventions. An enum-like parameter stays a string and its
   `OneOfAttribute` asserts the parse the handler then runs, like a body string (section 2.2):
   a query value meets no JSON converter, and binding the enum would answer an unknown name
-  with the bare 400 of a binding failure instead of the envelope (section 3). The
+  with the bare 400 of a binding failure instead of the envelope (section 3). The pair is
+  not symmetric on one point: an empty query value takes the parameter's default, where the
+  body's enum refuses an empty string (section 3). The
   multipart-form model field (`SkinUploadRequest`) stays a string for the same reason.
 
 ### 5.5 What stays in the handler
@@ -404,7 +414,7 @@ conversion is reported as failed.
   wire enums mapped onto their domain counterparts, and the settings group table holding
   exactly the enum's members.
 - Each declaration shape of section 5.1 has a test for an absent member and for JSON `null`.
-- The served OpenAPI document lists the accepted names of every enum-typed member, with a
-  default that is one of them.
+- The served OpenAPI document lists the accepted names of every enum-typed member, and the
+  default of a defaulted one is one of them.
 - Every global settings key declares a kind (its default is never `null`), so the settings
   PUT refuses no writable key.

@@ -93,6 +93,18 @@ public sealed class ExportApiEndpointsTests
     }
 
     [Fact]
+    public async Task A_Known_Format2_Is_Accepted_And_Ignored_Off_The_Modlist_Leg()
+    {
+        // only the modlist leg reads the rendering: a valid one binds on any other leg and
+        // changes nothing there
+        await using var host = await FlintApiHost.StartAsync();
+        var id = await CreateVanillaInstanceAsync(host, "Export Off Leg Valid");
+
+        await AcceptedTaskAsync(await host.PostAsync(
+            $"/api/v1/instances/{Uri.EscapeDataString(id)}/export", new { format = "flame", format2 = "html" }));
+    }
+
+    [Fact]
     public async Task An_Omitted_Format2_Renders_The_Modlist_In_The_Html_Default()
     {
         await using var host = await FlintApiHost.StartAsync();

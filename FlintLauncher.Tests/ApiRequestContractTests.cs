@@ -155,7 +155,9 @@ public class ApiRequestContractTests
         type.GetProperty("EqualityContract", BindingFlags.NonPublic | BindingFlags.Instance)?
             .PropertyType == typeof(Type);
 
-    // ------------------------------------------- section 5.1: the four declaration shapes
+    // ---------------------------------------- section 5.1: the string declaration shapes
+    // (the enum rows, including a required enum member, are held host-free by
+    // WireEnumBindingTests)
 
     [Fact]
     public async Task Shape_Member_Without_Default_Absent_Is_A_Binding_Failure()
@@ -207,8 +209,9 @@ public class ApiRequestContractTests
     {
         await using var host = await FlintApiHost.StartAsync();
 
-        // mode defaults to "normal": the binding passes and the handler runs (the ghost
-        // instance is only unreachable after the contract check, hence a 404, not a 400)
+        // mode defaults to LaunchMode.Normal: the binding passes and the handler runs (the
+        // ghost instance is only unreachable after the contract check, hence a 404, not a
+        // 400)
         var response = await host.PostAsync("/api/v1/instances/ghost/launch", new { });
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
         Assert.Equal("instance_not_found", ErrorCode(response));

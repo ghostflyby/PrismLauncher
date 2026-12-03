@@ -31,7 +31,8 @@ using FlintLauncher.Web.Models;
 
 namespace FlintLauncher.Web.Services;
 
-/// <summary>A validated install selection (the API-level provider string already parsed).</summary>
+/// <summary>A validated install selection: the provider the body bound, with the project
+/// and version the task installs.</summary>
 public sealed record ModInstallRequest(ResourceProvider Provider, string ProjectId, string VersionId);
 
 /// <summary>Raised when a selection/project cannot be resolved; the message is the reason

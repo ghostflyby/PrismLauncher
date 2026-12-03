@@ -250,8 +250,8 @@ public class SkinLibraryApiTests : IAsyncDisposable
 }
 
 /// <summary>The apply request record's rules without a host (docs/VALIDATION.md section
-/// 8): the profileId is never blank, and the model override is the classic/slim pair
-/// matched trimmed and case-insensitively (empty counts as unset).</summary>
+/// 8): the profileId is never blank. The model override is an enum the body binds
+/// (WireEnumBindingTests).</summary>
 public sealed class SkinApplyRequestRulesTests : IDisposable
 {
     private readonly ServiceProvider _provider;

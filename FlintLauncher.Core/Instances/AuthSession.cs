@@ -17,8 +17,8 @@ using FlintLauncher.Core.Json;
 
 namespace FlintLauncher.Core.Instances;
 
-/// <summary>Port of LaunchMode. On the wire it is its camelCase name ("normal"/"offline"/
-/// "demo"), never a number.</summary>
+/// <summary>Port of LaunchMode. Serialized as JSON it is its camelCase name
+/// ("normal"/"offline"/"demo"), never a number.</summary>
 [JsonConverter(typeof(CamelCaseEnumConverter<LaunchMode>))]
 public enum LaunchMode
 {
