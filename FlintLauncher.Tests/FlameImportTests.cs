@@ -158,6 +158,70 @@ public class FlameImportTests : IDisposable
         Assert.Contains(components, c => c is { Uid: "net.fabricmc.fabric-loader", Version: "0.14.21" });
     }
 
+    // ---------------------------------------------------------- recommended memory
+
+    [Fact]
+    public async Task Recommended_Memory_Becomes_The_Instance_Maximum()
+    {
+        // small enough to stay under 90% of any host's memory
+        var pack = FlamePackBuilder.Create(recommendedRam: 1024);
+
+        using var doc = JsonDocument.Parse(await File.ReadAllTextAsync(
+            Path.Combine(await CreateThroughTheTask(pack, "staging-ram"), "instance.json")));
+        var memory = doc.RootElement.GetProperty("launch").GetProperty("memory");
+        Assert.Equal(1024, memory.GetProperty("maxMemAlloc").GetInt32());
+        Assert.True(!memory.TryGetProperty("minMemAlloc", out var minimum) || minimum.ValueKind == JsonValueKind.Null);
+    }
+
+    [Fact]
+    public async Task Recommended_Memory_Under_The_Smallest_Allocation_Keeps_The_Global_Pair()
+    {
+        var pack = FlamePackBuilder.Create(recommendedRam: 4);
+
+        await AssertInheritsTheGlobalPairAsync(await CreateThroughTheTask(pack, "staging-ram-floor"));
+    }
+
+    [Fact]
+    public async Task Recommended_Memory_Below_The_Inherited_Minimum_Keeps_The_Global_Pair()
+    {
+        // the user layer's minimum sits above the pack's recommendation: the override would
+        // be a reversed pair, which the instance store refuses — the creation goes through
+        // and the instance inherits the global pair
+        _global.StubSet("MaxMemAlloc", 8192);
+        _global.StubSet("MinMemAlloc", 8192);
+        var pack = FlamePackBuilder.Create(recommendedRam: 4096);
+
+        await AssertInheritsTheGlobalPairAsync(await CreateThroughTheTask(pack, "staging-ram-min"));
+    }
+
+    private async Task<string> CreateThroughTheTask(FlamePackBuilder pack, string name)
+    {
+        RegisterResolvedMod();
+        var staging = TempPath(name);
+        Directory.CreateDirectory(staging);
+        var zipPath = TempPath(name + ".zip");
+        Assert.True(pack.WriteZip(zipPath));
+        ZipFile.ExtractToDirectory(zipPath, staging, overwriteFiles: true);
+
+        var task = new FlameCreationTask(new AbsolutePath(staging), trustedSource: true, _global, _modrinth, _http,
+            flame: _flameApi);
+        task.SetName(name);
+        await task.ExecuteAsync(TestContext.Current.CancellationToken);
+        return staging;
+    }
+
+    private static async Task AssertInheritsTheGlobalPairAsync(string staging)
+    {
+        static bool Set(JsonElement memory, string member) =>
+            memory.TryGetProperty(member, out var value) && value.ValueKind != JsonValueKind.Null;
+
+        using var doc = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(staging, "instance.json")));
+        var overrides = doc.RootElement.TryGetProperty("launch", out var launch) &&
+                        launch.TryGetProperty("memory", out var memory) &&
+                        (Set(memory, "minMemAlloc") || Set(memory, "maxMemAlloc"));
+        Assert.False(overrides, "the instance must inherit the global memory pair");
+    }
+
     // ---------------------------------------------------------------- blocked mods
 
     [Fact]

@@ -17,6 +17,7 @@ using FlintLauncher.ExternalApi.Imgur;
 using FlintLauncher.Web.Models;
 using FlintLauncher.Web.OpenApi;
 using FlintLauncher.Web.Services;
+using Microsoft.AspNetCore.Mvc;
 using TruePath;
 using TruePath.SystemIo;
 
@@ -39,7 +40,7 @@ public static class InstanceContentEndpoints
 
     private static void MapWorlds(IEndpointRouteBuilder api)
     {
-        api.MapGet("/instances/{id}/worlds", async (string id, InstanceList instances, InstanceMutationLock instanceLock) =>
+        api.MapGet("/instances/{id}/worlds", async (string id, [FromServices] InstanceList instances, [FromServices] InstanceMutationLock instanceLock) =>
         {
             await instanceLock.WaitAsync();
             try
@@ -62,7 +63,7 @@ public static class InstanceContentEndpoints
         }).Produces<WorldView[]>();
 
         api.MapDelete("/instances/{id}/worlds/{folderName}", async (string id, string folderName,
-            InstanceList instances, InstanceMutationLock instanceLock) =>
+            [FromServices] InstanceList instances, [FromServices] InstanceMutationLock instanceLock) =>
         {
             await instanceLock.WaitAsync();
             try
@@ -95,7 +96,7 @@ public static class InstanceContentEndpoints
         // world detail: the listing view plus the parsed seed and the icon.png path
         // (WorldPage's info pane / "reset icon" target)
         api.MapGet("/instances/{id}/worlds/{folderName}", async (string id, string folderName,
-            InstanceList instances, InstanceMutationLock instanceLock) =>
+            [FromServices] InstanceList instances, [FromServices] InstanceMutationLock instanceLock) =>
         {
             await instanceLock.WaitAsync();
             try
@@ -135,13 +136,8 @@ public static class InstanceContentEndpoints
         // world copy (WorldPage's "copy" action -> CopyWorldTask): the copy lands in the same
         // saves folder under the given name (folder rename + level.dat LevelName rewrite)
         api.MapPost("/instances/{id}/worlds/{folderName}/copy", async (string id, string folderName,
-            WorldCopyRequest request, InstanceList instances, InstanceMutationLock instanceLock) =>
+            WorldCopyRequest request, [FromServices] InstanceList instances, [FromServices] InstanceMutationLock instanceLock) =>
         {
-            if (string.IsNullOrWhiteSpace(request.Name))
-            {
-                return ApiJson.Error("invalid_body", "'name' is required", 400);
-            }
-
             await instanceLock.WaitAsync();
             try
             {
@@ -181,13 +177,8 @@ public static class InstanceContentEndpoints
         }).Produces<WorldView>(201);
 
         api.MapPost("/instances/{id}/worlds/{folderName}/rename", async (string id, string folderName,
-            WorldRenameRequest request, InstanceList instances, InstanceMutationLock instanceLock) =>
+            WorldRenameRequest request, [FromServices] InstanceList instances, [FromServices] InstanceMutationLock instanceLock) =>
         {
-            if (string.IsNullOrWhiteSpace(request.NewName))
-            {
-                return ApiJson.Error("invalid_body", "'newName' is required", 400);
-            }
-
             await instanceLock.WaitAsync();
             try
             {
@@ -222,13 +213,14 @@ public static class InstanceContentEndpoints
 
         // multipart zip upload (WorldListPage's "add world" drag & drop / file dialog)
         api.MapPost("/instances/{id}/worlds/install", async (string id, HttpRequest request,
-            InstanceList instances, InstanceMutationLock instanceLock) =>
+            [FromServices] InstanceList instances, [FromServices] InstanceMutationLock instanceLock) =>
         {
             var form = await request.ReadFormAsync();
             var file = form.Files.FirstOrDefault();
             if (file is null || file.Length == 0)
             {
-                return ApiJson.Error("invalid_body", "a multipart 'file' part with a world zip is required", 400);
+                // a body-shape check with no member to key: the rule-specific code is retired
+                return ApiJson.Error("invalid_request", "a multipart 'file' part with a world zip is required", 400);
             }
 
             await instanceLock.WaitAsync();
@@ -303,7 +295,7 @@ public static class InstanceContentEndpoints
 
     private static void MapServers(IEndpointRouteBuilder api)
     {
-        api.MapGet("/instances/{id}/servers", async (string id, InstanceList instances, InstanceMutationLock instanceLock) =>
+        api.MapGet("/instances/{id}/servers", async (string id, [FromServices] InstanceList instances, [FromServices] InstanceMutationLock instanceLock) =>
         {
             await instanceLock.WaitAsync();
             try
@@ -324,13 +316,8 @@ public static class InstanceContentEndpoints
         }).Produces<ServerEntryView[]>();
 
         api.MapPost("/instances/{id}/servers", async (string id, ServerAddRequest request,
-            InstanceList instances, InstanceMutationLock instanceLock) =>
+            [FromServices] InstanceList instances, [FromServices] InstanceMutationLock instanceLock) =>
         {
-            if (string.IsNullOrWhiteSpace(request.Address))
-            {
-                return ApiJson.Error("invalid_body", "'address' is required", 400);
-            }
-
             await instanceLock.WaitAsync();
             try
             {
@@ -356,7 +343,7 @@ public static class InstanceContentEndpoints
         }).Produces<ServerEntryView>(201);
 
         api.MapDelete("/instances/{id}/servers/{index}", async (string id, int index,
-            InstanceList instances, InstanceMutationLock instanceLock) =>
+            [FromServices] InstanceList instances, [FromServices] InstanceMutationLock instanceLock) =>
         {
             await instanceLock.WaitAsync();
             try
@@ -385,7 +372,7 @@ public static class InstanceContentEndpoints
         // status ping (ServersPage's queryServersStatus): SRV-resolve then the minimal
         // McClient handshake; synchronous with a 5s bound, like the page's single query
         api.MapPost("/instances/{id}/servers/{index}/ping", async (string id, int index,
-            InstanceList instances, InstanceMutationLock instanceLock) =>
+            [FromServices] InstanceList instances, [FromServices] InstanceMutationLock instanceLock) =>
         {
             await instanceLock.WaitAsync();
             try
@@ -427,7 +414,7 @@ public static class InstanceContentEndpoints
         // NOTE: the resources family EXCLUDES mods — the metadata-rich
         // /instances/{id}/mods surface below is the single mods source of truth.
         api.MapGet("/instances/{id}/resources/{type}", async (string id, string type,
-            InstanceList instances, InstanceMutationLock instanceLock) =>
+            [FromServices] InstanceList instances, [FromServices] InstanceMutationLock instanceLock) =>
         {
             await instanceLock.WaitAsync();
             try
@@ -459,15 +446,15 @@ public static class InstanceContentEndpoints
         }).Produces<ResourceView[]>();
 
         api.MapPost("/instances/{id}/resources/{type}/{name}/enable", async (string id, string type,
-                string name, InstanceList instances, InstanceMutationLock instanceLock) =>
+                string name, [FromServices] InstanceList instances, [FromServices] InstanceMutationLock instanceLock) =>
             await SetResourceEnabled(id, type, name, EnableAction.Enable, instances, instanceLock)).Produces(204);
 
         api.MapPost("/instances/{id}/resources/{type}/{name}/disable", async (string id, string type,
-                string name, InstanceList instances, InstanceMutationLock instanceLock) =>
+                string name, [FromServices] InstanceList instances, [FromServices] InstanceMutationLock instanceLock) =>
             await SetResourceEnabled(id, type, name, EnableAction.Disable, instances, instanceLock)).Produces(204);
 
         api.MapDelete("/instances/{id}/resources/{type}/{name}", async (string id, string type,
-            string name, InstanceList instances, InstanceMutationLock instanceLock) =>
+            string name, [FromServices] InstanceList instances, [FromServices] InstanceMutationLock instanceLock) =>
         {
             await instanceLock.WaitAsync();
             try
@@ -558,15 +545,15 @@ public static class InstanceContentEndpoints
     private static void MapMods(IEndpointRouteBuilder api)
     {
         api.MapPost("/instances/{id}/mods/{name}/enable", async (string id, string name,
-                InstanceList instances, InstanceMutationLock instanceLock) =>
+                [FromServices] InstanceList instances, [FromServices] InstanceMutationLock instanceLock) =>
             await SetModEnabled(id, name, EnableAction.Enable, instances, instanceLock)).Produces(204);
 
         api.MapPost("/instances/{id}/mods/{name}/disable", async (string id, string name,
-                InstanceList instances, InstanceMutationLock instanceLock) =>
+                [FromServices] InstanceList instances, [FromServices] InstanceMutationLock instanceLock) =>
             await SetModEnabled(id, name, EnableAction.Disable, instances, instanceLock)).Produces(204);
 
         api.MapDelete("/instances/{id}/mods/{name}", async (string id, string name,
-            InstanceList instances, InstanceMutationLock instanceLock) =>
+            [FromServices] InstanceList instances, [FromServices] InstanceMutationLock instanceLock) =>
         {
             await instanceLock.WaitAsync();
             try
@@ -629,7 +616,7 @@ public static class InstanceContentEndpoints
 
     private static void MapScreenshots(IEndpointRouteBuilder api)
     {
-        api.MapGet("/instances/{id}/screenshots", async (string id, InstanceList instances, InstanceMutationLock instanceLock) =>
+        api.MapGet("/instances/{id}/screenshots", async (string id, [FromServices] InstanceList instances, [FromServices] InstanceMutationLock instanceLock) =>
         {
             await instanceLock.WaitAsync();
             try
@@ -650,14 +637,9 @@ public static class InstanceContentEndpoints
         // ScreenshotsPage's imgur upload: each named file uploads as an image; more than one
         // also creates an album (the C++ SequentialTask shape)
         api.MapPost("/instances/{id}/screenshots/upload", async (string id,
-            ScreenshotUploadRequest? request, InstanceList instances, InstanceMutationLock instanceLock,
-            ImgurClient imgur, HttpClient http, FlintTaskRegistry registry) =>
+            ScreenshotUploadRequest request, [FromServices] InstanceList instances, [FromServices] InstanceMutationLock instanceLock,
+            [FromServices] ImgurClient imgur, [FromServices] HttpClient http, [FromServices] FlintTaskRegistry registry) =>
         {
-            if (request?.Names is null || request.Names.Count == 0)
-            {
-                return ApiJson.Error("invalid_body", "body must be {\"names\": [file, ...]}", 400);
-            }
-
             await instanceLock.WaitAsync();
             try
             {
@@ -723,7 +705,7 @@ public static class InstanceContentEndpoints
         }).Produces<TaskAcceptedResponse>(202);
 
         api.MapDelete("/instances/{id}/screenshots/{name}", async (string id, string name,
-            InstanceList instances, InstanceMutationLock instanceLock) =>
+            [FromServices] InstanceList instances, [FromServices] InstanceMutationLock instanceLock) =>
         {
             await instanceLock.WaitAsync();
             try
@@ -762,7 +744,7 @@ public static class InstanceContentEndpoints
 
     private static void MapGameOptions(IEndpointRouteBuilder api)
     {
-        api.MapGet("/instances/{id}/gameoptions", async (string id, InstanceList instances, InstanceMutationLock instanceLock) =>
+        api.MapGet("/instances/{id}/gameoptions", async (string id, [FromServices] InstanceList instances, [FromServices] InstanceMutationLock instanceLock) =>
         {
             await instanceLock.WaitAsync();
             try
@@ -782,14 +764,9 @@ public static class InstanceContentEndpoints
             }
         }).Produces<GameOptionView[]>();
 
-        api.MapPut("/instances/{id}/gameoptions", async (string id, GameOptionsPutRequest? request,
-            InstanceList instances, InstanceMutationLock instanceLock) =>
+        api.MapPut("/instances/{id}/gameoptions", async (string id, GameOptionsPutRequest request,
+            [FromServices] InstanceList instances, [FromServices] InstanceMutationLock instanceLock) =>
         {
-            if (request?.Options is null || request.Options.Count == 0)
-            {
-                return ApiJson.Error("invalid_body", "body must be {\"options\": [{key, value}]}", 400);
-            }
-
             await instanceLock.WaitAsync();
             try
             {

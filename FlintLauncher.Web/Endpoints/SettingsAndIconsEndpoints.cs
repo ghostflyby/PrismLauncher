@@ -13,14 +13,17 @@
 // the wire contract is unchanged for the host.
 
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using FlintLauncher.Core.Config;
 using FlintLauncher.Core.Icons;
 using FlintLauncher.Core.Instances;
 using FlintLauncher.Core.Secrets;
 using FlintLauncher.Core.Settings;
+using FlintLauncher.Core.Validation;
 using FlintLauncher.Web.Models;
 using FlintLauncher.Web.OpenApi;
 using FlintLauncher.Web.Services;
+using Microsoft.AspNetCore.Mvc;
 using TruePath;
 using TruePath.SystemIo;
 
@@ -165,7 +168,7 @@ public static class SettingsAndIconsEndpoints
     public static void MapSettingsAndIcons(this RouteGroupBuilder api)
     {
         api.WithTags("Settings");
-        api.MapGet("/settings", (FlintConfigStore config, ISecretStore secrets) =>
+        api.MapGet("/settings", ([FromServices] FlintConfigStore config, [FromServices] ISecretStore secrets) =>
         {
             var groups = new Dictionary<string, object>(StringComparer.Ordinal);
             foreach (var (group, keys) in Groups)
@@ -177,7 +180,9 @@ public static class SettingsAndIconsEndpoints
                     // typed stack's resolved fold (defaults = the record property defaults)
                     values[key] = FlintConfigKeys.IsSecret(key)
                         ? secrets.Get(key) ?? ""
-                        : TypedValue(config.Get(key), FlintConfigKeys.Default(key));
+                        : FlintConfigKeys.ShapeOf(key) is { } shape
+                            ? JsonOf(config.Get(key), shape)
+                            : TypedValue(config.Get(key), FlintConfigKeys.Default(key));
                 }
 
                 groups[group] = values;
@@ -186,14 +191,11 @@ public static class SettingsAndIconsEndpoints
             return Results.Ok(new SettingsGroupsResponse(groups));
         }).Produces<SettingsGroupsResponse>();
 
-        api.MapPut("/settings", (FlintConfigStore config, ISecretStore secrets,
-            NetConfigApplier netConfig, DirSettingsApplier dirSettings, GlobalSettingsPutRequest? body) =>
+        api.MapPut("/settings", ([FromServices] FlintConfigStore config, [FromServices] ISecretStore secrets,
+            [FromServices] NetConfigApplier netConfig, [FromServices] DirSettingsApplier dirSettings,
+            GlobalSettingsPutRequest body) =>
         {
-            if (body is null || !Groups.TryGetValue(body.Group, out var keys))
-            {
-                return ApiJson.Error("invalid_request",
-                    $"'group' must be one of: {string.Join(", ", Groups.Keys)}", 400);
-            }
+            var keys = Groups[body.Group];
 
             // the whole request is checked before anything is written: one unknown key
             // refuses all of it
@@ -207,26 +209,27 @@ public static class SettingsAndIconsEndpoints
             }
 
             var writes = new List<KeyValuePair<string, object?>>();
-            var secretWritten = false;
+            var secretWrites = new List<KeyValuePair<string, string>>();
             foreach (var prop in body.Values.EnumerateObject())
             {
-                var value = TypedValue(
-                    prop.Value.ValueKind == JsonValueKind.Null ? "" : prop.Value.Clone(),
-                    FlintConfigKeys.Default(prop.Name));
+                // a JSON-shaped key takes its declared shape (the native JSON, or the
+                // legacy JSON-text form); every other key converts by the kind its default
+                // declares. A value of the wrong JSON type is refused, never coerced
+                // (docs/VALIDATION.md section 2.2) — the same contract as the instance
+                // settings endpoint
+                if (!TryConvertSetting(prop, out var value, out var expected))
+                {
+                    return ApiJson.Error([new ValidationFailure(prop.Name,
+                            $"The field {prop.Name} must be {expected}.")]);
+                }
+
                 if (FlintConfigKeys.IsSecret(prop.Name))
                 {
-                    // the secret trio never touches flint.json — the write goes to the
-                    // ISecretStore (empty clears the stored secret)
-                    if (Variant.AsString(value) is { Length: > 0 } secret)
-                    {
-                        secrets.Set(prop.Name, secret);
-                    }
-                    else
-                    {
-                        secrets.Delete(prop.Name);
-                    }
-
-                    secretWritten = true;
+                    // the secret trio never touches flint.json — its write goes to the
+                    // ISecretStore (empty clears the stored secret). The application waits
+                    // for the config commit below: a refused group persists nothing, the
+                    // stored secret included.
+                    secretWrites.Add(new(prop.Name, Variant.AsString(value)));
                 }
                 else
                 {
@@ -236,12 +239,35 @@ public static class SettingsAndIconsEndpoints
 
             // one commit for the group: one atomic save, one change notification — the
             // host's subscription re-applies the network stack and the dir-kind models from
-            // it, so a listener never sees a half-written proxy tuple
-            config.Set(writes);
+            // it, so a listener never sees a half-written proxy tuple. A rule-breaking
+            // value refuses the whole group before anything persists (the store validates
+            // the candidate, and the secret trio above has not been applied yet); the
+            // envelope carries the member failures.
+            try
+            {
+                config.Set(writes);
+            }
+            catch (ValidationFailedException e)
+            {
+                return ApiJson.Error(e.Failures);
+            }
 
-            // a secret write replaces no config snapshot, so nothing fires for it: the
-            // secret-backed values (proxy password, API credentials) are applied here
-            if (secretWritten)
+            // the group committed: now the secret trio lands (a secret write replaces no
+            // config snapshot, so nothing fires for it — the secret-backed values (proxy
+            // password, API credentials) are applied here)
+            foreach (var (name, secret) in secretWrites)
+            {
+                if (secret.Length > 0)
+                {
+                    secrets.Set(name, secret);
+                }
+                else
+                {
+                    secrets.Delete(name);
+                }
+            }
+
+            if (secretWrites.Count > 0)
             {
                 netConfig.Apply();
             }
@@ -262,7 +288,7 @@ public static class SettingsAndIconsEndpoints
         // install/delete) and the IconsDir SETTING decides where the library lives — the
         // three former hardcoded Path.Combine(DataDir, "icons") sites ignored the setting.
 
-        api.MapGet("/icons", (IconPool icons) =>
+        api.MapGet("/icons", ([FromServices] IconPool icons) =>
         {
             icons.IconsDir.CreateDirectory();
             return Results.Ok(icons.Entries()
@@ -270,7 +296,7 @@ public static class SettingsAndIconsEndpoints
                 .ToArray());
         }).Produces<IconView[]>();
 
-        api.MapPost("/icons", async (HttpRequest request, IconPool icons) =>
+        api.MapPost("/icons", async (HttpRequest request, [FromServices] IconPool icons) =>
         {
             if (!request.HasFormContentType || request.Form.Files.Count == 0)
             {
@@ -306,13 +332,13 @@ public static class SettingsAndIconsEndpoints
             return Results.Ok(new IconInstalledResponse(installed[0]));
         }).WithMetadata(new FormUploadMarker("multipart form: icon file (png/jpg/svg)")).Produces<IconInstalledResponse>();
 
-        api.MapDelete("/icons/{key}", (string key, IconPool icons) =>
+        api.MapDelete("/icons/{key}", (string key, [FromServices] IconPool icons) =>
             icons.Delete(key)
                 ? Results.NoContent()
                 : ApiJson.NotFound("icon_not_found", $"no icon '{key}'")).Produces(204);
 
         api.MapPut("/instances/{ref}/icon", async (string @ref, HttpRequest request,
-            InstanceList instances, IconPool icons) =>
+            [FromServices] InstanceList instances, [FromServices] IconPool icons) =>
         {
             if (instances.ResolveInstance(@ref) is not MinecraftInstance instance)
             {
@@ -354,38 +380,42 @@ public static class SettingsAndIconsEndpoints
         }).WithMetadata(new FormUploadMarker("multipart form: icon file, or form field iconKey referencing an installed icon")).Produces(204);
     }
 
-    /// <summary>Coerce the incoming JSON value to the declared default's kind, like the
-    /// instance settings endpoint. The incoming value is a boxed JsonElement (the body's
-    /// raw values); unwrap it to managed primitives first, otherwise it would fall through
-    /// every Variant pattern (numbers became 0, booleans became false).</summary>
-    private static object TypedValue(object? raw, object? def)
+    /// <summary>Converts a body value by its key's declared kind: a JSON-shaped key takes its
+    /// shape, every other key the kind its default declares. On a refusal,
+    /// <paramref name="expected"/> names the JSON type for the message.</summary>
+    private static bool TryConvertSetting(JsonProperty property, out object? value, out string expected)
     {
-        var value = UnwrapJson(raw);
-        return def switch
+        if (FlintConfigKeys.ShapeOf(property.Name) is { } shape)
         {
-            bool => Variant.AsBool(value),
-            int => Variant.AsInt(value),
-            long => Variant.AsLong(value),
-            double => Variant.AsDouble(value),
-            _ => Variant.AsString(value),
-        };
-    }
-
-    private static object? UnwrapJson(object? raw)
-    {
-        if (raw is not JsonElement element)
-        {
-            return raw;
+            expected = InstanceEndpoints.JsonShapeName(shape);
+            return InstanceEndpoints.TryConvertJsonShape(property.Value, shape, out value);
         }
 
-        return element.ValueKind switch
-        {
-            JsonValueKind.True => true,
-            JsonValueKind.False => false,
-            JsonValueKind.Number => element.TryGetInt64(out var l) ? l : element.GetDouble(),
-            JsonValueKind.String => element.GetString(),
-            JsonValueKind.Null => "",
-            _ => element.ToString(),
-        };
+        var kind = FlintConfigKeys.Default(property.Name);
+        expected = InstanceEndpoints.KindName(kind);
+        return InstanceEndpoints.TryConvertByKind(property.Value, kind, out value);
     }
+
+    /// <summary>The JSON a JSON-shaped key's stored value takes on the wire: the native map
+    /// or list, the text a member that stores it already is. An unset member reads as the
+    /// empty shape.</summary>
+    private static JsonNode JsonOf(object? value, SettingsJsonShape shape) => value switch
+    {
+        null => shape == SettingsJsonShape.Map ? new JsonObject() : new JsonArray(),
+        string text => JsonValue.Create(text),
+        EnvMap map => new JsonObject(map.Select(static pair => new KeyValuePair<string, JsonNode?>(pair.Key, pair.Value))),
+        IEnumerable<string> list => new JsonArray(list.Select(static item => (JsonNode?)JsonValue.Create(item)).ToArray()),
+        _ => shape == SettingsJsonShape.Map ? new JsonObject() : new JsonArray(),
+    };
+
+    /// <summary>Normalize a stored value to the kind its key's default declares, for the
+    /// settings view.</summary>
+    private static object TypedValue(object? value, object? def) => def switch
+    {
+        bool => Variant.AsBool(value),
+        int => Variant.AsInt(value),
+        long => Variant.AsLong(value),
+        double => Variant.AsDouble(value),
+        _ => Variant.AsString(value),
+    };
 }

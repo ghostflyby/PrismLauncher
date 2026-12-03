@@ -14,8 +14,12 @@
 using System.Net;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using FlintLauncher.Core.Validation;
 using FlintLauncher.ExternalApi.Flame;
 using FlintLauncher.ExternalApi.Ftb;
+using FlintLauncher.Web.Models;
+using FlintLauncher.Web.Services;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace FlintLauncher.Tests;
@@ -293,16 +297,88 @@ public class FtbApiEndpointsTests : IDisposable
     {
         await using var host = await FlintApiHost.StartAsync(flame: _flameApi, ftb: _ftbApi);
 
+        // packId is mandatory by its declaration: the absent member is a binding failure,
+        // refused before the handler runs
         var missingPack = await host.PostAsync("/api/v1/modplatform/ftb/install",
             new { versionId = 1 });
         Assert.Equal(HttpStatusCode.BadRequest, missingPack.StatusCode);
-        Assert.Equal("invalid_body", JsonDocument.Parse(await missingPack.Content.ReadAsStringAsync())
+        Assert.Equal("invalid_request", JsonDocument.Parse(await missingPack.Content.ReadAsStringAsync())
             .RootElement.GetProperty("error").GetProperty("code").GetString());
 
+        // packId <= 0 fails the request record's range rule, keyed by the member
+        var zeroPack = await host.PostAsync("/api/v1/modplatform/ftb/install",
+            new { packId = 0 });
+        Assert.Equal(HttpStatusCode.BadRequest, zeroPack.StatusCode);
+        var zeroPackError = JsonDocument.Parse(await zeroPack.Content.ReadAsStringAsync())
+            .RootElement.GetProperty("error");
+        Assert.Equal("invalid_request", zeroPackError.GetProperty("code").GetString());
+        Assert.NotEmpty(zeroPackError.GetProperty("errors").GetProperty("packId").EnumerateArray());
+
+        // a serverUrl override must be an absolute http/https URL (the request record's
+        // URL rule): neither an unparsable string nor a wrong scheme passes
         var badServer = await host.PostAsync("/api/v1/modplatform/ftb/install",
             new { packId = FtbPackFixture.PackId, serverUrl = "not a url" });
         Assert.Equal(HttpStatusCode.BadRequest, badServer.StatusCode);
-        Assert.Equal("invalid_server_url", JsonDocument.Parse(await badServer.Content.ReadAsStringAsync())
-            .RootElement.GetProperty("error").GetProperty("code").GetString());
+        var badServerError = JsonDocument.Parse(await badServer.Content.ReadAsStringAsync())
+            .RootElement.GetProperty("error");
+        Assert.Equal("invalid_request", badServerError.GetProperty("code").GetString());
+        Assert.NotEmpty(badServerError.GetProperty("errors").GetProperty("serverUrl").EnumerateArray());
+
+        var wrongScheme = await host.PostAsync("/api/v1/modplatform/ftb/install",
+            new { packId = FtbPackFixture.PackId, serverUrl = "ftp://example.invalid" });
+        Assert.Equal(HttpStatusCode.BadRequest, wrongScheme.StatusCode);
+        var wrongSchemeError = JsonDocument.Parse(await wrongScheme.Content.ReadAsStringAsync())
+            .RootElement.GetProperty("error");
+        Assert.Equal("invalid_request", wrongSchemeError.GetProperty("code").GetString());
+        Assert.NotEmpty(wrongSchemeError.GetProperty("errors").GetProperty("serverUrl").EnumerateArray());
+    }
+}
+
+/// <summary>The install request record's rules without a host (docs/VALIDATION.md section
+/// 8): the pack id is at least 1, and a blank serverUrl passes as "no override" while a set
+/// one must be an absolute http/https URL.</summary>
+public class FtbInstallRequestValidationTests : IDisposable
+{
+    private readonly ServiceProvider _provider;
+
+    public FtbInstallRequestValidationTests()
+    {
+        var services = new ServiceCollection();
+        services.AddApiValidation();
+        _provider = services.BuildServiceProvider();
+    }
+
+    public void Dispose() => _provider.Dispose();
+
+    private FlintValidation Validation => _provider.GetRequiredService<FlintValidation>();
+
+    [Fact]
+    public void The_Pack_Id_Is_At_Least_One()
+    {
+        Assert.True(Validation.Validate(new FtbInstallRequest(1)).Succeeded);
+
+        foreach (var packId in new[] { 0, -1 })
+        {
+            var refused = Validation.Validate(new FtbInstallRequest(packId));
+            Assert.False(refused.Succeeded);
+            Assert.Equal(["packId"], refused.Failures.Select(static failure => failure.Member));
+        }
+    }
+
+    [Fact]
+    public void A_Set_ServerUrl_Must_Be_An_Absolute_Http_Url()
+    {
+        // a blank override passes as "no override": the endpoint keeps its shared client
+        Assert.True(Validation.Validate(new FtbInstallRequest(1, ServerUrl: "  ")).Succeeded);
+        Assert.True(Validation.Validate(
+            new FtbInstallRequest(1, ServerUrl: "https://api.ftb.example/")).Succeeded);
+
+        var notUrl = Validation.Validate(new FtbInstallRequest(1, ServerUrl: "not a url"));
+        Assert.False(notUrl.Succeeded);
+        Assert.Equal(["serverUrl"], notUrl.Failures.Select(static failure => failure.Member));
+
+        var wrongScheme = Validation.Validate(new FtbInstallRequest(1, ServerUrl: "ftp://example.invalid"));
+        Assert.False(wrongScheme.Succeeded);
+        Assert.Equal(["serverUrl"], wrongScheme.Failures.Select(static failure => failure.Member));
     }
 }

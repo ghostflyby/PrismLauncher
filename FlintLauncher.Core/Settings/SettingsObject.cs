@@ -73,6 +73,18 @@ public abstract class SettingsObject
         return true;
     }
 
+    /// <summary>Apply the writes as one batch, raising <see cref="SettingChanged"/> once per
+    /// setting whose value changed. The default writes setting by setting; a storage that
+    /// persists on every write overrides this to commit the whole batch in one write, so a
+    /// rule that refuses one value lands none of them.</summary>
+    public virtual void SetMany(IEnumerable<(Setting Setting, object? Value)> writes)
+    {
+        foreach (var (setting, value) in writes)
+        {
+            setting.Set(value);
+        }
+    }
+
     public void Reset(string id) => GetSetting(id)?.Reset();
 
     public bool Contains(string id) => _settings.ContainsKey(id);

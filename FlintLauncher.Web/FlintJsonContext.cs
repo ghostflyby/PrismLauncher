@@ -25,6 +25,8 @@ namespace FlintLauncher.Web;
 [JsonSerializable(typeof(HealthResponse))]
 [JsonSerializable(typeof(ErrorResponse))]
 [JsonSerializable(typeof(ApiErrorEnvelope))]
+// the invalid_request envelope's errors payload (ErrorResponse.Errors)
+[JsonSerializable(typeof(Dictionary<string, string[]>))]
 [JsonSerializable(typeof(InstanceSummary))]
 [JsonSerializable(typeof(InstanceDetail))]
 [JsonSerializable(typeof(VanillaCreateRequest))]
@@ -107,7 +109,6 @@ namespace FlintLauncher.Web;
 [JsonSerializable(typeof(ManagedPackUpdateResponse))]
 [JsonSerializable(typeof(IconView))]
 [JsonSerializable(typeof(IconInstalledResponse))]
-[JsonSerializable(typeof(InstanceIconPutRequest))]
 [JsonSerializable(typeof(GlobalSettingsPutRequest))]
 // launch join targets, paste, about
 [JsonSerializable(typeof(LaunchJoinServer))]

@@ -9,7 +9,7 @@
 //
 // Every class joins "LauncherJars": the hosts chdir into a temp data dir
 // (Environment.CurrentDirectory is process-global) and must not interleave with the other
-// API-host suites.
+// API-host suites. The host-free request-rule class at the bottom is exempt (no host).
 
 using System.IO.Compression;
 using System.Net;
@@ -18,8 +18,12 @@ using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 using FlintLauncher.Core.Minecraft.Worlds;
+using FlintLauncher.Core.Validation;
 using FlintLauncher.Web;
+using FlintLauncher.Web.Models;
+using FlintLauncher.Web.Services;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.Extensions.DependencyInjection;
 using NbtSharp;
 using TruePath;
 using Xunit;
@@ -184,6 +188,20 @@ internal static class WaveSeed
         var bytes = NbtFile.WriteGzip(root, WorldsNbtContext.Default.LevelDatDocument);
         stream.Write(bytes, 0, bytes.Length);
         return path;
+    }
+}
+
+/// <summary>Assertions for a migrated body rule: a 400 carrying invalid_request whose
+/// errors group the messages under the failed member.</summary>
+internal static class WaveEnvelope
+{
+    public static async Task AssertInvalidRequestAsync(HttpResponseMessage response, string member)
+    {
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
+        var error = body.GetProperty("error");
+        Assert.Equal("invalid_request", error.GetProperty("code").GetString());
+        Assert.NotEmpty(error.GetProperty("errors").GetProperty(member).EnumerateArray());
     }
 }
 
@@ -442,6 +460,20 @@ public class WorldApiTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task World_Copy_And_Rename_Refuse_A_Blank_Name()
+    {
+        _host = await StartHostWithInstance();
+
+        var rename = await _host.PostAsync(
+            "/api/v1/instances/worlds-inst/worlds/world_one/rename", new { newName = "   " });
+        await WaveEnvelope.AssertInvalidRequestAsync(rename, "newName");
+
+        var copy = await _host.PostAsync(
+            "/api/v1/instances/worlds-inst/worlds/world_one/copy", new { name = "" });
+        await WaveEnvelope.AssertInvalidRequestAsync(copy, "name");
+    }
+
+    [Fact]
     public async Task Worlds_Install_From_Multipart_Zip()
     {
         _host = await StartHostWithInstance();
@@ -483,6 +515,19 @@ public class WorldApiTests : IAsyncDisposable
         Assert.Equal(HttpStatusCode.BadRequest, bad.StatusCode);
         Assert.Equal("world_install_failed", JsonDocument.Parse(await bad.Content.ReadAsStringAsync())
             .RootElement.GetProperty("error").GetProperty("code").GetString());
+
+        // a missing file part is the body-shape check: 400 invalid_request, bare (no member
+        // errors — the multipart form binds no validated record). A part without a file
+        // name parses as a form field, not a file part.
+        using var emptyForm = new MultipartFormDataContent();
+        emptyForm.Add(new StringContent("ignore"), "notAFile");
+        var missing = await _host.Client.PostAsync(
+            "/api/v1/instances/worlds-inst/worlds/install", emptyForm);
+        Assert.Equal(HttpStatusCode.BadRequest, missing.StatusCode);
+        var missingError = JsonDocument.Parse(await missing.Content.ReadAsStringAsync())
+            .RootElement.GetProperty("error");
+        Assert.Equal("invalid_request", missingError.GetProperty("code").GetString());
+        Assert.False(missingError.TryGetProperty("errors", out _));
     }
 }
 
@@ -551,12 +596,15 @@ public class ServerApiTests : IAsyncDisposable
         Assert.Equal("Local", list[0].GetProperty("name").GetString());
         Assert.Equal(0, list[0].GetProperty("index").GetInt32());
 
-        // errors: bad index 404, bad body 400 ------------------------------------------
+        // errors: bad index 404, an absent or blank address 400 ------------------------
         var badIndex = await _host.Client.DeleteAsync("/api/v1/instances/servers-inst/servers/9");
         Assert.Equal(HttpStatusCode.NotFound, badIndex.StatusCode);
-        var badBody = await _host.PostAsync("/api/v1/instances/servers-inst/servers",
+        var noAddress = await _host.PostAsync("/api/v1/instances/servers-inst/servers",
             new { name = "No Address" });
-        Assert.Equal(HttpStatusCode.BadRequest, badBody.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, noAddress.StatusCode);
+        await WaveEnvelope.AssertInvalidRequestAsync(
+            await _host.PostAsync("/api/v1/instances/servers-inst/servers",
+                new { name = "Blank Address", address = "   " }), "address");
     }
 
     [Fact]
@@ -955,6 +1003,16 @@ public class ScreenshotApiTests : IAsyncDisposable
             server.Dispose();
         }
     }
+
+    [Fact]
+    public async Task Screenshot_Upload_Refuses_An_Empty_Names_List()
+    {
+        _host = await StartHostWithScreenshots();
+
+        var empty = await _host.PostAsync("/api/v1/instances/shots-inst/screenshots/upload",
+            new { names = Array.Empty<string>() });
+        await WaveEnvelope.AssertInvalidRequestAsync(empty, "names");
+    }
 }
 
 [Collection("LauncherJars")]
@@ -1018,11 +1076,84 @@ public class GameOptionsApiTests : IAsyncDisposable
             o => o.GetProperty("key").GetString() == "difficulty" &&
                  o.GetProperty("value").GetString() == "peaceful");
 
-        // validation: empty body + unknown instance -----------------------------------
+        // validation: empty options + unknown instance --------------------------------
         var bad = await _host.PutAsync("/api/v1/instances/opts-inst/gameoptions",
             new { options = Array.Empty<object>() });
-        Assert.Equal(HttpStatusCode.BadRequest, bad.StatusCode);
+        await WaveEnvelope.AssertInvalidRequestAsync(bad, "options");
         var missing = await _host.Client.GetAsync("/api/v1/instances/ghost/gameoptions");
         Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+    }
+}
+
+// ----------------------------------------------------------------------- request rules
+
+/// <summary>The instance-content request records' rules without a host: which value fails
+/// which rule, and the member key the error envelope groups the failure under.</summary>
+public sealed class InstanceContentRequestRulesTests : IDisposable
+{
+    private readonly ServiceProvider _provider;
+
+    public InstanceContentRequestRulesTests()
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddApiValidation();
+        _provider = services.BuildServiceProvider();
+    }
+
+    public void Dispose() => _provider.Dispose();
+
+    private FlintValidation Validation => _provider.GetRequiredService<FlintValidation>();
+
+    [Fact]
+    public void Blank_Name_Members_Fail_And_Real_Ones_Pass()
+    {
+        Assert.True(Validation.Validate(new WorldCopyRequest("Copied World")).Succeeded);
+        var copy = Validation.Validate(new WorldCopyRequest("   "));
+        Assert.False(copy.Succeeded);
+        Assert.Equal(["name"], copy.Failures.Select(static failure => failure.Member));
+
+        Assert.True(Validation.Validate(new WorldRenameRequest("Renamed World")).Succeeded);
+        var rename = Validation.Validate(new WorldRenameRequest(""));
+        Assert.False(rename.Succeeded);
+        Assert.Equal(["newName"], rename.Failures.Select(static failure => failure.Member));
+    }
+
+    [Fact]
+    public void A_Blank_Address_Fails_The_Server_Add_Request()
+    {
+        Assert.True(Validation.Validate(new ServerAddRequest("Local", "127.0.0.1:25565")).Succeeded);
+
+        var outcome = Validation.Validate(new ServerAddRequest("Blank", "  "));
+        Assert.False(outcome.Succeeded);
+        Assert.Equal(["address"], outcome.Failures.Select(static failure => failure.Member));
+    }
+
+    [Fact]
+    public void An_Empty_Collection_Fails_The_List_Bodies()
+    {
+        var screenshots = Validation.Validate(new ScreenshotUploadRequest([]));
+        Assert.False(screenshots.Succeeded);
+        Assert.Equal(["names"], screenshots.Failures.Select(static failure => failure.Member));
+        Assert.True(Validation.Validate(new ScreenshotUploadRequest(["a.png"])).Succeeded);
+
+        var options = Validation.Validate(new GameOptionsPutRequest([]));
+        Assert.False(options.Succeeded);
+        Assert.Equal(["options"], options.Failures.Select(static failure => failure.Member));
+        Assert.True(Validation.Validate(new GameOptionsPutRequest(
+            [new GameOptionView("difficulty", "hard")])).Succeeded);
+    }
+
+    [Fact]
+    public void A_Null_Element_Fails_The_List_Bodies()
+    {
+        // the binder and the engine let a null element through; the record's own rule
+        // refuses it before the handler dereferences it
+        var screenshots = Validation.Validate(new ScreenshotUploadRequest(["a.png", null!]));
+        Assert.Equal(["names"], screenshots.Failures.Select(static failure => failure.Member));
+
+        var options = Validation.Validate(new GameOptionsPutRequest(
+            [new GameOptionView("difficulty", "hard"), null!]));
+        Assert.Equal(["options"], options.Failures.Select(static failure => failure.Member));
     }
 }

@@ -6,6 +6,7 @@
 // factory that seeds a complete net.minecraft patch so PackProfile::getProfile() builds a
 // LaunchProfile offline (no network, no real Mojang metadata).
 
+using FlintLauncher.Core;
 using FlintLauncher.Core.Auth;
 using FlintLauncher.Core.Config;
 using FlintLauncher.Core.Instances;
@@ -37,7 +38,8 @@ public class GlobalLaunchSettingsStub
         Directory.CreateDirectory(configDir);
         Store = new FlintConfigStore(
             new AbsolutePath(Path.Combine(configDir, "flint.json")),
-            FlintJsonContext.Default.FlintConfigFile);
+            FlintJsonContext.Default.FlintConfigFile, TestValidation.Validation,
+            NullLoggerFactory.Instance.CreateLogger<FlintConfigStore>());
 
         StubSet("ShowGameTime", true);
         StubSet("ShowGameTimeWithoutDays", false);
@@ -85,9 +87,20 @@ public class GlobalLaunchSettingsStub
 
     public void StubSet(string id, object? value) => Store.Set(id, value);
 
+    /// <summary>Puts a snapshot the write path refuses in front of the store the way a
+    /// hand-edited file does: written to disk, then adopted by a reload (a loaded violation
+    /// is kept).</summary>
+    public void StubLoadRaw(FlintConfigFile snapshot)
+    {
+        new TypedJsonFile<FlintConfigFile>(Store.FilePath, FlintJsonContext.Default.FlintConfigFile).Save(snapshot);
+        Store.Reload();
+    }
+
     /// <summary>The typed instance environment over this store (the instance.json stack).</summary>
     public InstanceEnvironment Environment =>
-        new(Store.Monitor, FlintJsonContext.Default.InstanceConfigFile, FlintJsonContext.Default.InstanceStateFile);
+        new(Store.Monitor, FlintJsonContext.Default.InstanceConfigFile,
+            FlintJsonContext.Default.InstanceStateFile, TestValidation.Validation,
+            NullLoggerFactory.Instance);
 
     public static implicit operator InstanceEnvironment(
         GlobalLaunchSettingsStub stub) => stub.Environment;
@@ -229,7 +242,8 @@ public sealed class LaunchFixture : IDisposable
             new InstanceJsonSettingsObject(
                 new AbsolutePath(instanceRoot), new InstanceEnvironment(
                     Global.Store.Monitor, FlintJsonContext.Default.InstanceConfigFile,
-                    FlintJsonContext.Default.InstanceStateFile)),
+                    FlintJsonContext.Default.InstanceStateFile, TestValidation.Validation,
+                    NullLoggerFactory.Instance)),
             new AbsolutePath(instanceRoot),
             // the ctor-injected store root (InstanceList does the same in the host): the
             // assets/library anchors hang off it

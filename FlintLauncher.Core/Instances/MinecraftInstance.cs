@@ -63,6 +63,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using FlintLauncher.Core.Config;
 using FlintLauncher.Core.IO;
 using FlintLauncher.Core.Java;
 using FlintLauncher.Core.Launch;
@@ -697,7 +698,7 @@ public class MinecraftInstance : BaseInstance, IPackProfileEnv
         }
 
         // custom env
-        InsertCustomEnv(env, Variant.AsString(Settings.Get("Env")));
+        InsertCustomEnv(env, Settings.Get("Env"));
         return env;
     }
 
@@ -990,8 +991,7 @@ public class MinecraftInstance : BaseInstance, IPackProfileEnv
         outList.Add(emptyLine);
 
         // environment variables
-        var env = Variant.AsString(settings.Get("Env"));
-        var envMap = SettingsJson.ToMap(env);
+        var envMap = EnvMapJsonConverter.FromObject(settings.Get("Env")) ?? new EnvMap();
         if (envMap.Count != 0)
         {
             outList.Add("Custom environment variables:");
@@ -1324,10 +1324,11 @@ public class MinecraftInstance : BaseInstance, IPackProfileEnv
 
     // ------------------------------------------------------------------------ helpers
 
-    private static void InsertCustomEnv(SortedDictionary<string, string> env, string value)
+    /// <summary>The custom environment the setting declares, whichever form it holds it in
+    /// — the typed map, or its JSON text.</summary>
+    private static void InsertCustomEnv(SortedDictionary<string, string> env, object? setting)
     {
-        var envMap = SettingsJson.ToMap(value);
-        if (envMap.Count == 0)
+        if (EnvMapJsonConverter.FromObject(setting) is not { } envMap)
         {
             return;
         }

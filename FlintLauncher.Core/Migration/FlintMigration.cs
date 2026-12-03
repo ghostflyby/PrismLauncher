@@ -3,10 +3,10 @@
 
 using System.Globalization;
 using System.Security;
-using System.Text.Json.Serialization.Metadata;
 using FlintLauncher.Core.Config;
 using FlintLauncher.Core.Secrets;
 using FlintLauncher.Core.State;
+using FlintLauncher.Core.Validation;
 using TruePath;
 
 namespace FlintLauncher.Core.Migration;
@@ -60,8 +60,7 @@ public static class FlintMigration
     /// remount seal their decision records only over a pass that completed.</summary>
     public static Result RunAll(FlintPaths paths, MigrationDecisionStore? decisions,
         FlintConfigStore config, ISecretStore secrets, LauncherStateStore state,
-        IEnumerable<AbsolutePath> instanceRoots, JsonTypeInfo<InstanceConfigFile> configInfo,
-        JsonTypeInfo<InstanceStateFile> stateInfo)
+        IEnumerable<AbsolutePath> instanceRoots, InstanceEnvironment environment)
     {
         var remount = TryHalf(() => FlintLegacyMigration.ExecuteIfNeeded(paths, decisions),
             FlintLegacyMigration.Result.Skipped);
@@ -77,7 +76,7 @@ public static class FlintMigration
             return import;
         }, FlintConfigImporter.ImportResult.Idle);
 
-        var instances = TryHalf(() => LegacyInstanceConversion.Convert(instanceRoots, configInfo, stateInfo),
+        var instances = TryHalf(() => LegacyInstanceConversion.Convert(instanceRoots, environment),
             LegacyInstanceConversion.Result.None);
         return new Result(remount, configResult, instances);
     }
@@ -112,10 +111,12 @@ public static class FlintMigration
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException
                                       or SecurityException or NotSupportedException
-                                      or ArgumentException or InvalidOperationException)
+                                      or ArgumentException or InvalidOperationException
+                                      or ValidationFailedException)
         {
-            // one bad half (an unreadable INI, a locked store file) must not strand the
-            // others: the run reports the idle outcome for this half and continues
+            // one bad half (an unreadable INI, a locked store file, a projection write the
+            // config rules refuse) must not strand the others: the run reports the idle
+            // outcome for this half and continues
             return idle;
         }
     }

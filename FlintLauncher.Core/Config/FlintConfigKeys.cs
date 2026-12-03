@@ -18,13 +18,15 @@ namespace FlintLauncher.Core.Config;
 /// <summary>One settings key: identity, boxed record default (the wire's type anchor),
 /// whether the value is a store secret, the resolved-value getter and the typed setter
 /// (applied immutably over a resolved config; coerces INI/JSON/boxed inputs like the C++
-/// QVariant reads did).</summary>
+/// QVariant reads did), and the JSON shape a JSON-shaped value takes (null for a
+/// scalar).</summary>
 public sealed record ConfigKeyEntry(
     string Key,
     object? Default,
     bool Secret,
     Func<FlintConfigFile, object?> Get,
-    Func<FlintConfigFile, object?, FlintConfigFile> Apply);
+    Func<FlintConfigFile, object?, FlintConfigFile> Apply,
+    SettingsJsonShape? JsonShape = null);
 
 public static class FlintConfigKeys
 {
@@ -81,11 +83,20 @@ public static class FlintConfigKeys
 
     public static object? Default(string key) => AllMap.GetValueOrDefault(Canonical(key))?.Default;
 
+    /// <summary>The JSON shape a JSON-shaped key takes; null for a scalar key.</summary>
+    public static SettingsJsonShape? ShapeOf(string key) => AllMap.GetValueOrDefault(Canonical(key))?.JsonShape;
+
     public static bool IsSecret(string key) => SecretKeys.Contains(Canonical(key));
 
     private static ConfigKeyEntry Entry(string key, Func<FlintConfigFile, object?> get,
         Func<FlintConfigFile, object?, FlintConfigFile> apply) =>
         new(key, Default0(get), Secret: false, get, apply);
+
+    /// <summary>A key whose value is JSON, stored through a setter that also reads the
+    /// legacy JSON-text form.</summary>
+    private static ConfigKeyEntry JsonEntry(string key, SettingsJsonShape shape,
+        Func<FlintConfigFile, object?> get, Func<FlintConfigFile, object?, FlintConfigFile> apply) =>
+        new(key, Default0(get), Secret: false, get, apply, shape);
 
     private static ConfigKeyEntry SecretEntry(string key) =>
         new(key, "", Secret: true, _ => "", static (f, _) => f);
@@ -234,7 +245,7 @@ public static class FlintConfigKeys
             Entry("OnlineFixes",
                 f => f.MinecraftMisc.OnlineFixes,
                 (f, v) => f with { MinecraftMisc = f.MinecraftMisc with { OnlineFixes = Variant.AsBool(v) } }),
-            Entry("Env",
+            JsonEntry("Env", SettingsJsonShape.Map,
                 f => f.MinecraftMisc.Env,
                 (f, v) => f with { MinecraftMisc = f.MinecraftMisc with { Env = EnvMapJsonConverter.FromObject(v) } }),
 
@@ -260,7 +271,7 @@ public static class FlintConfigKeys
                         DownloadGameFilesDuringInstanceCreation = Variant.AsBool(v),
                     },
                 }),
-            Entry("ModUpdateReleaseTypes",
+            JsonEntry("ModUpdateReleaseTypes", SettingsJsonShape.StringList,
                 f => f.ModDownload.ModUpdateReleaseTypes,
                 (f, v) => f with { ModDownload = f.ModDownload with { ModUpdateReleaseTypes = Variant.AsString(v) } }),
 

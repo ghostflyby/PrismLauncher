@@ -10,12 +10,17 @@
 //  - the flame class joins "FlameApi" (FlameClient Options.BaseUrl/ApiKey);
 //  - the modrinth class joins "ModrinthApi" (ModrinthClient Options.BaseUrl).
 
+using System.ComponentModel.DataAnnotations;
 using System.Net;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using FlintLauncher.Core.Validation;
 using FlintLauncher.ExternalApi.Flame;
 using FlintLauncher.ExternalApi.Modrinth;
+using FlintLauncher.Web.Models;
+using FlintLauncher.Web.Services;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace FlintLauncher.Tests;
@@ -78,13 +83,53 @@ public class FlintApiFlameResourceTests : IDisposable
     }
 
     [Fact]
-    public async Task Flame_Search_UnknownType_Is400()
+    public async Task Flame_Search_UnknownType_IsInvalidRequest()
     {
         await using var host = await FlintApiHost.StartAsync(flame: _flameApi);
         var response = await host.GetAsync("/api/v1/modplatform/flame/search?type=floppies");
+        await WaveEnvelope.AssertInvalidRequestAsync(response, "type");
+    }
+
+    // the provider route value and the type keep the matching they had before the rule
+    [Fact]
+    public async Task Flame_Search_Provider_And_Type_Are_Matched_Trimmed_And_Case_Insensitively()
+    {
+        _server.SearchJson = """{"data":[]}""";
+
+        await using var host = await FlintApiHost.StartAsync(flame: _flameApi);
+        var response = await host.GetAsync("/api/v1/modplatform/ Flame /search?type= ShaderPacks ");
+        response.EnsureSuccessStatusCode();
+
+        Assert.Equal("6552", _server.LastQuery["classId"]);
+    }
+
+    [Fact]
+    public async Task Flame_Search_Loader_The_Search_Does_Not_Filter_IsInvalidRequest()
+    {
+        await using var host = await FlintApiHost.StartAsync(flame: _flameApi);
+        var response = await host.GetAsync("/api/v1/modplatform/flame/search?loader=liteloader");
+        await WaveEnvelope.AssertInvalidRequestAsync(response, "loader");
+    }
+
+    [Fact]
+    public async Task Flame_Categories_NonNumericClassId_IsInvalidRequest()
+    {
+        await using var host = await FlintApiHost.StartAsync(flame: _flameApi);
+        var response = await host.GetAsync("/api/v1/modplatform/flame/categories?classId=twelve");
+        await WaveEnvelope.AssertInvalidRequestAsync(response, "classId");
+    }
+
+    [Fact]
+    public async Task Flame_Search_NonNumericOffset_IsABindingFailure()
+    {
+        await using var host = await FlintApiHost.StartAsync(flame: _flameApi);
+        var response = await host.GetAsync("/api/v1/modplatform/flame/search?offset=abc");
+
+        // the Int32 member binds by its type: the failed parse is a binding failure (a bare
+        // 400, not the envelope), and the handler never runs
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-        var error = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
-        Assert.Equal("invalid_type", error.GetProperty("error").GetProperty("code").GetString());
+        Assert.Empty(await response.Content.ReadAsStringAsync());
+        Assert.Equal("", _server.LastPath);
     }
 
     [Fact]
@@ -146,17 +191,160 @@ public class FlintApiFlameResourceTests : IDisposable
     }
 
     [Fact]
+    public async Task Flame_Description_NonNumericProjectId_IsInvalidRequest()
+    {
+        await using var host = await FlintApiHost.StartAsync(flame: _flameApi);
+        var response = await host.GetAsync("/api/v1/modplatform/flame/mods/jei/description");
+        await WaveEnvelope.AssertInvalidRequestAsync(response, "projectId");
+    }
+
+    [Fact]
     public async Task Flame_Changelog_RequiresFileId()
     {
         await using var host = await FlintApiHost.StartAsync(flame: _flameApi);
         var missing = await host.GetAsync("/api/v1/modplatform/flame/mods/306612/changelog");
-        Assert.Equal(HttpStatusCode.BadRequest, missing.StatusCode);
+        await WaveEnvelope.AssertInvalidRequestAsync(missing, "fileId");
 
         var ok = await host.GetAsync("/api/v1/modplatform/flame/mods/306612/changelog?fileId=4446");
         ok.EnsureSuccessStatusCode();
         var body = JsonDocument.Parse(await ok.Content.ReadAsStringAsync()).RootElement;
         Assert.Equal("changelog text", body.GetProperty("body").GetString());
         Assert.Contains("/mods/306612/files/4446/changelog", _server.LastPath);
+    }
+}
+
+/// <summary>The provider route/query records' rules without a host (docs/VALIDATION.md
+/// section 8): which value fails, and under which member.</summary>
+public class ProviderQueryValidationTests : IDisposable
+{
+    private readonly ServiceProvider _provider;
+
+    public ProviderQueryValidationTests()
+    {
+        var services = new ServiceCollection();
+        services.AddApiValidation();
+        _provider = services.BuildServiceProvider();
+    }
+
+    public void Dispose() => _provider.Dispose();
+
+    private FlintValidation Validation => _provider.GetRequiredService<FlintValidation>();
+
+    private string[] MembersOf<T>(T query) where T : class =>
+        Validation.Validate(query).Failures.Select(static failure => failure.Member).ToArray();
+
+    [Fact]
+    public void The_Provider_Names_One_Of_The_Two_Platforms()
+    {
+        foreach (var provider in new[] { "modrinth", "flame", " Flame " })
+        {
+            Assert.True(Validation.Validate(new ProviderVersionsQuery(provider, "jei")).Succeeded, provider);
+        }
+
+        foreach (var provider in new[] { "ftb", "curseforge", "" })
+        {
+            Assert.Equal(["provider"], MembersOf(new ProviderVersionsQuery(provider, "jei")));
+        }
+    }
+
+    [Fact]
+    public void The_Type_Names_A_Search_Type_And_Modrinth_Has_No_Worlds()
+    {
+        foreach (var type in new[]
+                 {
+                     "", "mods", "resourcepacks", "texturepacks", "shaderpacks", "datapacks", "modpacks", " ShaderPacks ",
+                 })
+        {
+            Assert.True(Validation.Validate(new ProviderSearchQuery("flame", type)).Succeeded, type);
+        }
+
+        // CurseForge searches worlds; the texture-pack spelling is accepted on both providers
+        Assert.True(Validation.Validate(new ProviderSearchQuery("flame", "worlds")).Succeeded);
+        Assert.True(Validation.Validate(new ProviderCategoriesQuery("modrinth", "texturepacks")).Succeeded);
+
+        foreach (var type in new[] { "floppies", "mod", "resource" })
+        {
+            Assert.Equal(["type"], MembersOf(new ProviderSearchQuery("flame", type)));
+        }
+
+        Assert.Equal(["type"], MembersOf(new ProviderSearchQuery("modrinth", "worlds")));
+        Assert.Equal(["type"], MembersOf(new ProviderCategoriesQuery("modrinth", "worlds")));
+    }
+
+    [Fact]
+    public void The_Loader_Names_One_The_Provider_Searches()
+    {
+        foreach (var loader in new[] { "", "fabric", " NeoForge ", "quilt", "forge" })
+        {
+            Assert.True(Validation.Validate(new ProviderSearchQuery("flame", Loader: loader)).Succeeded, loader);
+        }
+
+        // CurseForge filters the four mainstream loaders only
+        foreach (var loader in new[] { "liteloader", "babric", "cauldron", "rift" })
+        {
+            Assert.Equal(["loader"], MembersOf(new ProviderSearchQuery("flame", Loader: loader)));
+        }
+
+        foreach (var loader in new[] { "liteloader", "babric", "bta-babric", "legacy-fabric", "ornithe", "rift" })
+        {
+            Assert.True(Validation.Validate(new ProviderSearchQuery("modrinth", Loader: loader)).Succeeded, loader);
+        }
+
+        // Modrinth facets its own loader set: Cauldron and an unknown name are refused
+        foreach (var loader in new[] { "cauldron", "unknown-thing" })
+        {
+            Assert.Equal(["loader"], MembersOf(new ProviderSearchQuery("modrinth", Loader: loader)));
+        }
+
+        // the loader rule belongs to a known provider: an unknown one fails on its own member
+        Assert.Equal(["provider"], MembersOf(new ProviderSearchQuery("ftb", Loader: "unknown-thing")));
+    }
+
+    [Fact]
+    public void A_Class_Id_Is_A_Number_Only_Where_It_Is_Read()
+    {
+        Assert.True(Validation.Validate(new ProviderCategoriesQuery("flame", "", "1234")).Succeeded);
+        Assert.True(Validation.Validate(new ProviderCategoriesQuery("flame", "", " ")).Succeeded);
+
+        Assert.Equal(["classId"], MembersOf(new ProviderCategoriesQuery("flame", "", "twelve")));
+
+        // Modrinth has no class ids: the value is never read
+        Assert.True(Validation.Validate(new ProviderCategoriesQuery("modrinth", "", "twelve")).Succeeded);
+    }
+
+    [Fact]
+    public void A_CurseForge_Project_Id_Is_Numeric()
+    {
+        Assert.True(Validation.Validate(new ProviderProjectQuery("flame", "306612")).Succeeded);
+        Assert.True(Validation.Validate(new ProviderProjectQuery("modrinth", "my-slug")).Succeeded);
+
+        // an Int32: digits beyond its range are refused as well, so the handler's parse cannot throw
+        foreach (var projectId in new[] { "jei", "99999999999" })
+        {
+            Assert.Equal(["projectId"], MembersOf(new ProviderProjectQuery("flame", projectId)));
+        }
+    }
+
+    [Fact]
+    public void The_Changelog_Is_CurseForge_Only_And_Needs_A_File_Id()
+    {
+        Assert.True(Validation.Validate(new ProviderChangelogQuery("flame", "306612", "4446")).Succeeded);
+
+        Assert.Equal(["fileId"], MembersOf(new ProviderChangelogQuery("flame", "306612")));
+        Assert.Equal(["projectId", "fileId"], MembersOf(new ProviderChangelogQuery("flame", "jei", "abc")));
+
+        // a known provider other than CurseForge fails on the provider alone; an unknown one too
+        Assert.Equal(["provider"], MembersOf(new ProviderChangelogQuery("modrinth", "projId1", "1")));
+        Assert.Equal(["provider"], MembersOf(new ProviderChangelogQuery("ftb", "1", "1")));
+    }
+
+    [Fact]
+    public void The_Version_List_Needs_A_Project_Id()
+    {
+        Assert.True(Validation.Validate(new ProviderVersionsQuery("modrinth", "jei")).Succeeded);
+
+        Assert.Equal(["projectId"], MembersOf(new ProviderVersionsQuery("modrinth")));
+        Assert.Equal(["provider", "projectId"], MembersOf(new ProviderVersionsQuery("ftb", " ")));
     }
 }
 
@@ -290,13 +478,11 @@ public class FlintApiModrinthResourceTests : IDisposable
     }
 
     [Fact]
-    public async Task Modrinth_Search_Worlds_Is400()
+    public async Task Modrinth_Search_Worlds_IsInvalidRequest()
     {
         await using var host = await FlintApiHost.StartAsync();
         var response = await host.GetAsync("/api/v1/modplatform/modrinth/search?type=worlds");
-        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-        var error = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
-        Assert.Equal("invalid_type", error.GetProperty("error").GetProperty("code").GetString());
+        await WaveEnvelope.AssertInvalidRequestAsync(response, "type");
     }
 
     [Fact]
@@ -362,8 +548,6 @@ public class FlintApiModrinthResourceTests : IDisposable
     {
         await using var host = await FlintApiHost.StartAsync();
         var response = await host.GetAsync("/api/v1/modplatform/modrinth/mods/projId1/changelog?fileId=1");
-        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-        var error = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
-        Assert.Equal("invalid_request", error.GetProperty("error").GetProperty("code").GetString());
+        await WaveEnvelope.AssertInvalidRequestAsync(response, "provider");
     }
 }

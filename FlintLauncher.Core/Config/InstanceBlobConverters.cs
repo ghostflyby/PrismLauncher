@@ -129,8 +129,9 @@ public sealed class EnvMapJsonConverter : JsonConverter<EnvMap>
 
 /// <summary>The registered-shortcuts list (ShortcutData: name/filePath/target). Read
 /// compatibility: the legacy wire form was a string holding the compact JSON array, and
-/// the former reader dropped entries whose path does not exist — both preserved here
-/// (the existence filter runs at deserialize, which is when the former read ran).</summary>
+/// the former reader dropped entries whose path does not exist — both preserved here. The
+/// existence filter runs wherever the JSON is read (at deserialize, and at a settings
+/// write, which parses the JSON text); a list already stored is handed out as it is.</summary>
 public sealed class ShortcutListJsonConverter : JsonConverter<List<ShortcutData>?>
 {
     /// <summary>The settings/registry entry point: the value arrives as the native list

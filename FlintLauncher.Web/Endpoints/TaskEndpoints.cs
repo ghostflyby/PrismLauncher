@@ -7,6 +7,7 @@ using System.Text.Json;
 using FlintLauncher.Web.Models;
 using FlintLauncher.Web.OpenApi;
 using FlintLauncher.Web.Services;
+using Microsoft.AspNetCore.Mvc;
 
 namespace FlintLauncher.Web.Endpoints;
 
@@ -15,11 +16,11 @@ public static class TaskEndpoints
     public static void MapTasks(this RouteGroupBuilder api)
     {
         api.WithTags("Tasks");
-        api.MapGet("/tasks", (FlintTaskRegistry registry) =>
+        api.MapGet("/tasks", ([FromServices] FlintTaskRegistry registry) =>
                 Results.Ok(registry.All().Select(registry.View).ToArray()))
             .Produces<TaskView[]>();
 
-        api.MapGet("/tasks/{id}", (string id, FlintTaskRegistry registry) =>
+        api.MapGet("/tasks/{id}", (string id, [FromServices] FlintTaskRegistry registry) =>
         {
             var entry = registry.Get(id);
             return entry is null
@@ -27,7 +28,7 @@ public static class TaskEndpoints
                 : Results.Ok(registry.View(entry));
         }).Produces<TaskView>();
 
-        api.MapPost("/tasks/{id}/abort", (string id, FlintTaskRegistry registry) =>
+        api.MapPost("/tasks/{id}/abort", (string id, [FromServices] FlintTaskRegistry registry) =>
         {
             var entry = registry.Get(id);
             if (entry is null)
@@ -44,7 +45,7 @@ public static class TaskEndpoints
             return Results.NoContent();
         }).Produces(204);
 
-        api.MapPost("/tasks/{id}/proceed", (string id, FlintTaskRegistry registry) =>
+        api.MapPost("/tasks/{id}/proceed", (string id, [FromServices] FlintTaskRegistry registry) =>
         {
             var entry = registry.Get(id);
             if (entry is null)
@@ -76,7 +77,7 @@ public static class TaskEndpoints
             return Results.Ok(registry.View(entry));
         }).Produces<TaskView>();
 
-        api.MapGet("/tasks/{id}/log", (string id, int? since, FlintTaskRegistry registry) =>
+        api.MapGet("/tasks/{id}/log", (string id, int? since, [FromServices] FlintTaskRegistry registry) =>
         {
             var entry = registry.Get(id);
             if (entry is null)
@@ -90,7 +91,7 @@ public static class TaskEndpoints
 
         // SSE: log lines as data events, the terminal state as a final "state" event.
         api.MapGet("/tasks/{id}/stream", async Task (string id, HttpContext ctx,
-            FlintTaskRegistry registry,
+            [FromServices] FlintTaskRegistry registry,
             CancellationToken requestAborted) =>
         {
             var entry = registry.Get(id);

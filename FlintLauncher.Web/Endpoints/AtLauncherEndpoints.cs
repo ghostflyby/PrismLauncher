@@ -23,6 +23,7 @@ using FlintLauncher.Core.Tasks;
 using FlintLauncher.ExternalApi.AtLauncher;
 using FlintLauncher.Web.Models;
 using FlintLauncher.Web.Services;
+using Microsoft.AspNetCore.Mvc;
 using TruePath;
 
 namespace FlintLauncher.Web.Endpoints;
@@ -34,7 +35,7 @@ public static class AtLauncherEndpoints
         api.WithTags("ModPlatform");
         // ------------------------------------------------ modplatform/atlauncher/packs
         // the packsnew.json pass-through (AtlListModel::loadIndexedPack's mapping)
-        api.MapGet("/modplatform/atlauncher/packs", (AtLauncherClient atlauncher, HttpClient http) =>
+        api.MapGet("/modplatform/atlauncher/packs", ([FromServices] AtLauncherClient atlauncher, [FromServices] HttpClient http) =>
                 WithIndexAsync(atlauncher, http, packs => Results.Ok(packs.Select(PackView).ToArray())))
             .Produces<AtLauncherPackView[]>();
 
@@ -42,7 +43,7 @@ public static class AtLauncherEndpoints
         // the index carries each pack's version list (the ATL CDN has no per-pack index URL,
         // so this re-reads packsnew.json and matches the pack by name, case-insensitively)
         api.MapGet("/modplatform/atlauncher/packs/{name}/versions", (string name,
-                AtLauncherClient atlauncher, HttpClient http) => WithIndexAsync(
+                [FromServices] AtLauncherClient atlauncher, [FromServices] HttpClient http) => WithIndexAsync(
                 atlauncher, http,
                 packs =>
                 {
@@ -58,21 +59,12 @@ public static class AtLauncherEndpoints
 
         // ------------------------------------------------ modplatform/atlauncher/install
         api.MapPost("/modplatform/atlauncher/install", async Task<IResult> (
-            AtLauncherInstallRequest request, AtLauncherClient atlauncherApi, HttpClient http,
-            InstanceList instances, InstanceMutationLock instanceLock) =>
+            AtLauncherInstallRequest request, [FromServices] AtLauncherClient atlauncherApi, [FromServices] HttpClient http,
+            [FromServices] InstanceList instances, [FromServices] InstanceMutationLock instanceLock) =>
         {
-            if (string.IsNullOrWhiteSpace(request.Name) || string.IsNullOrWhiteSpace(request.Version))
-            {
-                return ApiJson.Error("invalid_body", "'name' and 'version' are required", 400);
-            }
-
             // the request's client is resolved up front: a serverUrl override derives its own
             // client, the shared one is never mutated (nothing to restore)
-            var atlauncher = ResolveApi(atlauncherApi, request.ServerUrl, out var serverError);
-            if (serverError is not null)
-            {
-                return serverError;
-            }
+            var atlauncher = ResolveApi(atlauncherApi, request.ServerUrl);
 
             await instanceLock.WaitAsync();
             try
@@ -133,25 +125,17 @@ public static class AtLauncherEndpoints
     // ----------------------------------------------------------------- helpers
 
     /// <summary>The request's ATLauncher client: the shared one, or — with a `serverUrl`
-    /// override — a derived client, leaving the shared instance untouched. Returns the error
-    /// result for a malformed override.</summary>
-    private static AtLauncherClient ResolveApi(AtLauncherClient atlauncher, string? serverUrl, out IResult? error)
+    /// override — a derived client, leaving the shared instance untouched. A set override is
+    /// an absolute http(s) URL by the request record's rule; a blank one means "no
+    /// override".</summary>
+    private static AtLauncherClient ResolveApi(AtLauncherClient atlauncher, string? serverUrl)
     {
-        error = null;
         if (string.IsNullOrWhiteSpace(serverUrl))
         {
             return atlauncher;
         }
 
         var trimmed = serverUrl.Trim();
-        if (!Uri.TryCreate(trimmed, UriKind.Absolute, out var server) ||
-            server.Scheme is not ("http" or "https"))
-        {
-            error = ApiJson.Error("invalid_server_url",
-                "'serverUrl' must be an absolute http(s) URL", 400);
-            return atlauncher;
-        }
-
         // the URL builders concatenate directly onto the base, so keep the slash
         return new AtLauncherClient(new AtLauncherClientOptions
         {

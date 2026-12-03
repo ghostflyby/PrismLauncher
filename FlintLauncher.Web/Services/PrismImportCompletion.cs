@@ -30,7 +30,8 @@ public sealed class PrismImportCompletion(
     MigrationDecisionStore migrationDecisions,
     AccountList accounts,
     InstanceList instances,
-    InstanceMutationLock instanceLock)
+    InstanceMutationLock instanceLock,
+    ILogger<PrismImportCompletion> logger)
 {
     public void Run()
     {
@@ -58,9 +59,10 @@ public sealed class PrismImportCompletion(
             // (merge semantics — a value the user already wrote wins over the INI). A run
             // seals the candidate view's one-shot record: the chain file stays on disk and
             // would otherwise be re-proposed forever.
-            if (FlintConfigImporter.Import(paths, config, secrets, state).ImportedIni is not null)
+            if (FlintConfigImporter.Import(paths, config, secrets, state) is { ImportedIni: not null } import)
             {
                 FlintMigration.SealConfigDecision(migrationDecisions);
+                ReportRefused(import.Rejected);
             }
         }
         catch
@@ -72,8 +74,7 @@ public sealed class PrismImportCompletion(
         {
             // the imported instance directories carry only instance.cfg: materialize
             // instance.json (and the time trio's home) so discovery lists them
-            LegacyInstanceConversion.Convert(instances.InstanceDirs,
-                instances.Environment.ConfigInfo, instances.Environment.StateInfo);
+            ReportRefused(LegacyInstanceConversion.Convert(instances.InstanceDirs, instances.Environment).Rejected);
         }
         catch
         {
@@ -107,6 +108,18 @@ public sealed class PrismImportCompletion(
         catch
         {
             // a reload failure must not break the task terminal event
+        }
+    }
+
+    /// <summary>One warning per legacy value the rules refused: the import completed
+    /// without it, which the user should hear rather than guess.</summary>
+    private void ReportRefused(IReadOnlyList<RejectedLegacyValue> rejected)
+    {
+        foreach (var value in rejected)
+        {
+            logger.LogWarning(
+                "the legacy value '{Key}={Value}' of {Source} was not imported, its setting keeps its previous value: {Reason}",
+                value.Key, value.Value, value.Source, value.Reason);
         }
     }
 }

@@ -57,6 +57,7 @@ using FlintLauncher.Core.IO;
 using FlintLauncher.Core.Launch;
 using FlintLauncher.Core.Minecraft.Worlds;
 using FlintLauncher.Core.Net;
+using FlintLauncher.Core.Settings;
 using FlintLauncher.Core.Tasks;
 using FlintLauncher.ExternalApi.Flame;
 using FlintLauncher.ExternalApi.Modrinth;
@@ -313,19 +314,38 @@ public sealed partial class FlameCreationTask : InstanceTask
         // only set memory if this is a fresh instance
         if (recommendedRam > 0)
         {
+            // an unknown system size bounds nothing: like DefaultMaxMemAlloc, the
+            // recommendation stands instead of being reduced by 90% of zero
             var sysMiB = HardwareInfo.TotalRamMiB();
-            var max = (ulong)(sysMiB * 0.9);
-
-            if ((ulong)recommendedRam > max)
+            if (sysMiB > 0)
             {
-                LogWarning($"The recommended memory of the modpack exceeds 90% of your system RAM—reducing it " +
-                           $"from {recommendedRam} MiB to {max} MiB!");
-                recommendedRam = (int)max;
+                var max = (ulong)(sysMiB * 0.9);
+                if ((ulong)recommendedRam > max)
+                {
+                    LogWarning($"The recommended memory of the modpack exceeds 90% of your system RAM—reducing it " +
+                               $"from {recommendedRam} MiB to {max} MiB!");
+                    recommendedRam = (int)max;
+                }
             }
 
-            // writing MaxMemAlloc sets the instance-layer member, which IS the override
-            // (the derived OverrideMemory gate reads true; no separate gate write exists)
-            _newInstance.Settings.Set("MaxMemAlloc", recommendedRam);
+            // the bounds the instance store accepts on its own: under the smallest allocation
+            // the setting's rule refuses the value, and under the minimum the fresh instance
+            // inherits the pair is reversed. Either way the instance keeps the global pair,
+            // which allocates at least what is left of the recommendation. Above the largest
+            // allocation — reachable only with an unknown system size, which bounds nothing —
+            // the value is cut to it
+            var inheritedMin = Variant.AsInt(_newInstance.Settings.Get("MinMemAlloc"));
+            if (recommendedRam >= MemoryConfig.MinimumAlloc && recommendedRam >= inheritedMin)
+            {
+                // writing MaxMemAlloc sets the instance-layer member, which IS the override
+                // (the derived OverrideMemory gate reads true; no gate write exists)
+                _newInstance.Settings.Set("MaxMemAlloc", Math.Min(recommendedRam, MemoryConfig.MaximumAlloc));
+            }
+            else if (recommendedRam >= MemoryConfig.MinimumAlloc)
+            {
+                LogWarning($"The recommended memory of the modpack ({recommendedRam} MiB) is below the configured " +
+                           $"minimum ({inheritedMin} MiB); the instance keeps the global memory settings.");
+            }
         }
 
         var jarmodsPath = StagingPath / "minecraft" / "jarmods";

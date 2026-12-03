@@ -23,13 +23,16 @@
 // All types are registered into FlintJsonContext (AOT red line: a missing root registration
 // is a runtime failure, not a compile error).
 
+using System.ComponentModel.DataAnnotations;
 using System.Text.Json.Serialization;
 using FlintLauncher.Core.Instances;
+using Microsoft.Extensions.Validation;
 
 namespace FlintLauncher.Core.Config;
 
 /// <summary>The instance.json root. One object with a camelCase member per domain;
 /// absent scalar members inherit from the user layer or the registered defaults.</summary>
+[ValidatableType]
 public sealed record InstanceConfigFile
 {
     /// <summary>The fresh-instance shape: every scalar unset, every domain constructed.</summary>
@@ -91,8 +94,10 @@ public sealed record InstanceJavaConfig
 /// <summary>JVM memory allocation (OverrideMemory family).</summary>
 public sealed record InstanceMemoryConfig
 {
+    [Range(MemoryConfig.MinimumAlloc, MemoryConfig.MaximumAlloc)]
     public int? MinMemAlloc { get; init; }
 
+    [Range(MemoryConfig.MinimumAlloc, MemoryConfig.MaximumAlloc)]
     public int? MaxMemAlloc { get; init; }
 
     // PermGen died with the Java <8 support floor (2026-10-05): PermSize is a pre-8 concept.
@@ -103,7 +108,11 @@ public sealed record InstanceMemoryConfig
 public sealed record InstanceWindowConfig
 {
     public bool? LaunchMaximized { get; init; }
+
+    [Range(1, int.MaxValue)]
     public int? MinecraftWinWidth { get; init; }
+
+    [Range(1, int.MaxValue)]
     public int? MinecraftWinHeight { get; init; }
 }
 
@@ -217,8 +226,9 @@ public sealed record InstanceMiscConfig
     public bool? UseLatestMinecraftVersion { get; init; }
     public string? UseLatestMinecraftVersionType { get; init; }
 
-    /// <summary>The format discriminator ("OneSix" is the only instantiable type; unknown
-    /// types load as NullInstance). Defaults to OneSix through its Setting registration.</summary>
+    /// <summary>The format discriminator ("OneSix" is the only instantiable type; "" and
+    /// unset inherit the OneSix default, unknown types load as NullInstance). Defaults to
+    /// OneSix through its Setting registration.</summary>
     public string? InstanceType { get; init; }
 }
 

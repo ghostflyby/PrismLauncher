@@ -269,7 +269,7 @@ public sealed partial class InstanceImportTask(
         // the zip's instance.cfg becomes instance.json FIRST — the fixups below then write
         // over the converted payload (iconKey, notes, gated overrides survive); the cfg
         // itself stays untouched
-        LegacyInstanceConversion.ConvertOne(StagingPath, environment.ConfigInfo, environment.StateInfo);
+        LegacyInstanceConversion.ConvertOne(StagingPath, environment);
 
         var instance = new NullInstance(
             new InstanceJsonSettingsObject(StagingPath, environment), StagingPath);

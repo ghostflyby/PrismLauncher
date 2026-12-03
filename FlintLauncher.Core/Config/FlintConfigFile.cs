@@ -16,16 +16,20 @@
 // live in the secret store (FlintLauncher.Core.Secrets) and code reads them by name through
 // ISecretStore — the config format carries no secret fields.
 
+using System.ComponentModel.DataAnnotations;
 using System.Diagnostics.CodeAnalysis;
 using System.Text.Json.Serialization;
 using FlintLauncher.Core.Launch;
+using FlintLauncher.Core.Validation;
 using FlintLauncher.ExternalApi.Paste;
+using Microsoft.Extensions.Validation;
 
 namespace FlintLauncher.Core.Config;
 
 /// <summary>The flint.json user-layer root. The JSON shape is one object with a
 /// camelCase member per domain; a future system layer is another
 /// payload of the same record at the head of the fold stack — the format does not change.</summary>
+[ValidatableType]
 [DynamicallyAccessedMembers(ConfigRecord.Members)]
 public sealed record FlintConfigFile
 {
@@ -203,13 +207,23 @@ public sealed record LauncherConfig
     /// shape survives unchanged (the group keys stay).</summary>
     public bool? MenuBarInsteadOfToolBar { get; init; }
 
+    [Range(1, int.MaxValue)]
     public int? NumberOfConcurrentTasks { get; init; }
+
+    [Range(1, int.MaxValue)]
     public int? NumberOfConcurrentDownloads { get; init; }
+
+    [Range(0, int.MaxValue)]
     public int? NumberOfManualRetries { get; init; }
+
     public int? RequestTimeout { get; init; }
     public bool? CloseAfterLaunch { get; init; }
     public bool? QuitAfterGameStop { get; init; }
+
+    [OneOf("Name", "LastLaunch", "Playtime")]
     public string? InstSortMode { get; init; }
+
+    [OneOf("AskEverytime", "PhysicalDir", "MetadataOnly")]
     public string? InstRenamingMode { get; init; }
 }
 
@@ -222,6 +236,8 @@ public sealed record ConsoleConfig
     public bool? AutoCloseConsole { get; init; }
     public bool? ShowConsoleOnError { get; init; }
     public bool? LogPrePostOutput { get; init; }
+
+    [Range(10000, 1000000)]
     public int? ConsoleMaxLines { get; init; }
     public bool? ConsoleOverflowStop { get; init; }
 }
@@ -241,13 +257,17 @@ public sealed record GameTimeConfig
 public sealed record WindowConfig
 {
     public bool? LaunchMaximized { get; init; }
+
+    [Range(1, int.MaxValue)]
     public int? MinecraftWinWidth { get; init; }
+
+    [Range(1, int.MaxValue)]
     public int? MinecraftWinHeight { get; init; }
 }
 
 /// <summary>JVM memory allocation.</summary>
 [DynamicallyAccessedMembers(ConfigRecord.Members)]
-public sealed record MemoryConfig
+public sealed record MemoryConfig : IValidatableObject
 {
     /// <summary>Port of SysInfo::defaultMaxJvmMem: below 6 GiB of total RAM the heap default
     /// is total/1.5, else 4 GiB. Deviation: unknown RAM (TotalRamMiB() == 0) keeps the usable
@@ -267,12 +287,35 @@ public sealed record MemoryConfig
         }
     }
 
+    /// <summary>The allocation bounds in MiB every memory setting accepts.</summary>
+    public const int MinimumAlloc = 8;
+
+    public const int MaximumAlloc = 1048576;
+
+    [Range(MinimumAlloc, MaximumAlloc)]
     public int? MinMemAlloc { get; init; }
 
+    [Range(MinimumAlloc, MaximumAlloc)]
     public int? MaxMemAlloc { get; init; }
 
     // PermGen died with the Java <8 support floor (2026-10-05): PermSize is a pre-8 concept.
     public bool? LowMemWarning { get; init; }
+
+    /// <summary>The maximum is never below the minimum once both are set: an unset side
+    /// inherits and does not bind the pair, so the rule only ever decides over resolved
+    /// values.</summary>
+    public IEnumerable<ValidationResult> Validate(ValidationContext validationContext) =>
+        PairFailure(MinMemAlloc, MaxMemAlloc) is { } message
+            ? [new ValidationResult(message, [nameof(MaxMemAlloc)])]
+            : [];
+
+    /// <summary>The pair rule over two resolved values: the message of the failure, or null
+    /// when the pair passes. The instance store rules the pair its layer decides through it,
+    /// without re-running the member rules over inherited values.</summary>
+    internal static string? PairFailure(int? minimum, int? maximum) =>
+        minimum is { } min && maximum is { } max && max < min
+            ? $"The field {nameof(MaxMemAlloc)} must not be below {nameof(MinMemAlloc)}."
+            : null;
 }
 
 /// <summary>Linux-only performance wrappers (the C++ "Performance" section).</summary>
@@ -387,11 +430,36 @@ public sealed record LanguageConfig
 /// <summary>Metadata/resource mirror overrides (the C++ resets invalid URLs; the port
 /// stores the raw string).</summary>
 [DynamicallyAccessedMembers(ConfigRecord.Members)]
-public sealed record MirrorConfig
+public sealed record MirrorConfig : IValidatableObject
 {
     public string? MetaUrlOverride { get; init; }
     public string? ResourceUrlOverride { get; init; }
     public string? LegacyFmlLibsUrlOverride { get; init; }
+
+    /// <summary>Each override is unset, empty (the default the C++ reset an invalid URL to)
+    /// or an absolute URL with an http/https scheme.</summary>
+    public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
+    {
+        var failures = new List<ValidationResult>();
+        Check(MetaUrlOverride, nameof(MetaUrlOverride));
+        Check(ResourceUrlOverride, nameof(ResourceUrlOverride));
+        Check(LegacyFmlLibsUrlOverride, nameof(LegacyFmlLibsUrlOverride));
+        return failures;
+
+        void Check(string? url, string member)
+        {
+            if (string.IsNullOrEmpty(url) || IsHttpUrl(url))
+            {
+                return;
+            }
+
+            failures.Add(new ValidationResult(
+                $"The field {member} must be empty or an absolute http/https URL.", [member]));
+        }
+    }
+
+    private static bool IsHttpUrl(string url) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https";
 }
 
 /// <summary>Proxy coordinates. NO Pass member: the proxy password is a secret, read by
@@ -399,9 +467,16 @@ public sealed record MirrorConfig
 [DynamicallyAccessedMembers(ConfigRecord.Members)]
 public sealed record ProxyConfig
 {
+    /// <summary>"Default" selects the system proxy configuration, "None" disables proxying,
+    /// "HTTP"/"SOCKS5" name an explicit proxy.</summary>
+    [OneOf("Default", "None", "HTTP", "SOCKS5")]
     public string? ProxyType { get; init; }
+
     public string? ProxyAddr { get; init; }
+
+    [Range(0, 65535)]
     public int? ProxyPort { get; init; }
+
     public string? ProxyUser { get; init; }
 }
 
@@ -410,11 +485,17 @@ public sealed record ProxyConfig
 [DynamicallyAccessedMembers(ConfigRecord.Members)]
 public sealed record ApiConfig
 {
+    /// <summary>Empty or a UUIDv4 identifier (the C++ APIPage input validator's shape,
+    /// lowercase hex, variant [89ab]).</summary>
+    [RegularExpression(@"^(|[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$",
+        ErrorMessage = "The field {0} must be empty or a UUIDv4 identifier.")]
     public string? MsaClientIdOverride { get; init; }
+
     public string? UserAgentOverride { get; init; }
     public string? PastebinCustomApiBase { get; init; }
 
     /// <summary>The PasteType index (the C++ stores the enum's int).</summary>
+    [Range(0, 3)]
     public int? PastebinType { get; init; }
 }
 

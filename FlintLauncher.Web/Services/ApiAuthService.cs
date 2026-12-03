@@ -104,19 +104,23 @@ public sealed class ApiAuthService
     }
 }
 
-/// <summary>The /api/v1 gate: Bearer/X-Api-Token when the service is enabled. /healthz and
-/// /api/v1/info stay open so clients can discover the host without credentials.</summary>
+/// <summary>The /api/v1 gate, middleware ahead of the endpoints: a request without a token
+/// is answered 401 before any rule runs (the validation filter runs before endpoint
+/// filters, so an in-group filter would not). The gate covers the /api/v1 surface's
+/// matched endpoints — an unmapped path falls through to the 404 it always had, /healthz
+/// and the OpenAPI document sit outside the surface, and /api/v1/info stays open so
+/// clients can discover the host without credentials.</summary>
 public static class ApiAuthMiddleware
 {
-    public static RouteGroupBuilder AddApiAuth(this RouteGroupBuilder api, ApiAuthService auth)
+    public static IApplicationBuilder UseApiAuth(this IApplicationBuilder app, ApiAuthService auth)
     {
-        api.AddEndpointFilter(async (context, next) =>
+        app.Use(async (context, next) =>
         {
-            var request = context.HttpContext.Request;
-            // /api/v1/info and the OpenAPI document stay open for client discovery (like
-            // /healthz outside the group)
-            var isDiscovery = request.Path == "/api/v1/info" || request.Path.StartsWithSegments("/openapi");
-            if (auth.Enabled && !isDiscovery)
+            var request = context.Request;
+            if (auth.Enabled
+                && context.GetEndpoint() is not null
+                && request.Path.StartsWithSegments("/api/v1")
+                && request.Path != "/api/v1/info")
             {
                 var candidate =
                     request.Headers["Authorization"].ToString() is { Length: > 0 } header
@@ -127,7 +131,7 @@ public static class ApiAuthMiddleware
                             : null;
                 if (!auth.Validate(candidate))
                 {
-                    var response = context.HttpContext.Response;
+                    var response = context.Response;
                     response.StatusCode = 401;
                     response.ContentType = "application/json";
                     await response.WriteAsync(
@@ -136,12 +140,12 @@ public static class ApiAuthMiddleware
                                 new ErrorResponse("unauthorized",
                                     "provide the API token as 'Authorization: Bearer <token>' or 'X-Api-Token'")),
                             FlintJsonContext.Default.ApiErrorEnvelope));
-                    return Results.Empty;
+                    return;
                 }
             }
 
-            return await next(context);
+            await next(context);
         });
-        return api;
+        return app;
     }
 }

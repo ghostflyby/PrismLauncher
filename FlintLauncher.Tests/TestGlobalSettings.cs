@@ -16,7 +16,11 @@ using FlintLauncher.Core.Instances;
 using FlintLauncher.Core.IO;
 using FlintLauncher.Core.Migration;
 using FlintLauncher.Core.State;
+using FlintLauncher.Core.Validation;
 using FlintLauncher.Web;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using TruePath;
 
 namespace FlintLauncher.Tests;
@@ -74,7 +78,8 @@ internal sealed class TestGlobalSettings
 
     /// <summary>The instance-layer environment over this store (the typed stack).</summary>
     public InstanceEnvironment Environment => new(Store.Monitor,
-        FlintJsonContext.Default.InstanceConfigFile, FlintJsonContext.Default.InstanceStateFile);
+        FlintJsonContext.Default.InstanceConfigFile, FlintJsonContext.Default.InstanceStateFile,
+        TestValidation.Validation, NullLoggerFactory.Instance);
 
     public static implicit operator InstanceEnvironment(TestGlobalSettings settings) => settings.Environment;
 
@@ -92,7 +97,26 @@ internal sealed class TestGlobalSettings
     /// <summary>A throwaway user-layer store (fresh flint.json at the record defaults).</summary>
     public static FlintConfigStore CreateStore() =>
         new(Temporary.SystemTempDirectory() / $"flint-user-{Guid.NewGuid():N}" / "flint.json",
-            FlintJsonContext.Default.FlintConfigFile);
+            FlintJsonContext.Default.FlintConfigFile, TestValidation.Validation,
+            NullLoggerFactory.Instance.CreateLogger<FlintConfigStore>());
+}
+
+/// <summary>The container-built validation face for fixtures that construct the typed
+/// stores directly: FlintValidation has no lazily created default (docs/VALIDATION.md
+/// section 1), so the helper runs AddFlintValidation on a throwaway ServiceCollection and
+/// resolves the singleton once per process.</summary>
+internal static class TestValidation
+{
+    private static readonly ServiceProvider Provider = BuildProvider();
+
+    public static FlintValidation Validation { get; } = Provider.GetRequiredService<FlintValidation>();
+
+    private static ServiceProvider BuildProvider()
+    {
+        var services = new ServiceCollection();
+        services.AddFlintValidation();
+        return services.BuildServiceProvider();
+    }
 }
 
 /// <summary>The typed instance environment over NO user store (record defaults — the bare
@@ -100,7 +124,8 @@ internal sealed class TestGlobalSettings
 internal static class TestInstanceEnvironment
 {
     public static InstanceEnvironment Default(FlintConfigStore? user = null) => new(user?.Monitor,
-        FlintJsonContext.Default.InstanceConfigFile, FlintJsonContext.Default.InstanceStateFile);
+        FlintJsonContext.Default.InstanceConfigFile, FlintJsonContext.Default.InstanceStateFile,
+        TestValidation.Validation, NullLoggerFactory.Instance);
 }
 
 /// <summary>What the manual migration does to cfg-only instance directories — fixtures run
@@ -109,14 +134,10 @@ internal static class TestInstanceEnvironment
 internal static class TestLegacyConversion
 {
     public static LegacyInstanceConversion.Result Convert(AbsolutePath instancesRoot) =>
-        LegacyInstanceConversion.Convert([instancesRoot],
-            FlintJsonContext.Default.InstanceConfigFile,
-            FlintJsonContext.Default.InstanceStateFile);
+        LegacyInstanceConversion.Convert([instancesRoot], TestInstanceEnvironment.Default());
 
     public static bool ConvertOne(AbsolutePath instanceDir) =>
-        LegacyInstanceConversion.ConvertOne(instanceDir,
-            FlintJsonContext.Default.InstanceConfigFile,
-            FlintJsonContext.Default.InstanceStateFile);
+        LegacyInstanceConversion.ConvertOne(instanceDir, TestInstanceEnvironment.Default());
 }
 
 /// <summary>A throwaway launcher-state store (the real one over a temp file) for tests that

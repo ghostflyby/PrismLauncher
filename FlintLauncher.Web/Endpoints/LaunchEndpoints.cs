@@ -5,11 +5,13 @@
 // drives the ReadyForLaunch gate through POST /tasks/{id}/proceed) and hands the tracked
 // task id back (202).
 
+using System.Diagnostics;
 using FlintLauncher.Core.Auth;
 using FlintLauncher.Core.Instances;
 using FlintLauncher.Core.Launch;
 using FlintLauncher.Web.Models;
 using FlintLauncher.Web.Services;
+using Microsoft.AspNetCore.Mvc;
 
 namespace FlintLauncher.Web.Endpoints;
 
@@ -19,45 +21,27 @@ public static class LaunchEndpoints
     {
         api.WithTags("Launch");
         api.MapPost("/instances/{ref}/launch", async (string @ref, LaunchRequest request,
-            InstanceList instances,
-            InstanceMutationLock instanceLock,
-            AccountList accounts,
-            LaunchFactory factory,
-            FlintTaskRegistry registry) =>
+            [FromServices] InstanceList instances,
+            [FromServices] InstanceMutationLock instanceLock,
+            [FromServices] AccountList accounts,
+            [FromServices] LaunchFactory factory,
+            [FromServices] FlintTaskRegistry registry) =>
         {
-            var mode = (request.Mode ?? "normal").ToLowerInvariant() switch
+            // the DTO's mode rule guarantees the match below (the same case-insensitive
+            // set), so the parse carries no failure branch
+            var mode = request.Mode.ToLowerInvariant() switch
             {
                 "normal" => LaunchMode.Normal,
                 "offline" => LaunchMode.Offline,
                 "demo" => LaunchMode.Demo,
-                _ => (LaunchMode?)null,
+                _ => throw new UnreachableException($"'{request.Mode}' passed the mode rule but does not parse"),
             };
-            if (mode is null)
-            {
-                return ApiJson.Error("invalid_mode", "'mode' must be normal, offline or demo", 400);
-            }
 
             // direct join target (LaunchController.setTargetToJoin): bypasses the instance
-            // JoinServerOnLaunch setting; 'server' and 'world' are mutually exclusive
+            // JoinServerOnLaunch setting
             MinecraftTarget? targetToJoin = null;
-            if (request.Server is not null && !string.IsNullOrWhiteSpace(request.World))
-            {
-                return ApiJson.Error("invalid_request",
-                    "'server' and 'world' are mutually exclusive join targets", 400);
-            }
-
             if (request.Server is not null)
             {
-                if (string.IsNullOrWhiteSpace(request.Server.Address))
-                {
-                    return ApiJson.Error("invalid_request", "'server.address' is required", 400);
-                }
-
-                if (request.Server.Port is { } and (< 0 or > 65535))
-                {
-                    return ApiJson.Error("invalid_request", "'server.port' must be 0-65535", 400);
-                }
-
                 // MinecraftTarget.Parse(fullAddress): "host:port" parsing with the 25565 default
                 targetToJoin = MinecraftTarget.Parse(
                     request.Server.Port is { } p ? $"{request.Server.Address}:{p}" : request.Server.Address,
@@ -111,7 +95,7 @@ public static class LaunchEndpoints
                 // diagnostics logger are the factory's injected globals (C++
                 // APPLICATION->settings()/logger), AutoProceed=false — the client drives the
                 // ReadyForLaunch gate through POST /tasks/{id}/proceed
-                var controller = factory.CreateController(instance, mode.Value,
+                var controller = factory.CreateController(instance, mode,
                     request.OfflineName ?? "", account, () => accounts, autoProceed: false,
                     targetToJoin);
 

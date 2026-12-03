@@ -145,8 +145,8 @@ public static class LegacyConfigProjection
 
             if (Coerce(value, DomainMemberType(key.Domain, key.Member)) is not { } coerced)
             {
-                continue; // a null coercion stays unset (an unparseable Env yields the empty
-                          // map, which equals the default — a no-op fill, not a null)
+                continue; // a null coercion stays unset: an unreadable Env yields the empty
+                          // map (a no-op fill) and an unreadable int/long never lands as 0
             }
 
             raw = WithMember(raw, key.Domain, key.Member, coerced);
@@ -205,8 +205,12 @@ public static class LegacyConfigProjection
         return null;
     }
 
-    /// <summary>The QVariant-compatible coercion for one target type. The closed set is the
-    /// config scalars; anything else is a table bug and fails loudly at first use.</summary>
+    /// <summary>The QVariant-compatible coercion for one target type, or null when the
+    /// value cannot be read as the target — the member then stays unset and inherits its
+    /// default (a failed int/long read never lands as 0). Bools and strings have no
+    /// unparsable input: the bool rule is Qt's own (only empty/"0"/"false" read false), and
+    /// any value reads as text. The closed set is the config scalars; anything else is a
+    /// table bug and fails loudly at first use.</summary>
     private static object? Coerce(IniValue value, Type target)
     {
         var underlying = Nullable.GetUnderlyingType(target) ?? target;
@@ -216,13 +220,32 @@ public static class LegacyConfigProjection
             : underlying == typeof(bool)
                 ? Variant.AsBool(boxed)
                 : underlying == typeof(int)
-                    ? Variant.AsInt(boxed)
+                    ? Variant.ReadInt(boxed)
                     : underlying == typeof(long)
-                        ? Variant.AsLong(boxed)
+                        ? Variant.ReadLong(boxed)
                         : underlying == typeof(string)
                             ? Variant.AsString(boxed)
                             : throw new NotSupportedException($"no legacy coercion for {underlying.Name}");
     }
+
+    /// <summary>The table row a rule's member path names ("memory.maxMemAlloc"), or null
+    /// when the path is no row's member.</summary>
+    internal static LegacyConfigKey? RowOf(string memberPath)
+    {
+        var separator = memberPath.IndexOf('.');
+        return separator < 0
+            ? null
+            : RecordKeys.FirstOrDefault(row =>
+                row.Domain.Equals(memberPath[..separator], StringComparison.OrdinalIgnoreCase) &&
+                row.Member.Equals(memberPath[(separator + 1)..], StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>The text a row's key carries in the file (its primary spelling first, then
+    /// the synonyms); "" when the file does not carry it.</summary>
+    internal static string TextOf(IniFile ini, LegacyConfigKey row) =>
+        Find(ini, row.Primary, row.Aliases) is { } value
+            ? Variant.AsString(Variant.FromIniValue(value))
+            : "";
 
     // ------------------------------------------------------------------ the record lens
 
@@ -260,7 +283,8 @@ public static class LegacyConfigProjection
         DomainType(domain).GetProperty(member)?.PropertyType
         ?? throw new ArgumentException($"unknown member '{member}' of domain '{domain}'");
 
-    private static object? GetMember(FlintConfigFile raw, string domain, string member)
+    /// <summary>A member of the raw payload by domain and member name.</summary>
+    internal static object? GetMember(FlintConfigFile raw, string domain, string member)
     {
         var domainObject = DomainProperty(domain).GetValue(raw);
         return DomainType(domain).GetProperty(member)?.GetValue(domainObject);
@@ -268,7 +292,7 @@ public static class LegacyConfigProjection
 
     /// <summary>Clone the root with one domain member replaced: a fresh instance (every
     /// record root is parameterless) plus every property copied, the target domain replaced.</summary>
-    private static FlintConfigFile WithMember(FlintConfigFile raw, string domain, string member, object? value)
+    internal static FlintConfigFile WithMember(FlintConfigFile raw, string domain, string member, object? value)
     {
         var domainProperty = DomainProperty(domain);
         var rebuilt = CloneWithMember(DomainType(domain), domainProperty.GetValue(raw)!, member, value);

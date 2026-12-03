@@ -19,6 +19,7 @@ using FlintLauncher.ExternalApi.Modrinth;
 using FlintLauncher.Web.Models;
 using FlintLauncher.Web.OpenApi;
 using FlintLauncher.Web.Services;
+using Microsoft.AspNetCore.Mvc;
 using TruePath;
 using TruePath.SystemIo;
 
@@ -35,25 +36,12 @@ public static class ExportEndpoints
         api.WithTags("Export");
         // -------------------------------------------------------------------- export
         api.MapPost("/instances/{id}/export", async (string id, ExportRequest request,
-            InstanceList instances, InstanceMutationLock instanceLock,
-            ModrinthClient modrinth, HttpClient http, FlameClient flame, FlintTaskRegistry registry) =>
+            [FromServices] InstanceList instances, [FromServices] InstanceMutationLock instanceLock,
+            [FromServices] ModrinthClient modrinth, [FromServices] HttpClient http, [FromServices] FlameClient flame, [FromServices] FlintTaskRegistry registry) =>
         {
-            var format = (request.Format ?? "").Trim().ToLowerInvariant();
-            if (format is not ("modrinth" or "flame" or "modlist"))
-            {
-                return ApiJson.Error("invalid_format",
-                    "'format' must be one of modrinth|flame|modlist", 400);
-            }
-
-            if (format == "modlist")
-            {
-                var format2 = request.Format2 is null ? "html" : request.Format2.Trim().ToLowerInvariant();
-                if (!ModListExportTask.TryParseFormat(format2, out _, out _))
-                {
-                    return ApiJson.Error("invalid_format",
-                        "'format2' must be one of html|markdown|plain|json|csv", 400);
-                }
-            }
+            // the format/format2 rules live on ExportRequest: invalid input is refused as
+            // invalid_request (member-keyed) before this handler runs
+            var format = request.Format.Trim().ToLowerInvariant();
 
             await instanceLock.WaitAsync();
             try
@@ -117,13 +105,10 @@ public static class ExportEndpoints
                     }
                     default:
                     {
-                        if (!ModListExportTask.TryParseFormat(request.Format2, out var modlistFormat,
-                                out var modlistExtension))
-                        {
-                            return ApiJson.Error("invalid_body",
-                                "'format2' must be one of: html, markdown, plain, json, csv", 400);
-                        }
-
+                        // the parse cannot fail here: format2 is ruled on the record, and an
+                        // unset format2 takes the C++ dialog's html default
+                        ModListExportTask.TryParseFormat(request.Format2, out var modlistFormat,
+                            out var modlistExtension);
                         output = instanceRoot / $"{baseName}-mods.{modlistExtension}";
                         var modlistOutput = output;
                         export = token => ModListExportTask.ExportAsync(instance, modlistOutput,
@@ -149,7 +134,7 @@ public static class ExportEndpoints
 
         // ----------------------------------------------------------------- log listing
         api.MapGet("/instances/{id}/logs", async (string id,
-            InstanceList instances, InstanceMutationLock instanceLock) =>
+            [FromServices] InstanceList instances, [FromServices] InstanceMutationLock instanceLock) =>
         {
             await instanceLock.WaitAsync();
             try
@@ -169,7 +154,7 @@ public static class ExportEndpoints
 
         // ---------------------------------------------------------------- log contents
         api.MapGet("/instances/{id}/logs/{dir}/{name}", async (string id, string dir, string name,
-            InstanceList instances, InstanceMutationLock instanceLock) =>
+            [FromServices] InstanceList instances, [FromServices] InstanceMutationLock instanceLock) =>
         {
             if (dir is not ("logs" or "crash-reports"))
             {

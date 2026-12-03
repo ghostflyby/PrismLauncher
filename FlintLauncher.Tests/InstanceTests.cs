@@ -136,6 +136,44 @@ public class InstanceTests : IDisposable
     }
 
     [Fact]
+    public void Registered_Shortcuts_Accumulate_Over_The_Stored_List()
+    {
+        var instance = CreateInstance();
+        var first = Path.Combine(_root, "first.txt");
+        var second = Path.Combine(_root, "second.txt");
+        File.WriteAllText(first, "1");
+        File.WriteAllText(second, "2");
+
+        // the stored list is read back whatever form the setting holds it in, so the second
+        // registration adds to it instead of replacing it
+        instance.RegisterShortcut(new ShortcutData("First", first));
+        instance.RegisterShortcut(new ShortcutData("Second", second));
+
+        Assert.Equal(["First", "Second"], instance.Shortcuts().Select(static shortcut => shortcut.Name));
+        Assert.Equal(["First", "Second"],
+            new MinecraftInstance(Settings(), new AbsolutePath(_root)).Shortcuts()
+                .Select(static shortcut => shortcut.Name));
+
+        // the list handed out is a copy: the stored list is not mutated through it
+        instance.Shortcuts().Clear();
+        Assert.Equal(2, instance.Shortcuts().Count);
+    }
+
+    [Fact]
+    public void The_Custom_Environment_Reaches_The_Launch_Environment()
+    {
+        _global.StubSet("Env", """{"FROM_USER_LAYER":"global"}""");
+        var instance = CreateInstance();
+
+        // the user layer's map reaches the environment, and the instance's own map replaces it
+        Assert.Equal("global", instance.CreateEnvironment()["FROM_USER_LAYER"]);
+        instance.Settings.Set("Env", """{"FROM_INSTANCE":"local"}""");
+        var environment = instance.CreateEnvironment();
+        Assert.False(environment.ContainsKey("FROM_USER_LAYER"));
+        Assert.Equal("local", environment["FROM_INSTANCE"]);
+    }
+
+    [Fact]
     public void GameRoot_PrefersMinecraftDir_UsesDotMinecraftFallback()
     {
         var instance = CreateInstance();
@@ -390,6 +428,37 @@ public class InstanceTests : IDisposable
         Assert.False(Variant.AsBool(instance.Settings.Get("OverrideMemory")));
         // the orphaned value was dropped (gate=false), the seeded user-layer default applies
         Assert.True(Variant.AsBool(instance.Settings.Get("LowMemWarning")));
+    }
+
+    [Fact]
+    public void PrismFormat_UnreadableValues_StayUnset_OthersImport()
+    {
+        // an INI value that cannot be read as its member's type stays unset — the member
+        // inherits instead of landing as the coercion's 0 (docs/VALIDATION.md section 6);
+        // the readable members around it import normally and the conversion does not fail
+        File.WriteAllLines(_cfgPath,
+        [
+            "[General]",
+            "name=Garbage Inst",
+            "OverrideMemory=true",
+            "MinMemAlloc=not-a-number",
+            "MaxMemAlloc=2048",
+            "OverrideWindow=true",
+            "MinecraftWinWidth=wide",
+            "MinecraftWinHeight=480",
+        ]);
+
+        Assert.True(TestLegacyConversion.ConvertOne(new AbsolutePath(_root)));
+
+        // the converted instance.json: the garbage pair is absent (null — inherit; under
+        // the old AsInt coercion MinMemAlloc would read 0, a value the instance rules
+        // refuse at every later store write), the readable members landed
+        var store = new InstanceConfigStore(new AbsolutePath(_root), TestInstanceEnvironment.Default());
+        Assert.Equal("Garbage Inst", store.Current.Identity.Name);
+        Assert.Null(store.Current.Launch.Memory.MinMemAlloc);
+        Assert.Equal(2048, store.Current.Launch.Memory.MaxMemAlloc);
+        Assert.Null(store.Current.Launch.Window.MinecraftWinWidth);
+        Assert.Equal(480, store.Current.Launch.Window.MinecraftWinHeight);
     }
 
     [Fact]

@@ -16,11 +16,14 @@ public static class FlintConfigImporter
     /// chain file that was projected (null = no chain file was found); <see cref="UnreadableIni"/>
     /// is the chain file that exists but could not be parsed — the silent failure this record
     /// exists to surface (a default flint.json starts behind an unreadable INI, which the
-    /// user should hear about, not guess).</summary>
-    public sealed record ImportResult(string? ImportedIni, string? UnreadableIni)
+    /// user should hear about, not guess); <see cref="Rejected"/> are the values the
+    /// configuration rules refused — their members stayed at what they were and the rest of
+    /// the file was projected.</summary>
+    public sealed record ImportResult(string? ImportedIni, string? UnreadableIni,
+        IReadOnlyList<RejectedLegacyValue> Rejected)
     {
         /// <summary>The no-chain-file no-op (normal, not a failure).</summary>
-        public static readonly ImportResult Idle = new(null, null);
+        public static readonly ImportResult Idle = new(null, null, []);
     }
 
     /// <summary>The INI chain, in preference order (CONFIG §2.4 + the rider: MultiMC's
@@ -42,8 +45,9 @@ public static class FlintConfigImporter
     private const string KeyLastOfflinePlayerName = "LastOfflinePlayerName";
 
     /// <summary>Run the projection. Returns what happened: the projected INI path, the
-    /// unreadable INI path, or <see cref="ImportResult.Idle"/> when no chain file was found
-    /// (a fresh install — flint.json is not written until a real write or this migration).</summary>
+    /// unreadable INI path, the values the rules refused, or <see cref="ImportResult.Idle"/>
+    /// when no chain file was found (a fresh install — flint.json is not written until a real
+    /// write or this migration).</summary>
     public static ImportResult Import(FlintPaths paths, FlintConfigStore config,
         ISecretStore secrets, LauncherStateStore state)
     {
@@ -57,7 +61,7 @@ public static class FlintConfigImporter
         {
             // the INI exists but cannot be parsed: flint.json stays default — report it
             // instead of dying silently (the INI is kept on disk; reads are JSON only)
-            return new ImportResult(null, iniPath.Value);
+            return new ImportResult(null, iniPath.Value, []);
         }
 
         // an explicit INI statement of the automatic-java pair beats the derived default
@@ -139,12 +143,21 @@ public static class FlintConfigImporter
 
         // read-modify-write INSIDE one store commit: the raw payload is read under the store's
         // mutation lock, so a settings write landing mid-migration is already in the file the
-        // projection reads instead of being reverted by a wholesale replace. The resolved fold
-        // lands as one commit even when nothing was recognized — materializing flint.json is
-        // this pass's own conclusion
-        config.Update(_ => FlintConfigFold.MergeOverDefault(
-            Projected(config.RawPayload() ?? FlintConfigFile.Default())));
-        return new ImportResult(iniPath.Value, null);
+        // projection reads instead of being reverted by a wholesale replace. A projected
+        // value the rules refuse is dropped from the projection and reported — the rest of
+        // the file still lands. The resolved fold lands as one commit even when nothing was
+        // recognized — materializing flint.json is this pass's own conclusion
+        var rejected = new List<RejectedLegacyValue>();
+        config.Update(_ =>
+        {
+            var before = config.RawPayload() ?? FlintConfigFile.Default();
+            var (projected, refused) = LegacyImportPruning.UserLayer(
+                Projected(before), before, ini, iniPath.Value,
+                snapshot => config.Validate(snapshot).Failures);
+            rejected.AddRange(refused);
+            return FlintConfigFold.MergeOverDefault(projected);
+        });
+        return new ImportResult(iniPath.Value, null, rejected);
     }
 
     private static long? FindLong(IniFile ini, string key) =>

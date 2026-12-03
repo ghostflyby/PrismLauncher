@@ -117,7 +117,7 @@ public class CoverageFixSettingsApiTests
             values = new Dictionary<string, object>
             {
                 ["IgnoreJavaWizard"] = true,
-                ["ConsoleMaxLines"] = 5000,
+                ["ConsoleMaxLines"] = 150000,
             },
         })).StatusCode);
 
@@ -129,7 +129,7 @@ public class CoverageFixSettingsApiTests
         Assert.Equal("https://mirror.test/fmllibs/",
             groups.GetProperty("meta").GetProperty("LegacyFMLLibsURLOverride").GetString());
         Assert.True(groups.GetProperty("launcher").GetProperty("IgnoreJavaWizard").GetBoolean());
-        Assert.Equal(5000, groups.GetProperty("launcher").GetProperty("ConsoleMaxLines").GetInt32());
+        Assert.Equal(150000, groups.GetProperty("launcher").GetProperty("ConsoleMaxLines").GetInt32());
 
         // whitelist still enforced for the new groups
         var unknown = await host.PutAsync("/api/v1/settings", new
@@ -147,6 +147,10 @@ public class CoverageFixSettingsApiTests
             values = new Dictionary<string, object> { ["x"] = 1 },
         });
         Assert.Equal(HttpStatusCode.BadRequest, badGroup.StatusCode);
+        var badGroupError = JsonDocument.Parse(await badGroup.Content.ReadAsStringAsync())
+            .RootElement.GetProperty("error");
+        Assert.Equal("invalid_request", badGroupError.GetProperty("code").GetString());
+        Assert.NotEmpty(badGroupError.GetProperty("errors").GetProperty("group").EnumerateArray());
     }
 
     [Fact]
@@ -341,9 +345,9 @@ public class CoverageFixWorldsApiTests : IAsyncDisposable
             "/api/v1/instances/w-four/worlds")).RootElement;
         Assert.Equal(2, worlds.GetArrayLength());
 
-        // errors: missing body name, unknown world
-        Assert.Equal(HttpStatusCode.BadRequest, (await _host.PostAsync(
-            "/api/v1/instances/w-four/worlds/world_one/copy", new { name = "" })).StatusCode);
+        // errors: blank body name, unknown world
+        await WaveEnvelope.AssertInvalidRequestAsync(await _host.PostAsync(
+            "/api/v1/instances/w-four/worlds/world_one/copy", new { name = "" }), "name");
         Assert.Equal(HttpStatusCode.NotFound, (await _host.PostAsync(
             "/api/v1/instances/w-four/worlds/ghost/copy", new { name = "X" })).StatusCode);
     }
@@ -463,9 +467,8 @@ public class CoverageFixLaunchJoinApiTests
             server = new { address = "server.example", port = 25565 },
             world = "Some World",
         });
-        Assert.Equal(HttpStatusCode.BadRequest, both.StatusCode);
-        Assert.Equal("invalid_request", JsonDocument.Parse(await both.Content.ReadAsStringAsync())
-            .RootElement.GetProperty("error").GetProperty("code").GetString());
+        await WaveEnvelope.AssertInvalidRequestAsync(both, "server");
+        await WaveEnvelope.AssertInvalidRequestAsync(both, "world");
 
         // out-of-range port
         var badPort = await host.PostAsync("/api/v1/instances/ghost/launch", new
@@ -473,7 +476,7 @@ public class CoverageFixLaunchJoinApiTests
             mode = "offline",
             server = new { address = "server.example", port = 70000 },
         });
-        Assert.Equal(HttpStatusCode.BadRequest, badPort.StatusCode);
+        await WaveEnvelope.AssertInvalidRequestAsync(badPort, "server.port");
 
         // missing address
         var noAddress = await host.PostAsync("/api/v1/instances/ghost/launch", new
@@ -481,7 +484,7 @@ public class CoverageFixLaunchJoinApiTests
             mode = "offline",
             server = new { address = "" },
         });
-        Assert.Equal(HttpStatusCode.BadRequest, noAddress.StatusCode);
+        await WaveEnvelope.AssertInvalidRequestAsync(noAddress, "server.address");
 
         // a world-only body passes validation and reaches the (missing) instance -> 404
         var worldOnly = await host.PostAsync("/api/v1/instances/ghost/launch", new
@@ -672,20 +675,38 @@ public class CoverageFixLaunchJoinApiTests
             Assert.DoesNotContain("ghostflyby", lastPasteContent);
             Assert.Contains("paste body", lastPasteContent);
 
-            // error shapes --------------------------------------------------------------------
-            Assert.Equal(HttpStatusCode.BadRequest,
-                (await client.PostAsJsonAsync("/api/v1/paste", new { })).StatusCode);
-            Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync("/api/v1/paste", new
+            // error shapes: the paste-source rule fails as invalid_request keyed on the
+            // members --------------------------------------------------------------------
+            var neither = await client.PostAsJsonAsync("/api/v1/paste", new { });
+            Assert.Equal(HttpStatusCode.BadRequest, neither.StatusCode);
+            var neitherError = JsonDocument.Parse(await neither.Content.ReadAsStringAsync())
+                .RootElement.GetProperty("error");
+            Assert.Equal("invalid_request", neitherError.GetProperty("code").GetString());
+            Assert.True(neitherError.GetProperty("errors").TryGetProperty("content", out _));
+            Assert.True(neitherError.GetProperty("errors").TryGetProperty("taskId", out _));
+
+            var both = await client.PostAsJsonAsync("/api/v1/paste", new
             {
                 content = "x",
                 taskId = "t1-abc",
-            })).StatusCode);
+            });
+            Assert.Equal(HttpStatusCode.BadRequest, both.StatusCode);
+            Assert.True(JsonDocument.Parse(await both.Content.ReadAsStringAsync())
+                .RootElement.GetProperty("error").GetProperty("errors")
+                .TryGetProperty("taskId", out _));
+
             // an explicitly supplied empty content is still a second shape, not an absent one
-            Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync("/api/v1/paste", new
+            var emptyContent = await client.PostAsJsonAsync("/api/v1/paste", new
             {
                 content = "",
                 taskId = "t1-abc",
-            })).StatusCode);
+            });
+            Assert.Equal(HttpStatusCode.BadRequest, emptyContent.StatusCode);
+            Assert.True(JsonDocument.Parse(await emptyContent.Content.ReadAsStringAsync())
+                .RootElement.GetProperty("error").GetProperty("errors")
+                .TryGetProperty("content", out _));
+
+            // the unknown task stays the handler's environment check
             Assert.Equal(HttpStatusCode.NotFound, (await client.PostAsJsonAsync("/api/v1/paste", new
             {
                 taskId = "nope",

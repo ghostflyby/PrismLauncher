@@ -21,6 +21,7 @@
 // The passthrough pair (ConsoleMaxLines/ConsoleOverflowStop) is deliberately global-only:
 // reads come from the user layer, instance-side writes are dropped (non-layered).
 
+using System.Globalization;
 using FlintLauncher.Core.Instances;
 using FlintLauncher.Core.Settings;
 
@@ -39,7 +40,21 @@ public sealed record InstanceKeyEntry(
     string? GateKey,
     Func<FlintConfigFile, InstanceConfigFile, object?> Get,
     Func<InstanceConfigFile, bool> IsSet,
-    Func<InstanceConfigFile, object?, InstanceConfigFile> Apply);
+    Func<InstanceConfigFile, object?, InstanceConfigFile> Apply)
+{
+    /// <summary>
+    ///     The JSON shape a JSON-shaped key takes — an environment map, a list stored through
+    ///     a converter that also reads the legacy JSON-text form; null for a scalar key.
+    /// </summary>
+    public SettingsJsonShape? JsonShape { get; init; }
+
+    /// <summary>
+    ///     The kind the key stores, as a boxed sample: what its coercion makes of the number 0 —
+    ///     an int, long, bool or string member answers its own type. The kind a setting declares
+    ///     when it carries neither a value nor a default.
+    /// </summary>
+    public object? StoredKind => Get(FlintConfigFile.Default(), Apply(InstanceConfigFile.Default(), 0L));
+}
 
 public static class InstanceConfigKeys
 {
@@ -92,8 +107,20 @@ public static class InstanceConfigKeys
     /// <summary>
     ///     null-preserving coercions: a null write RESETS the member to "not set"
     ///     (inherit) — coercing first would materialize zero/false/"" as a real override.
+    ///     A legacy value that cannot be read as the member's type stays unset too
+    ///     (docs/VALIDATION.md section 6): the ints the INI era cannot deliver (a
+    ///     non-numeric string, a list) never land as the coercion's 0.
     /// </summary>
-    private static int? IntOf(object? v) => v is null ? null : Variant.AsInt(v);
+    private static int? IntOf(object? v) => v switch
+    {
+        null => null,
+        int i => i,
+        long l => checked((int)l),
+        bool b => b ? 1 : 0,
+        double d => (int)d,
+        string s => int.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out var i) ? i : null,
+        _ => null, // the kinds the INI era cannot deliver as a number (lists, byte arrays)
+    };
 
     private static bool? BoolOf(object? v) => v is null ? null : Variant.AsBool(v);
 
@@ -278,7 +305,8 @@ public static class InstanceConfigKeys
             E("shortcuts", null,
                 (_, i) => i.Identity.Shortcuts,
                 i => i.Identity.Shortcuts is not null,
-                (i, v) => i with { Identity = i.Identity with { Shortcuts = ShortcutListOf(v) } }),
+                (i, v) => i with { Identity = i.Identity with { Shortcuts = ShortcutListOf(v) } })
+                with { JsonShape = SettingsJsonShape.Shortcuts },
 
             // ---- java (OverrideJavaLocation: path + compatibility; OverrideJavaArgs: args)
             E("JavaPath", "OverrideJavaLocation",
@@ -434,7 +462,8 @@ public static class InstanceConfigKeys
             E("Env", "OverrideEnv",
                 (u, i) => i.Launch.Env ?? u.MinecraftMisc.Env,
                 i => i.Launch.Env is not null,
-                (i, v) => i with { Launch = i.Launch with { Env = EnvMapOf(v) } }),
+                (i, v) => i with { Launch = i.Launch with { Env = EnvMapOf(v) } })
+                with { JsonShape = SettingsJsonShape.Map },
 
             // ---- performance (OverridePerformance)
             E("EnableFeralGamemode", "OverridePerformance",
@@ -657,7 +686,7 @@ public static class InstanceConfigKeys
                 (i, v) => i with
                 {
                     Misc = i.Misc with { ModDownloadLoaders = StringListOf(v) },
-                }),
+                }) with { JsonShape = SettingsJsonShape.StringList },
 
             // ---- instance-only misc keys
             E("JoinServerOnLaunch", null,
@@ -708,7 +737,7 @@ public static class InstanceConfigKeys
                 (i, v) => i with
                 {
                     Misc = i.Misc with { LinkedInstances = ToStringList(v) },
-                }),
+                }) with { JsonShape = SettingsJsonShape.StringList },
             E("GlobalDataPacksEnabled", null,
                 (_, i) => i.Misc.GlobalDataPacksEnabled,
                 i => i.Misc.GlobalDataPacksEnabled is not null,
