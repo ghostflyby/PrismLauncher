@@ -4,9 +4,11 @@
 // Tests: the Core validation face (docs/VALIDATION.md section 4.1) — Validate refuses a
 // type without metadata instead of silently passing it, the generated rules run through
 // the container registration and report camelCase member paths, OneOf passes on null and
-// rules off-set values, the collection rules refuse a null element and a short list,
-// ThrowIfFailed hands the failures to ValidationFailedException, and
-// AddFlintValidation registers FlintValidation on the container.
+// rules off-set values, the collection rules refuse a null element and a short list, the
+// string rules (blankness, URL schemes, the OneOf matching flags and OneOf over a sequence)
+// decide as their use declares, ThrowIfFailed hands the failures to
+// ValidationFailedException, and AddFlintValidation registers FlintValidation on the
+// container.
 
 using System.ComponentModel.DataAnnotations;
 using FlintLauncher.Core.Validation;
@@ -119,6 +121,68 @@ public class FlintValidationTests : IDisposable
     }
 
     [Fact]
+    public void NotBlank_Refuses_Null_Empty_And_Whitespace()
+    {
+        Assert.Empty(Members(new StringRulesProbe("x", "https://a", null, null, null)));
+
+        foreach (var label in new string?[] { null, "", "   " })
+        {
+            var outcome = Validation.Validate(new StringRulesProbe(label, "https://a", null, null, null));
+            Assert.Equal(["label"], Members(outcome));
+            Assert.Contains("must not be blank", outcome.Failures[0].Message);
+        }
+    }
+
+    [Fact]
+    public void AbsoluteUrl_Refuses_Other_Schemes_And_Follows_Trim_And_Empty()
+    {
+        // a value the consumer parses as it arrives: another scheme and blank fail
+        var fetch = Validation.Validate(new StringRulesProbe("x", "ftp://a", null, null, null));
+        Assert.Equal(["fetchUrl"], Members(fetch));
+        Assert.Contains("absolute http/https URL", fetch.Failures[0].Message);
+        Assert.Equal(["fetchUrl"], Members(new StringRulesProbe("x", "not a url", null, null, null)));
+        Assert.Equal(["fetchUrl"], Members(new StringRulesProbe("x", "", null, null, null)));
+
+        // a value the consumer trims: blank is unset and surrounding whitespace is ignored
+        Assert.Empty(Members(new StringRulesProbe("x", "https://a", "  ", null, null)));
+        Assert.Empty(Members(new StringRulesProbe("x", "https://a", " https://a ", null, null)));
+        Assert.Equal(["serverUrl"], Members(new StringRulesProbe("x", "https://a", "ftp://a", null, null)));
+    }
+
+    [Fact]
+    public void OneOf_Matches_Trimmed_And_Case_Insensitively_And_Passes_Empty_As_Unset()
+    {
+        foreach (var mode in new string?[] { null, "", "  ", "cow", " Move " })
+        {
+            Assert.True(Validation.Validate(new StringRulesProbe("x", "https://a", null, mode, null)).Succeeded, mode);
+        }
+
+        var outcome = Validation.Validate(new StringRulesProbe("x", "https://a", null, "copy", null));
+        Assert.Equal(["mode"], Members(outcome));
+        Assert.Contains("'cow', 'move'", outcome.Failures[0].Message);
+    }
+
+    [Fact]
+    public void OneOf_On_A_Sequence_Rules_Every_Element()
+    {
+        Assert.Empty(Members(new StringRulesProbe("x", "https://a", null, null, ["Release", "beta"])));
+        Assert.Empty(Members(new StringRulesProbe("x", "https://a", null, null, [])));
+
+        // the rule reports on the member, under the message its use declares
+        var outcome = Validation.Validate(new StringRulesProbe("x", "https://a", null, null, ["Release", "gamma"]));
+        Assert.Equal(["channels"], Members(outcome));
+        Assert.Equal("Each Channels entry must be one of: 'Release', 'Beta'.", outcome.Failures[0].Message);
+
+        Assert.Equal(["channels"], Members(
+            new StringRulesProbe("x", "https://a", null, null, ["Release", null!])));
+    }
+
+    private static string[] Members(ValidationOutcome outcome) =>
+        [.. outcome.Failures.Select(static failure => failure.Member)];
+
+    private string[] Members<T>(T probe) where T : class => Members(Validation.Validate(probe));
+
+    [Fact]
     public void ThrowIfFailed_Throws_The_Exception_Carrying_The_Failures()
     {
         var outcome = Validation.Validate(new ProbeRoot(70000, "gopher", null));
@@ -159,6 +223,17 @@ internal sealed record ProbeChild([property: Range(1, 1024)] int? Gibibytes);
 [ValidatableType]
 internal sealed record CollectionProbe(
     [property: NotNullElements][MinElements(1)] IReadOnlyList<string?>? Items);
+
+/// <summary>String rule probe: blankness, a URL the consumer parses as it arrives, a URL it
+/// trims with blank as unset, the OneOf matching flags, and OneOf over a sequence.</summary>
+[ValidatableType]
+internal sealed record StringRulesProbe(
+    [property: NotBlank] string? Label,
+    [property: AbsoluteUrl("http", "https")] string? FetchUrl,
+    [property: AbsoluteUrl("http", "https", Trim = true, AllowEmpty = true)] string? ServerUrl,
+    [property: OneOf("cow", "move", IgnoreCase = true, Trim = true, AllowEmpty = true)] string? Mode,
+    [property: OneOf("Release", "Beta", IgnoreCase = true, ErrorMessage = "Each {0} entry must be one of: {1}.")]
+    IReadOnlyList<string>? Channels);
 
 /// <summary>No [ValidatableType] anywhere above it: Validate must refuse it.</summary>
 internal sealed record UntypedProbe;

@@ -3,7 +3,7 @@
 //
 // Tests: the request rules of the instance endpoints (docs/VALIDATION.md section 5.4) —
 // POST /instances/vanilla (blank name/mcVersion), POST /instances/import (absolute
-// http(s)/file URL), POST /instances/{ref}/copy (blank name) and PUT
+// http/https/file URL), POST /instances/{ref}/copy (blank name) and PUT
 // /instances/{ref}/settings (the overrides object shape) — as host-less rule runs over the
 // request records, and on the wire: a rule failure is the invalid_request envelope with the
 // failing member's key, answered ahead of the handler's environment checks.
@@ -59,7 +59,7 @@ public class InstanceApiRequestRuleTests : IDisposable
         var unparsable = Validation.Validate(new ImportRequest("not-a-url"));
         Assert.False(unparsable.Succeeded);
         Assert.Equal(["url"], unparsable.Failures.Select(static f => f.Member));
-        Assert.Contains("must be an absolute http(s)/file URL",
+        Assert.Contains("must be an absolute http/https/file URL",
             Assert.Single(unparsable.Failures).Message);
 
         // absolute, but of a scheme the import task does not fetch

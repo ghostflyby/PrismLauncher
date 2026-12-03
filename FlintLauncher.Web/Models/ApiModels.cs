@@ -81,50 +81,21 @@ public sealed record InstanceDetail(
     string GameRoot);
 
 /// <summary>POST /instances/vanilla body: both name members are display strings that must
-/// not be blank. The blankness rule is <c>IValidatableObject</c> because the stock
-/// <c>RegularExpression</c> cannot express it: it passes empty strings and full-matches its
-/// pattern, so <c>\S</c> reads "exactly one non-whitespace character".</summary>
+/// not be blank.</summary>
 public sealed record VanillaCreateRequest(
-    string Name,
-    string McVersion,
+    [property: NotBlank] string Name,
+    [property: NotBlank] string McVersion,
     string? IconKey = null,
-    string? Group = null) : IValidatableObject
-{
-    public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
-    {
-        if (string.IsNullOrWhiteSpace(Name))
-        {
-            yield return new ValidationResult(
-                "The field Name must not be blank.", [nameof(Name)]);
-        }
-
-        if (string.IsNullOrWhiteSpace(McVersion))
-        {
-            yield return new ValidationResult(
-                "The field McVersion must not be blank.", [nameof(McVersion)]);
-        }
-    }
-}
+    string? Group = null);
 
 public sealed record InstanceCreatedResponse(string Id, string Name);
 
+/// <summary>POST /instances/import body: the pack source is an absolute URL of a scheme the
+/// import task fetches: http, https or file.</summary>
 public sealed record ImportRequest(
-    string Url,
+    [property: AbsoluteUrl("http", "https", "file")] string Url,
     string? Name = null,
-    Dictionary<string, bool>? OptionalMods = null) : IValidatableObject
-{
-    /// <summary>The pack source is an absolute URL of a scheme the import task fetches:
-    /// http, https or file.</summary>
-    public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
-    {
-        if (!Uri.TryCreate(Url, UriKind.Absolute, out var uri) ||
-            uri.Scheme is not ("http" or "https" or "file"))
-        {
-            yield return new ValidationResult(
-                "The field Url must be an absolute http(s)/file URL.", [nameof(Url)]);
-        }
-    }
-}
+    Dictionary<string, bool>? OptionalMods = null);
 
 public sealed record TaskAcceptedResponse(string TaskId);
 
@@ -158,24 +129,16 @@ public sealed record SettingsPutRequest(
 /// matched case-insensitively), the offline player name, the account to launch with and
 /// the optional direct join target ("server" or "world" — at most one of the two).</summary>
 public sealed record LaunchRequest(
-    string Mode = "normal",
+    [property: OneOf("normal", "offline", "demo", IgnoreCase = true)] string Mode = "normal",
     string? OfflineName = null,
     string? AccountProfileId = null,
     LaunchJoinServer? Server = null,
     string? World = null) : IValidatableObject
 {
-    /// <summary>The body's rules: the mode parses (the rule stays case-insensitive, which
-    /// the ordinal <c>OneOf</c> cannot express, and the handler's LaunchMode switch mirrors
-    /// it), and the two join targets are mutually exclusive — a whitespace-only world
-    /// counts as unset, exactly like the handler's world branch.</summary>
+    /// <summary>The two join targets are mutually exclusive — a whitespace-only world counts
+    /// as unset, exactly like the handler's world branch.</summary>
     public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
     {
-        if (Mode.ToLowerInvariant() is not ("normal" or "offline" or "demo"))
-        {
-            yield return new ValidationResult(
-                "The field Mode must be one of: 'normal', 'offline', 'demo'.", [nameof(Mode)]);
-        }
-
         if (Server is not null && !string.IsNullOrWhiteSpace(World))
         {
             yield return new ValidationResult(
@@ -187,22 +150,10 @@ public sealed record LaunchRequest(
 
 /// <summary>POST /instances/{id}/launch optional direct join target ("server": {address,
 /// port?}): bypasses the instance JoinServerOnLaunch setting (LaunchController.setTargetToJoin).
-/// port omitted = Minecraft's address parsing default (25565, with SRV lookup). The address
-/// must not be blank — an <c>IValidatableObject</c> rule because the stock
-/// <c>RegularExpression</c> passes empty strings and full-matches its pattern.</summary>
+/// port omitted = Minecraft's address parsing default (25565, with SRV lookup).</summary>
 public sealed record LaunchJoinServer(
-    string Address,
-    [property: Range(0, 65535)] int? Port = null) : IValidatableObject
-{
-    public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
-    {
-        if (string.IsNullOrWhiteSpace(Address))
-        {
-            yield return new ValidationResult(
-                "The field Address must not be blank.", [nameof(Address)]);
-        }
-    }
-}
+    [property: NotBlank] string Address,
+    [property: Range(0, 65535)] int? Port = null);
 
 public sealed record TaskProgressDto(long Current, long Total);
 
@@ -245,22 +196,9 @@ public sealed record TaskLogResponse(IReadOnlyList<LogLineDto> Lines);
 public sealed record AccountView(string ProfileId, string Name, string Type, bool IsDefault);
 
 /// <summary>POST /accounts/offline body: the user name of the offline account to
-/// create (a blank value is refused). The blankness rule is <c>IValidatableObject</c>
-/// because the stock <c>RegularExpression</c> cannot express it: it passes empty strings
-/// and full-matches its pattern, so <c>\S</c> reads "exactly one non-whitespace character".
-/// JSON null and an absent member stay declaration binding failures (section 5.1), so the
-/// rule only sees real strings.</summary>
-public sealed record OfflineAccountRequest(string Name) : IValidatableObject
-{
-    public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
-    {
-        if (string.IsNullOrWhiteSpace(Name))
-        {
-            yield return new ValidationResult(
-                "The field Name must not be blank.", [nameof(Name)]);
-        }
-    }
-}
+/// create (a blank value is refused). JSON null and an absent member stay declaration
+/// binding failures (section 5.1), so the rule only sees real strings.</summary>
+public sealed record OfflineAccountRequest([property: NotBlank] string Name);
 
 public sealed record DeviceCodeStartResponse(
     string UserCode,
@@ -317,48 +255,18 @@ public sealed record InstalledModView(
 /// the provider's project id (never blank), and the pinned version (omitted = the
 /// project's latest).</summary>
 public sealed record ModInstallSelection(
-    string Provider,
-    string ProjectId,
-    string? VersionId = null) : IValidatableObject
-{
-    /// <summary>The provider names one of the two integrated mod platforms (the rule keeps
-    /// the TryParseProvider matching so an unknown name is refused before the task starts),
-    /// and the project id is not blank — a rule the stock <c>RegularExpression</c> cannot
-    /// express (it passes empty strings and full-matches its pattern).</summary>
-    public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
-    {
-        if (string.IsNullOrWhiteSpace(ProjectId))
-        {
-            yield return new ValidationResult(
-                "The field ProjectId must not be blank.", [nameof(ProjectId)]);
-        }
-
-        if (!ModPlatformTasks.TryParseProvider(Provider, out _))
-        {
-            yield return new ValidationResult(
-                "The field Provider must be 'modrinth' or 'flame'.", [nameof(Provider)]);
-        }
-    }
-}
+    [property: OneOf("modrinth", "flame", IgnoreCase = true, Trim = true)] string Provider,
+    [property: NotBlank] string ProjectId,
+    string? VersionId = null);
 
 /// <summary>POST /instances/{id}/mods/update optional body (filter by installed file names).
 /// ReleaseTypes are the channels allowed for this run ("Release"/"Beta"/"Alpha",
 /// case-insensitive); when omitted the global ModUpdateReleaseTypes setting applies.</summary>
 public sealed record ModsUpdateRequest(
     IReadOnlyList<string>? Mods = null,
-    IReadOnlyList<string>? ReleaseTypes = null) : IValidatableObject
-{
-    /// <summary>The update pass filters on the parsed channels, so every entry the body
-    /// names must read as one — the FromString matching stays case-insensitive.</summary>
-    public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
-    {
-        if (ReleaseTypes is { } types && types.Any(type => !IndexedVersionType.FromString(type).IsValid))
-        {
-            yield return new ValidationResult(
-                "Each ReleaseTypes entry must be 'Release', 'Beta' or 'Alpha'.", [nameof(ReleaseTypes)]);
-        }
-    }
-}
+    [property: OneOf("Release", "Beta", "Alpha", IgnoreCase = true,
+        ErrorMessage = "Each {0} entry must be one of: {1}.")]
+    IReadOnlyList<string>? ReleaseTypes = null);
 
 /// <summary>A provider category (Flame /categories or Modrinth /tag/category; Modrinth has
 /// no numeric ids, so the id is the category name like the core LoadCategories mapping).</summary>
@@ -400,12 +308,6 @@ internal static class ProviderQueries
     /// integrated mod platform.</summary>
     public static ResourceProvider? ProviderOf(string provider) =>
         ModPlatformTasks.TryParseProvider(provider, out var parsed) ? parsed : null;
-
-    /// <summary>The {provider} route value names neither integrated mod platform.</summary>
-    public static ValidationResult? UnknownProvider(string provider) =>
-        ProviderOf(provider) is { }
-            ? null
-            : new ValidationResult("The field Provider must be 'modrinth' or 'flame'.", ["Provider"]);
 
     /// <summary>A search <c>type</c> that names no resource type, or that names worlds for
     /// Modrinth, which has no world project type.</summary>
@@ -473,7 +375,7 @@ internal static class ProviderQueries
 /// resource <c>type</c> searched (default mods) and the pass-through filters. The provider,
 /// type and loader keep the matching they always had — trimmed and case-insensitive.</summary>
 public sealed record ProviderSearchQuery(
-    string Provider,
+    [property: OneOf("modrinth", "flame", IgnoreCase = true, Trim = true)] string Provider,
     string Type = "",
     string Query = "",
     string Version = "",
@@ -481,13 +383,10 @@ public sealed record ProviderSearchQuery(
     string Index = "",
     int Offset = 0) : IValidatableObject
 {
+    /// <summary>The type and loader rules depend on the provider: Modrinth has no world
+    /// project type, and each provider searches its own loaders.</summary>
     public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
     {
-        if (ProviderQueries.UnknownProvider(Provider) is { } unknownProvider)
-        {
-            yield return unknownProvider;
-        }
-
         if (ProviderQueries.UnsupportedType(Provider, Type) is { } unsupportedType)
         {
             yield return unsupportedType;
@@ -504,17 +403,14 @@ public sealed record ProviderSearchQuery(
 /// category family; on CurseForge an explicit <c>classId</c> wins over it (search hits carry
 /// the raw CurseForge class id), and Modrinth has no class ids to ignore it for.</summary>
 public sealed record ProviderCategoriesQuery(
-    string Provider,
+    [property: OneOf("modrinth", "flame", IgnoreCase = true, Trim = true)] string Provider,
     string Type = "",
     string ClassId = "") : IValidatableObject
 {
+    /// <summary>The type rule depends on the provider, and the class id rule applies to
+    /// CurseForge only.</summary>
     public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
     {
-        if (ProviderQueries.UnknownProvider(Provider) is { } unknownProvider)
-        {
-            yield return unknownProvider;
-        }
-
         if (ProviderQueries.UnsupportedType(Provider, Type) is { } unsupportedType)
         {
             yield return unsupportedType;
@@ -531,15 +427,13 @@ public sealed record ProviderCategoriesQuery(
 
 /// <summary>GET /modplatform/{provider}/mods/{projectId}/description route parameters: on
 /// CurseForge the project id is the numeric one.</summary>
-public sealed record ProviderProjectQuery(string Provider, string ProjectId) : IValidatableObject
+public sealed record ProviderProjectQuery(
+    [property: OneOf("modrinth", "flame", IgnoreCase = true, Trim = true)] string Provider,
+    string ProjectId) : IValidatableObject
 {
+    /// <summary>The numeric-id rule applies to CurseForge only.</summary>
     public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
     {
-        if (ProviderQueries.UnknownProvider(Provider) is { } unknownProvider)
-        {
-            yield return unknownProvider;
-        }
-
         if (ProviderQueries.ProviderOf(Provider) == ResourceProvider.Flame &&
             !ProviderQueries.IsCurseForgeId(ProjectId))
         {
@@ -553,25 +447,16 @@ public sealed record ProviderProjectQuery(string Provider, string ProjectId) : I
 /// only (Modrinth has no per-file changelog endpoint — changelogs ride on versions), so the
 /// project and file ids are the numeric ones.</summary>
 public sealed record ProviderChangelogQuery(
+    [property: OneOf("flame", IgnoreCase = true, Trim = true,
+        ErrorMessage = "The field {0} must be 'flame': Modrinth has no per-file changelog endpoint.")]
     string Provider,
     string ProjectId,
     string FileId = "") : IValidatableObject
 {
+    /// <summary>The id rules are the CurseForge ones: the record's rules reach here only
+    /// once the provider rule passed.</summary>
     public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
     {
-        if (ProviderQueries.UnknownProvider(Provider) is { } unknownProvider)
-        {
-            yield return unknownProvider;
-        }
-
-        if (ProviderQueries.ProviderOf(Provider) is { } parsed && parsed != ResourceProvider.Flame)
-        {
-            yield return new ValidationResult(
-                "The field Provider must be 'flame': Modrinth has no per-file changelog endpoint.",
-                [nameof(Provider)]);
-            yield break;
-        }
-
         if (!ProviderQueries.IsCurseForgeId(ProjectId))
         {
             yield return new ValidationResult(
@@ -588,34 +473,19 @@ public sealed record ProviderChangelogQuery(
 
 /// <summary>GET /modplatform/{provider}/versions parameters: the provider's project id
 /// (Modrinth id or slug, CurseForge numeric id).</summary>
-public sealed record ProviderVersionsQuery(string Provider, string ProjectId = "") : IValidatableObject
-{
-    public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
-    {
-        if (ProviderQueries.UnknownProvider(Provider) is { } unknownProvider)
-        {
-            yield return unknownProvider;
-        }
-
-        if (string.IsNullOrWhiteSpace(ProjectId))
-        {
-            yield return new ValidationResult(
-                "The field ProjectId must not be blank.", [nameof(ProjectId)]);
-        }
-    }
-}
+public sealed record ProviderVersionsQuery(
+    [property: OneOf("modrinth", "flame", IgnoreCase = true, Trim = true)] string Provider,
+    [property: NotBlank] string ProjectId = "");
 
 // ------------------------------------------------------------------ instance content
 
 /// <summary>One named group of the instance list (GET /instances/groups).</summary>
 public sealed record InstanceGroupView(string Name, IReadOnlyList<string> InstanceIds);
 
-/// <summary>POST /instances/{id}/copy body: the display name (never blank — an
-/// <c>IValidatableObject</c> rule because the stock <c>RegularExpression</c> passes empty
-/// strings and full-matches its pattern) plus the CopyInstanceDialog checkbox set
-/// (null = keep the InstanceCopyPrefs default).</summary>
+/// <summary>POST /instances/{id}/copy body: the display name (never blank) plus the
+/// CopyInstanceDialog checkbox set (null = keep the InstanceCopyPrefs default).</summary>
 public sealed record CopyInstanceRequest(
-    string Name,
+    [property: NotBlank] string Name,
     string? Group = null,
     string? IconKey = null,
     bool? CopySaves = null,
@@ -630,17 +500,7 @@ public sealed record CopyInstanceRequest(
     bool? LinkRecursively = null,
     bool? UseHardLinks = null,
     bool? DontLinkSaves = null,
-    bool? UseClone = null) : IValidatableObject
-{
-    public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
-    {
-        if (string.IsNullOrWhiteSpace(Name))
-        {
-            yield return new ValidationResult(
-                "The field Name must not be blank.", [nameof(Name)]);
-        }
-    }
-}
+    bool? UseClone = null);
 
 /// <summary>One world of an instance's saves folder (GET /instances/{id}/worlds).</summary>
 public sealed record WorldView(
@@ -652,35 +512,13 @@ public sealed record WorldView(
     long SizeBytes);
 
 /// <summary>POST /instances/{id}/worlds/{folderName}/rename body: the new folder name,
-/// never blank (an <c>IValidatableObject</c> rule because the stock
-/// <c>RegularExpression</c> passes empty strings and full-matches its pattern).</summary>
-public sealed record WorldRenameRequest(string NewName) : IValidatableObject
-{
-    public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
-    {
-        if (string.IsNullOrWhiteSpace(NewName))
-        {
-            yield return new ValidationResult(
-                "The field NewName must not be blank.", [nameof(NewName)]);
-        }
-    }
-}
+/// never blank.</summary>
+public sealed record WorldRenameRequest([property: NotBlank] string NewName);
 
 /// <summary>POST /instances/{id}/worlds/{folderName}/copy body (the WorldPage "copy" dialog
 /// name): the copy is placed inside the same saves folder and renamed on disk. The name is
-/// never blank — an <c>IValidatableObject</c> rule because the stock
-/// <c>RegularExpression</c> passes empty strings and full-matches its pattern.</summary>
-public sealed record WorldCopyRequest(string Name) : IValidatableObject
-{
-    public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
-    {
-        if (string.IsNullOrWhiteSpace(Name))
-        {
-            yield return new ValidationResult(
-                "The field Name must not be blank.", [nameof(Name)]);
-        }
-    }
-}
+/// never blank.</summary>
+public sealed record WorldCopyRequest([property: NotBlank] string Name);
 
 /// <summary>GET /instances/{id}/worlds/{folderName}: the WorldView fields plus the parsed
 /// level.dat seed (WorldGenSettings.seed / RandomSeed, 0 when absent) and the icon.png path
@@ -703,21 +541,9 @@ public sealed record ServerEntryView(
     string AcceptsTextures,
     bool HasIcon);
 
-/// <summary>POST /instances/{id}/servers body: the address is never blank — an
-/// <c>IValidatableObject</c> rule because the stock <c>RegularExpression</c> passes empty
-/// strings and full-matches its pattern. name stays a fallback value (the handler applies
-/// "Minecraft Server" when it is blank), not a rule.</summary>
-public sealed record ServerAddRequest(string Name, string Address) : IValidatableObject
-{
-    public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
-    {
-        if (string.IsNullOrWhiteSpace(Address))
-        {
-            yield return new ValidationResult(
-                "The field Address must not be blank.", [nameof(Address)]);
-        }
-    }
-}
+/// <summary>POST /instances/{id}/servers body: the address is never blank. name stays a
+/// fallback value (the handler applies "Minecraft Server" when it is blank), not a rule.</summary>
+public sealed record ServerAddRequest(string Name, [property: NotBlank] string Address);
 
 /// <summary>POST /instances/{id}/servers/{index}/ping response: the SRV/A resolution outcome
 /// plus the fields the status handshake extracts from the server's JSON.</summary>
@@ -745,37 +571,17 @@ public sealed record ResourceView(
 public sealed record ScreenshotView(string Name, long SizeBytes, long ModifiedAt);
 
 /// <summary>POST /instances/{id}/screenshots/upload body (file names of the listing); at
-/// least one name.</summary>
+/// least one name, none of them null.</summary>
 public sealed record ScreenshotUploadRequest(
-    [property: NotNullElements] IReadOnlyList<string> Names) : IValidatableObject
-{
-    public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
-    {
-        if (Names.Count == 0)
-        {
-            yield return new ValidationResult(
-                "The field Names must contain at least one file name.", [nameof(Names)]);
-        }
-    }
-}
+    [property: NotNullElements, MinElements(1)] IReadOnlyList<string> Names);
 
 /// <summary>One options.txt entry (GET /instances/{id}/gameoptions).</summary>
 public sealed record GameOptionView(string Key, string Value);
 
 /// <summary>PUT /instances/{id}/gameoptions body: key/values to set (add-or-replace); at
-/// least one entry.</summary>
+/// least one entry, none of them null.</summary>
 public sealed record GameOptionsPutRequest(
-    [property: NotNullElements] IReadOnlyList<GameOptionView> Options) : IValidatableObject
-{
-    public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
-    {
-        if (Options.Count == 0)
-        {
-            yield return new ValidationResult(
-                "The field Options must contain at least one key/value pair.", [nameof(Options)]);
-        }
-    }
-}
+    [property: NotNullElements, MinElements(1)] IReadOnlyList<GameOptionView> Options);
 
 // ------------------------------------------------------------------ components / export / settings
 
@@ -816,24 +622,12 @@ public sealed record ComponentPatchRequest(
 
 /// <summary>POST /instances/{id}/components body: install a loader component
 /// (SetComponentVersion with important=true unless the body says otherwise). The uid must
-/// not be blank (an <c>IValidatableObject</c> rule because the stock
-/// <c>RegularExpression</c> passes empty strings and full-matches its pattern), and a
-/// version the body carries is never an empty string.</summary>
+/// not be blank, and a version the body carries is never an empty string.</summary>
 public sealed record ComponentInstallRequest(
-    string Uid,
+    [property: NotBlank] string Uid,
     [property: StringLength(int.MaxValue, MinimumLength = 1)]
     string? Version = null,
-    bool? Important = null) : IValidatableObject
-{
-    public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
-    {
-        if (string.IsNullOrWhiteSpace(Uid))
-        {
-            yield return new ValidationResult(
-                "The field Uid must not be blank.", [nameof(Uid)]);
-        }
-    }
-}
+    bool? Important = null);
 
 /// <summary>POST /instances/{id}/components/{uid}/move body: -1 moves up, 1 moves down —
 /// no other delta is accepted.</summary>
@@ -845,23 +639,17 @@ public sealed record ComponentMoveRequest([property: AllowedValues(-1, 1)] int D
 /// format2 names the mod-list rendering ("html"|"markdown"|"plain"|"json"|"csv", matched
 /// the same way, html when omitted) and is ruled on the modlist leg only.</summary>
 public sealed record ExportRequest(
-    string Format,
+    [property: OneOf("modrinth", "flame", "modlist", IgnoreCase = true, Trim = true)] string Format,
     string? Name = null,
     string? VersionId = null,
     string? Summary = null,
     string? Author = null,
     string? Format2 = null) : IValidatableObject
 {
+    /// <summary>The mod-list rendering is a rule only on the leg that renders it.</summary>
     public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
     {
-        var format = Format.Trim().ToLowerInvariant();
-        if (format is not ("modrinth" or "flame" or "modlist"))
-        {
-            yield return new ValidationResult(
-                "The field Format must be one of: 'modrinth', 'flame', 'modlist'.", [nameof(Format)]);
-        }
-
-        if (format == "modlist" && Format2 is not null &&
+        if (Format.Trim().ToLowerInvariant() == "modlist" && Format2 is not null &&
             !ModListExportTask.TryParseFormat(Format2, out _, out _))
         {
             yield return new ValidationResult(
@@ -989,48 +777,18 @@ public sealed record AtLauncherPackView(
 /// <summary>POST /modplatform/atlauncher/install body: the pack to install (name+version,
 /// neither blank), the new instance's metadata and the pre-set dialog answers (optional-mod
 /// selection and the loader "choose" mode's version). serverUrl overrides the ATL
-/// download-server static for the duration of the call (tests / mirrors).</summary>
+/// download-server static for the duration of the call (tests / mirrors): blank means "no
+/// override", a set one must be an absolute http/https URL — the shape the derived client
+/// the endpoint builds relies on.</summary>
 public sealed record AtLauncherInstallRequest(
-    string Name,
-    string Version,
+    [property: NotBlank] string Name,
+    [property: NotBlank] string Version,
     string? Group = null,
     string? IconKey = null,
     Dictionary<string, bool>? OptionalMods = null,
     string? ChooseLoaderVersion = null,
-    string? ServerUrl = null) : IValidatableObject
-{
-    /// <summary>The pack name and version are display strings that must not be blank (a
-    /// rule the stock <c>RegularExpression</c> cannot express: it passes empty strings and
-    /// full-matches its pattern); a blank serverUrl means "no override", a set one must be
-    /// an absolute http/https URL — the shape the derived client the endpoint builds
-    /// relies on.</summary>
-    public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
-    {
-        if (string.IsNullOrWhiteSpace(Name))
-        {
-            yield return new ValidationResult(
-                "The field Name must not be blank.", [nameof(Name)]);
-        }
-
-        if (string.IsNullOrWhiteSpace(Version))
-        {
-            yield return new ValidationResult(
-                "The field Version must not be blank.", [nameof(Version)]);
-        }
-
-        var serverUrl = ServerUrl?.Trim();
-        if (string.IsNullOrEmpty(serverUrl) || IsHttpUrl(serverUrl))
-        {
-            yield break;
-        }
-
-        yield return new ValidationResult("'serverUrl' must be an absolute http(s) URL.",
-            [nameof(ServerUrl)]);
-    }
-
-    private static bool IsHttpUrl(string url) =>
-        Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https";
-}
+    [property: AbsoluteUrl("http", "https", Trim = true, AllowEmpty = true)]
+    string? ServerUrl = null);
 
 // ----------------------------------------------------------------- FTB
 
@@ -1071,32 +829,16 @@ public sealed record FtbPackView(
 /// <summary>POST /modplatform/ftb/install body: the pack/version to install plus the new
 /// instance's metadata. versionId omitted = the pack's latest (first-listed) version;
 /// serverUrl overrides the FTB API base static for the duration of the call (tests /
-/// mirrors).</summary>
+/// mirrors): blank means "no override", a set one must be an absolute http/https URL — the
+/// shape the derived client the endpoint builds relies on.</summary>
 public sealed record FtbInstallRequest(
     [property: Range(1, int.MaxValue)] int PackId,
     int? VersionId = null,
     string? Name = null,
     string? IconKey = null,
     string? Group = null,
-    string? ServerUrl = null) : IValidatableObject
-{
-    /// <summary>A blank serverUrl means "no override"; a set one must be an absolute
-    /// http/https URL — the shape the derived client the endpoint builds relies on.</summary>
-    public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
-    {
-        var serverUrl = ServerUrl?.Trim();
-        if (string.IsNullOrEmpty(serverUrl) || IsHttpUrl(serverUrl))
-        {
-            yield break;
-        }
-
-        yield return new ValidationResult("'serverUrl' must be an absolute http/https URL.",
-            [nameof(ServerUrl)]);
-    }
-
-    private static bool IsHttpUrl(string url) =>
-        Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https";
-}
+    [property: AbsoluteUrl("http", "https", Trim = true, AllowEmpty = true)]
+    string? ServerUrl = null);
 
 // ----------------------------------------------------------------- Technic
 
@@ -1138,104 +880,50 @@ public sealed record TechnicPackView(
 /// endpoints; serverUrl overrides the Technic API base static for the duration of the
 /// call (tests / mirrors).</summary>
 public sealed record TechnicInstallRequest(
-    string? Url = null,
-    string? Solder = null,
+    [property: AbsoluteUrl("http", "https", Trim = true, AllowEmpty = true)] string? Url = null,
+    [property: AbsoluteUrl("http", "https", Trim = true, AllowEmpty = true)] string? Solder = null,
     string? Slug = null,
     string? Build = null,
     string? MinecraftVersion = null,
     string? Name = null,
     string? IconKey = null,
     string? Group = null,
+    [property: AbsoluteUrl("http", "https", Trim = true, AllowEmpty = true)]
     string? ServerUrl = null) : IValidatableObject
 {
-    /// <summary>The body's rules: exactly one of the two shapes (the values are compared
-    /// trimmed, and a blank member counts as unset), the selected shape's URL must be an
-    /// absolute http/https URL, and a Solder install names its slug. A blank serverUrl
-    /// passes as "no override"; a set one must be an absolute http/https URL — the shape
-    /// the derived client the endpoint builds relies on.</summary>
+    /// <summary>The body's rules: exactly one of the two shapes (a blank member counts as
+    /// unset), and a Solder install names its slug.</summary>
     public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
     {
-        var url = Url?.Trim() ?? "";
-        var solder = Solder?.Trim() ?? "";
-        var slug = Slug?.Trim() ?? "";
+        var zip = !string.IsNullOrWhiteSpace(Url);
+        var solder = !string.IsNullOrWhiteSpace(Solder);
 
-        if ((url.Length == 0) == (solder.Length == 0))
+        if (zip == solder)
         {
             yield return new ValidationResult(
                 "either 'url' (zip pack) or 'solder' + 'slug' (Solder pack) is required.",
                 [nameof(Url), nameof(Solder)]);
         }
 
-        if (url.Length != 0 && !IsHttpUrl(url))
-        {
-            yield return new ValidationResult(
-                "'url' must be an absolute http/https URL.", [nameof(Url)]);
-        }
-
-        if (solder.Length != 0 && !IsHttpUrl(solder))
-        {
-            yield return new ValidationResult(
-                "'solder' must be an absolute http/https URL.", [nameof(Solder)]);
-        }
-
-        if (solder.Length != 0 && slug.Length == 0)
+        if (solder && string.IsNullOrWhiteSpace(Slug))
         {
             yield return new ValidationResult(
                 "'slug' is required with 'solder'.", [nameof(Slug)]);
         }
-
-        if (UnsupportedServerUrl(ServerUrl) is { } unsupportedServerUrl)
-        {
-            yield return unsupportedServerUrl;
-        }
     }
-
-    /// <summary>The serverUrl override rule the Technic query records share with the body:
-    /// blank passes as "no override"; a set value must be an absolute http/https URL.</summary>
-    internal static ValidationResult? UnsupportedServerUrl(string? serverUrl) =>
-        string.IsNullOrWhiteSpace(serverUrl) || IsHttpUrl(serverUrl.Trim())
-            ? null
-            : new ValidationResult(
-                "'serverUrl' must be an absolute http/https URL.", [nameof(ServerUrl)]);
-
-    private static bool IsHttpUrl(string url) =>
-        Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https";
 }
 
 /// <summary>GET /modplatform/technic/search parameters (and /trending, which ignores the
 /// term): the search term and the install body's serverUrl override.</summary>
 public sealed record TechnicQuery(
     string Query = "",
-    string ServerUrl = "") : IValidatableObject
-{
-    public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
-    {
-        if (TechnicInstallRequest.UnsupportedServerUrl(ServerUrl) is { } unsupportedServerUrl)
-        {
-            yield return unsupportedServerUrl;
-        }
-    }
-}
+    [property: AbsoluteUrl("http", "https", Trim = true, AllowEmpty = true)] string ServerUrl = "");
 
 /// <summary>GET /modplatform/technic/modpack/{slug} parameters: the pack's slug, never
 /// blank, and the install body's serverUrl override.</summary>
 public sealed record TechnicPackQuery(
-    string Slug,
-    string ServerUrl = "") : IValidatableObject
-{
-    public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
-    {
-        if (string.IsNullOrWhiteSpace(Slug))
-        {
-            yield return new ValidationResult("The field Slug must not be blank.", [nameof(Slug)]);
-        }
-
-        if (TechnicInstallRequest.UnsupportedServerUrl(ServerUrl) is { } unsupportedServerUrl)
-        {
-            yield return unsupportedServerUrl;
-        }
-    }
-}
+    [property: NotBlank] string Slug,
+    [property: AbsoluteUrl("http", "https", Trim = true, AllowEmpty = true)] string ServerUrl = "");
 
 // ----------------------------------------------------------------- skins
 
@@ -1248,12 +936,14 @@ public sealed record AccountSkinView(string Url, string Variant);
 /// FlintJsonContext root, never JSON-bound): the handler constructs one and runs it
 /// through the validation engine, so the rules live here.</summary>
 [ValidatableType]
-public sealed record SkinUploadRequest(IFormFile? File, string? Model = null) : IValidatableObject
+public sealed record SkinUploadRequest(
+    IFormFile? File,
+    [property: OneOf("classic", "slim", IgnoreCase = true, Trim = true, AllowEmpty = true)]
+    string? Model = null) : IValidatableObject
 {
-    /// <summary>The body's rules: the upload needs a file part with content, and the model
-    /// choice is the SkinManageDialog pair, matched trimmed and case-insensitively (which
-    /// the ordinal <c>OneOf</c> cannot express); an empty value counts as unset — the
-    /// handler applies the classic default.</summary>
+    /// <summary>The body's one rule beyond the model choice: the upload needs a file part
+    /// with content (an empty model counts as unset — the handler applies the classic
+    /// default).</summary>
     public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
     {
         if (File is null || File.Length == 0)
@@ -1261,34 +951,17 @@ public sealed record SkinUploadRequest(IFormFile? File, string? Model = null) : 
             yield return new ValidationResult(
                 "The field File must carry a skin image file.", [nameof(File)]);
         }
-
-        if (Model?.Trim().ToLowerInvariant() is not (null or "" or "classic" or "slim"))
-        {
-            yield return new ValidationResult(
-                "The field Model must be one of: 'classic', 'slim'.", [nameof(Model)]);
-        }
     }
 }
 
 /// <summary>PUT /accounts/{profileId}/cape body: the multipart form field naming the cape
 /// to equip (capes equip by id only — the Minecraft services API has no cape *file*
 /// upload; the C++ CapeChange turns an empty id into the cape *removal* request, which
-/// the DELETE route serves directly). Like <see cref="SkinUploadRequest"/>, a
-/// form-derived record the handler validates through the engine.</summary>
+/// the DELETE route serves directly), so the field is never blank. Like
+/// <see cref="SkinUploadRequest"/>, a form-derived record the handler validates through the
+/// engine.</summary>
 [ValidatableType]
-public sealed record CapeChangeRequest(string CapeId) : IValidatableObject
-{
-    /// <summary>The body's rule: an equip names a cape — the blank field the removal
-    /// semantics use is never a valid equip body.</summary>
-    public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
-    {
-        if (string.IsNullOrWhiteSpace(CapeId))
-        {
-            yield return new ValidationResult(
-                "The field CapeId must name the cape to equip.", [nameof(CapeId)]);
-        }
-    }
-}
+public sealed record CapeChangeRequest([property: NotBlank] string CapeId);
 
 // ------------------------------------------------- skins (local skin library)
 
@@ -1298,33 +971,12 @@ public sealed record CapeChangeRequest(string CapeId) : IValidatableObject
 public sealed record SkinView(string Name, string Model, string? CapeId, string? Url, bool FileExists);
 
 /// <summary>POST /skins/{name}/apply body: which account wears the stored skin. profileId
-/// is never blank (an <c>IValidatableObject</c> rule because the stock
-/// <c>RegularExpression</c> passes empty strings and full-matches its pattern); model
-/// overrides the stored variant ("classic"/"slim", matched trimmed and case-insensitively,
-/// empty = unset); omitted = the stored one.</summary>
+/// is never blank; model overrides the stored variant ("classic"/"slim", matched trimmed
+/// and case-insensitively, empty = unset); omitted = the stored one.</summary>
 public sealed record SkinApplyRequest(
-    string ProfileId,
-    string? Model = null) : IValidatableObject
-{
-    /// <summary>The profileId is not blank; the override names the Mojang variant spelling,
-    /// matched the way the handler applies it — trimmed and case-insensitively, which the
-    /// ordinal <c>OneOf</c> cannot express — and an empty value counts as unset, exactly
-    /// like the handler's stored-variant fallback.</summary>
-    public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
-    {
-        if (string.IsNullOrWhiteSpace(ProfileId))
-        {
-            yield return new ValidationResult(
-                "The field ProfileId must not be blank.", [nameof(ProfileId)]);
-        }
-
-        if (Model?.Trim().ToLowerInvariant() is not (null or "" or "classic" or "slim"))
-        {
-            yield return new ValidationResult(
-                "The field Model must be one of: 'classic', 'slim'.", [nameof(Model)]);
-        }
-    }
-}
+    [property: NotBlank] string ProfileId,
+    [property: OneOf("classic", "slim", IgnoreCase = true, Trim = true, AllowEmpty = true)]
+    string? Model = null);
 
 /// <summary>POST /skins response.</summary>
 public sealed record SkinStoredResponse(string Name);
@@ -1360,7 +1012,11 @@ internal static class PrismMigrationSources
 /// source must be a fully qualified path (the one HTTP-boundary parse: it stays a string on
 /// the wire and the rule asserts it converts to the typed domain, which accepts only fully
 /// qualified paths) naming a known launcher data directory.</summary>
-public sealed record PrismImportRequest(string Source, bool DryRun, string Mode = "cow") : IValidatableObject
+public sealed record PrismImportRequest(
+    string Source,
+    bool DryRun,
+    [property: OneOf("cow", "move", "copy", IgnoreCase = true, Trim = true, AllowEmpty = true)]
+    string Mode = "cow") : IValidatableObject
 {
     public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
     {
@@ -1375,38 +1031,20 @@ public sealed record PrismImportRequest(string Source, bool DryRun, string Mode 
             yield return new ValidationResult(
                 "The field Source must be a known launcher data directory.", [nameof(Source)]);
         }
-
-        if (PrismImportModes.Unsupported(Mode) is { } unsupportedMode)
-        {
-            yield return unsupportedMode;
-        }
     }
 }
 
 /// <summary>GET /migration/prism/plan's mode query parameter: one of 'cow', 'move', 'copy'
 /// (default 'cow'), ruled and matched like the POST body's mode.</summary>
-public sealed record PrismPlanQuery(string Mode = "cow") : IValidatableObject
-{
-    public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
-    {
-        if (PrismImportModes.Unsupported(Mode) is { } unsupportedMode)
-        {
-            yield return unsupportedMode;
-        }
-    }
-}
+public sealed record PrismPlanQuery(
+    [property: OneOf("cow", "move", "copy", IgnoreCase = true, Trim = true, AllowEmpty = true)]
+    string Mode = "cow");
 
-/// <summary>The import-mode rule and parse the POST /migration/prism body and the
-/// /migration/prism/plan query share: the values 'cow', 'move' and 'copy', matched trimmed and
-/// case-insensitively, an empty value taking the default.</summary>
+/// <summary>The import-mode parse the POST /migration/prism body and the
+/// /migration/prism/plan query share: the mode a request names — total for a value the
+/// rule accepted, with an empty value taking the 'cow' default.</summary>
 internal static class PrismImportModes
 {
-    public static ValidationResult? Unsupported(string mode) =>
-        mode.Trim().ToLowerInvariant() is "" or "cow" or "move" or "copy"
-            ? null
-            : new ValidationResult("The field Mode must be one of: 'cow', 'move', 'copy'.", ["Mode"]);
-
-    /// <summary>The mode a request names; total for a value the rule accepted.</summary>
     public static ImportMode Parse(string mode) => mode.Trim().ToLowerInvariant() switch
     {
         "move" => ImportMode.Move,

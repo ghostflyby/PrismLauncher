@@ -75,12 +75,16 @@ public class ApiRequestContractTests
 
         // the route/query parameter records ([AsParameters]) are not request bodies, so the
         // endpoint scan above does not reach them: this holds the line for every record that
-        // declares rules, whichever way an endpoint binds it
+        // declares rules — a member rule or a record-level IValidatableObject —, whichever
+        // way an endpoint binds it
         var ruleBearing = typeof(VanillaCreateRequest).Assembly.GetTypes()
-            .Where(t => t.IsClass && !t.IsAbstract && typeof(IValidatableObject).IsAssignableFrom(t))
+            .Where(t => t.IsClass && !t.IsAbstract)
+            .Where(t => typeof(IValidatableObject).IsAssignableFrom(t) ||
+                        t.GetProperties(BindingFlags.Public | BindingFlags.Instance).Any(property =>
+                            property.GetCustomAttributes(typeof(ValidationAttribute), true).Length > 0))
             .ToArray();
 
-        Assert.True(ruleBearing.Length >= 20,
+        Assert.True(ruleBearing.Length >= 30,
             $"only {ruleBearing.Length} rule-bearing records were found in the Web assembly");
         foreach (var record in ruleBearing)
         {

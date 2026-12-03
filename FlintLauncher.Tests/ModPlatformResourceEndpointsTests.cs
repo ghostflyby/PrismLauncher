@@ -230,7 +230,7 @@ public class ProviderQueryValidationTests : IDisposable
 
     private FlintValidation Validation => _provider.GetRequiredService<FlintValidation>();
 
-    private string[] MembersOf<T>(T query) where T : IValidatableObject =>
+    private string[] MembersOf<T>(T query) where T : class =>
         Validation.Validate(query).Failures.Select(static failure => failure.Member).ToArray();
 
     [Fact]

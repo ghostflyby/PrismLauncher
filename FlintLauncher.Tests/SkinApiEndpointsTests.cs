@@ -483,11 +483,12 @@ public class SkinRequestRuleTests
     }
 
     [Fact]
-    public void SkinUpload_Fails_On_Both_Members_When_Both_Break_Their_Rules()
+    public void SkinUpload_Reports_The_Model_Rule_Before_The_File_Rule()
     {
+        // the member rule runs first; the record's own rule surfaces once it passed
         var outcome = _validation.Validate(new SkinUploadRequest(null, "round"));
         Assert.False(outcome.Succeeded);
-        Assert.Equal(["file", "model"], outcome.Failures.Select(static failure => failure.Member).Order().ToArray());
+        Assert.Equal(["model"], outcome.Failures.Select(static failure => failure.Member).Order().ToArray());
     }
 
     [Fact]
