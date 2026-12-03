@@ -160,7 +160,7 @@ public static class SkinLibraryEndpoints
         skin.Url,
         skin.Path.ExistsFile());
 
-    /// <summary>The form/body model field: "classic"/"slim" (the account upload spelling);
+    /// <summary>The form's model field: "classic"/"slim" (the account upload spelling);
     /// omitted/empty = classic (the SkinManageDialog default).</summary>
     private static bool TryParseModel(string raw, out SkinModelKind kind,
         [NotNullWhen(false)] out IResult? error)

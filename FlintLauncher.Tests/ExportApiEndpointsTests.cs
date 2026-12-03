@@ -93,10 +93,10 @@ public sealed class ExportApiEndpointsTests
     }
 
     [Fact]
-    public async Task A_Known_Format2_Is_Accepted_And_Ignored_Off_The_Modlist_Leg()
+    public async Task A_Known_Format2_Is_Accepted_Off_The_Modlist_Leg()
     {
-        // only the modlist leg reads the rendering: a valid one binds on any other leg and
-        // changes nothing there
+        // only the modlist leg reads the rendering: a valid one binds on any other leg too,
+        // and the request is accepted there
         await using var host = await FlintApiHost.StartAsync();
         var id = await CreateVanillaInstanceAsync(host, "Export Off Leg Valid");
 

@@ -145,6 +145,7 @@ public sealed class WireEnumBindingTests : IDisposable
         (typeof(ModInstallSelection), """{"projectId":"p"}""", "$"),
         (typeof(ModsUpdateRequest), """{"releaseTypes":["gamma"]}""", "$.releaseTypes[0]"),
         (typeof(ModsUpdateRequest), """{"releaseTypes":["release",2]}""", "$.releaseTypes[1]"),
+        (typeof(ModsUpdateRequest), """{"releaseTypes":["release",null]}""", "$.releaseTypes[1]"),
         (typeof(ExportRequest), """{"format":"curseforge"}""", "$.format"),
         (typeof(ExportRequest), """{"format":null}""", "$.format"),
         (typeof(ExportRequest), "{}", "$"),

@@ -3,8 +3,9 @@
 //
 // API-level tests for the account skin endpoints: the profile skin read, the
 // SkinUpload multipart PUT (delegating to the same core SkinUpload the SkinApiTests assert
-// the byte shape of), the skin/cape removals and the CapeChange equip/remove semantics —
-// against the shared AuthStubServer, which records every request.
+// the byte shape of), the skin library's apply that composes the same upload over a stored
+// texture, the skin/cape removals and the CapeChange equip/remove semantics — against the
+// shared AuthStubServer, which records every request.
 //
 // The skins calls go through the host's injected AuthEndpointsOptions, so
 // every host starts with a stub-pointed options instance. The host fixture seeds accounts.json
@@ -338,6 +339,51 @@ public class SkinApiEndpointsTests : IDisposable
             .GetProperty("error");
         Assert.Equal("skin_upload_failed", error.GetProperty("code").GetString());
         Assert.Contains("404", error.GetProperty("message").GetString());
+    }
+
+    // ---------------------------------------------------------- skin library apply
+
+    [Fact]
+    public async Task Apply_Stored_Skin_Uploads_The_Override_Or_Else_The_Stored_Variant()
+    {
+        // the library's apply composes the account upload: the body's model override is
+        // the upload's variant, and an omitted one is the variant the skin was stored with
+        await using var host = await SeededHost();
+
+        foreach (var (name, stored) in new[] { ("Classic Skin", "classic"), ("Slim Skin", "slim") })
+        {
+            using var form = Multipart(("name", name), ("model", stored));
+            var fileContent = new ByteArrayContent([1, 2, 3]);
+            fileContent.Headers.ContentType = new MediaTypeHeaderValue("image/png");
+            form.Add(fileContent, "file", "skin.png");
+            var storedResponse = await host.Client.PostAsync("/api/v1/skins", form);
+            Assert.Equal(HttpStatusCode.Created, storedResponse.StatusCode);
+        }
+
+        foreach (var (name, model, expected) in new[]
+                 {
+                     ("Classic Skin", null, "classic"),
+                     ("Slim Skin", null, "slim"),
+                     ("Classic Skin", "slim", "slim"),
+                     ("Slim Skin", "classic", "classic"),
+                 })
+        {
+            var applied = await host.Client.PostAsJsonAsync(
+                $"/api/v1/skins/{Uri.EscapeDataString(name)}/apply",
+                new { profileId = ProfileId, model });
+            Assert.Equal(HttpStatusCode.NoContent, applied.StatusCode);
+            Assert.Equal(expected, RecordedVariant());
+        }
+    }
+
+    /// <summary>The variant field of the last skin upload the stub received.</summary>
+    private string RecordedVariant()
+    {
+        var recorded = _server.Request("POST", "/minecraft/profile/skins");
+        Assert.NotNull(recorded);
+        var boundary = MultipartAssertions.BoundaryFromContentType(recorded.Headers["Content-Type"]);
+        var parts = MultipartAssertions.SplitParts(Encoding.Latin1.GetBytes(recorded.Body), boundary);
+        return Encoding.UTF8.GetString(MultipartAssertions.Field(parts, "variant")!);
     }
 
     // ----------------------------------------------------------------- skin delete

@@ -222,8 +222,8 @@ public class SkinLibraryApiTests : IAsyncDisposable
         Assert.Equal(["profileId"], blankProfileError.GetProperty("errors")
             .EnumerateObject().Select(static key => key.Name).ToArray());
 
-        // an unknown model override fails the body rule instead of silently wearing the
-        // stored variant
+        // an unknown model override is a binding failure on the member instead of silently
+        // wearing the stored variant
         var unknownModel = await httpClient.PostAsJsonAsync("/api/v1/skins/Real/apply",
             new { profileId = "no-such-profile", model = "wide" });
         Assert.Equal(HttpStatusCode.BadRequest, unknownModel.StatusCode);

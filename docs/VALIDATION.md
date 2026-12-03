@@ -322,10 +322,12 @@ after the response records are audited for non-nullable members that can be `nul
   onto its domain counterpart (`ExportFormat`, `ModListRendering` without the core format's
   Custom, `ReleaseChannel` without Unknown, `ImportMethod` whose `cow` is the migration's
   spelling of copy-on-write, `SettingsGroup`). The converter reads every name trimmed and
-  case-insensitively — the matching these members had, except the release channels, which it
-  trims as well where their rule did not — and drops the rule. What it does not keep is an
-  empty string meaning unset, which is now a binding failure where a member used to accept
-  one (the import mode, the skin model). A name outside the enum is refused whatever the
+  case-insensitively, and drops the rule. That is the matching the provider, the export
+  formats, the skin model and the import mode had; the launch mode and the release channels
+  are trimmed as well, where their rule did not; and the settings group, an exact match
+  before, is read trimmed and case-insensitively now. What it does not keep is an empty
+  string meaning unset, which is now a binding failure where a member used to accept one
+  (the import mode, the skin model). A name outside the enum is refused whatever the
   handler would have done with it: a mod-list rendering outside the enum is refused on every
   export leg, where its rule looked on the modlist leg only; a valid one is still accepted
   and ignored off that leg.
@@ -410,9 +412,9 @@ conversion is reported as failed.
 - Every request record of the Web assembly resolves to validation metadata, rule-bearing
   records (a member attribute or an `IValidatableObject`) reached by an endpoint or not.
 - Every request record's rules have tests that need no host, and so does the binding of
-  every enum-typed member: its wire names read, every refused shape keyed by its member, the
-  wire enums mapped onto their domain counterparts, and the settings group table holding
-  exactly the enum's members.
+  every enum-typed member: its wire names read, every refused shape keyed by its member, its
+  element path or the document root, the wire enums mapped onto their domain counterparts,
+  and the settings group table holding exactly the enum's members.
 - Each declaration shape of section 5.1 has a test for an absent member and for JSON `null`.
 - The served OpenAPI document lists the accepted names of every enum-typed member, and the
   default of a defaulted one is one of them.

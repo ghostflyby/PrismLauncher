@@ -155,9 +155,9 @@ public class ApiRequestContractTests
         type.GetProperty("EqualityContract", BindingFlags.NonPublic | BindingFlags.Instance)?
             .PropertyType == typeof(Type);
 
-    // ---------------------------------------- section 5.1: the string declaration shapes
-    // (the enum rows, including a required enum member, are held host-free by
-    // WireEnumBindingTests)
+    // ------------------------------------------ section 5.1: the declaration shapes
+    // (a required enum member and a nullable enum member have no endpoint that carries
+    // them as a string: WireEnumBindingTests holds those rows host-free)
 
     [Fact]
     public async Task Shape_Member_Without_Default_Absent_Is_A_Binding_Failure()

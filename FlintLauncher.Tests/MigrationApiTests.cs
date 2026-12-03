@@ -238,10 +238,10 @@ public class MigrationApiTests
         }
     }
 
-    // --------------------------------------------------- the request records' rules (5.3/5.4)
+    // ---------------------------------------------- the request records' contracts (5.3/5.4)
 
-    // the mode rule lives on PrismImportRequest: an off-set mode is the invalid_request
-    // envelope keyed on the member, refused before the handler runs
+    // the mode is an enum the body binds (WireEnumBindingTests): an off-set mode is the
+    // invalid_request envelope keyed on the member, refused before the handler runs
     [Fact]
     public async Task An_Unknown_Mode_Is_Invalid_Request_On_The_Mode_Member()
     {
@@ -350,6 +350,24 @@ public class MigrationApiTests
         // admit still reaches it
         var plan = await host.GetAsync("/api/v1/migration/prism/plan?source=/nowhere&mode=zip");
         await AssertInvalidRequestAsync(plan, "mode");
+    }
+
+    // a query value binds no converter: an empty one still takes the parameter's default,
+    // where the POST body's enum refuses an empty string (WireEnumBindingTests)
+    [Fact]
+    public async Task Plan_An_Empty_Mode_Is_The_Omitted_One()
+    {
+        var root = TempRoot();
+        var source = MakePrismSource(root);
+        await using var host = await FlintApiHost.StartAsync(
+            migrationSourceParents: [new AbsolutePath(root)]);
+        var planUrl = $"/api/v1/migration/prism/plan?source={Uri.EscapeDataString(source)}";
+
+        var empty = await host.GetAsync($"{planUrl}&mode=");
+        var omitted = await host.GetAsync(planUrl);
+
+        Assert.Equal(HttpStatusCode.OK, empty.StatusCode);
+        Assert.Equal(await omitted.Content.ReadAsStringAsync(), await empty.Content.ReadAsStringAsync());
     }
 
     // ------------------------------------------- the planning probe gate (CodeQL cs/path-injection)
