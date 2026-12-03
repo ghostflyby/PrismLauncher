@@ -305,15 +305,20 @@ after the response records are audited for non-nullable members that can be `nul
   declared kind is `int`; one outside that range is refused like a string would be. A
   JSON-shaped key declares its shape on its entry (`JsonShape`: `Env` on both layers, the
   instance's loader, shortcut and linked-instance lists), and the shape rules every element:
-  `Env` is an object of strings, the lists arrays of strings, `shortcuts` an array of
-  `name`/`filePath`/`target` objects. The value arrives as the native JSON or as the legacy
-  JSON-text string and is handed on as the JSON text the stored converters read, so no
-  element is dropped on the way in; JSON `null` and a blank string reset the member, and
-  anything else is refused. The settings views emit the native JSON of such a key.
+  `Env` is an object with distinct member names and string values, the lists arrays of
+  strings, `shortcuts` an array of objects holding exactly a string `name`, a string
+  `filePath` and an integer `target` from 0 to 2. The value arrives as the native JSON or as
+  the legacy JSON-text string and is handed on as the JSON text the stored converters read,
+  so no element is dropped on the way in — with one exception: a shortcut whose file path
+  does not exist is dropped by the stored converter at the write, since a rule never touches
+  the file system. JSON `null` and a blank string reset the member, and anything else is
+  refused. The settings views emit the native JSON of such a key, an unset member as the
+  empty shape.
 - A settings body commits as one store write (`SettingsObject.SetMany`): a refused value
   lands none of its keys, the time trio included, and one write may move both sides of a
   pair. A value equal to the setting's effective value is not an override and is not
-  written, as with a single write.
+  written, as with a single write; a JSON-shaped value is handed on as text and never
+  equals the stored member, so writing one again re-persists it.
 - A multipart form body binds no record by itself. The handler constructs its form-derived
   record (`SkinUploadRequest`, `CapeChangeRequest`), which carries `[ValidatableType]` and
   rules declared like every other record's, and runs it through the engine. The body-shape
