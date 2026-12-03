@@ -20,32 +20,18 @@ namespace FlintLauncher.Web.Services;
 
 public static class ModListExportTask
 {
-    private static readonly Dictionary<string, (ModListFormat Format, string Extension)> Formats =
-        new(StringComparer.Ordinal)
-        {
-            ["html"] = (ModListFormat.Html, "html"),
-            ["markdown"] = (ModListFormat.Markdown, "md"),
-            ["plain"] = (ModListFormat.Plaintxt, "txt"),
-            ["json"] = (ModListFormat.Json, "json"),
-            ["csv"] = (ModListFormat.Csv, "csv"),
-        };
-
-    /// <summary>Maps the API format2 key ("html"|"markdown"|"plain"|"json"|"csv") to the
-    /// core format + file extension; false when the key is unknown.</summary>
-    public static bool TryParseFormat(string? format2, out ModListFormat format, out string extension)
+    /// <summary>The file extension of a mod-list format ("html", "md", "txt", "json",
+    /// "csv"). Custom is rendered through the line-template overload and has no file
+    /// form.</summary>
+    public static string ExtensionOf(ModListFormat format) => format switch
     {
-        if (format2 is not null && Formats.TryGetValue(format2.Trim().ToLowerInvariant(), out var entry))
-        {
-            format = entry.Format;
-            extension = entry.Extension;
-            return true;
-        }
-
-        // the C++ dialog default is HTML
-        format = ModListFormat.Html;
-        extension = "html";
-        return false;
-    }
+        ModListFormat.Html => "html",
+        ModListFormat.Markdown => "md",
+        ModListFormat.Plaintxt => "txt",
+        ModListFormat.Json => "json",
+        ModListFormat.Csv => "csv",
+        _ => throw new ArgumentOutOfRangeException(nameof(format), format, null),
+    };
 
     /// <summary>Writes the mod list to <paramref name="outputPath"/>. Returning is success; any
     /// other exception is a failure whose message is the reason. The list is written in one

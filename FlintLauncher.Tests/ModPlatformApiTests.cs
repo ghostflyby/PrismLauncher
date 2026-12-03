@@ -420,16 +420,18 @@ public class FlintApiModsTests : IDisposable
         Assert.False(Directory.Exists(ModsDir(host, id)) && Directory.EnumerateFiles(ModsDir(host, id), "*.jar").Any());
     }
 
-    // the body's rules run ahead of the handler, so every rule failure below is answered by
-    // a ghost instance (an instance_not_found 404 would mean the rule did not)
+    // the body's rules and its binding run ahead of the handler, so every failure below is
+    // answered by a ghost instance (an instance_not_found 404 would mean neither did)
     [Fact]
     public async Task Mods_Install_UnknownProvider_IsInvalidRequest()
     {
         await using var host = await FlintApiHost.StartAsync(_modrinthApi);
 
+        // the provider is an enum: the name outside it fails the body's binding, keyed by
+        // the element's JSON path — a bare-array body has no parameter name to key by
         var post = await host.PostAsync("/api/v1/instances/ghost/mods/install",
             new[] { new { provider = "ftb", projectId = "x" } });
-        await WaveEnvelope.AssertInvalidRequestAsync(post, "selections[0].provider");
+        await WaveEnvelope.AssertInvalidRequestAsync(post, "$[0].provider");
     }
 
     [Fact]
@@ -470,7 +472,7 @@ public class FlintApiModsTests : IDisposable
 
         var update = await host.PostAsync("/api/v1/instances/ghost/mods/update",
             new { releaseTypes = new[] { "Stable" } });
-        await WaveEnvelope.AssertInvalidRequestAsync(update, "releaseTypes");
+        await WaveEnvelope.AssertInvalidRequestAsync(update, "releaseTypes[0]");
     }
 
     [Fact]

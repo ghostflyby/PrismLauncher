@@ -2,9 +2,11 @@
 // SPDX-FileCopyrightText: 2026 FlintLauncher Contributors
 //
 // Tests: the launch request's rules (docs/VALIDATION.md sections 5.4 and 8) — the
-// LaunchRequest graph rules itself without a host, and the endpoint answers a rule
-// failure with the invalid_request envelope before the instance lookup.
+// LaunchRequest graph rules itself without a host, and the endpoint answers a failure
+// with the invalid_request envelope before the instance lookup. The mode is an enum the
+// body binds (WireEnumBindingTests); the rules left are the join targets'.
 
+using FlintLauncher.Core.Instances;
 using FlintLauncher.Core.Validation;
 using FlintLauncher.Web.Models;
 using FlintLauncher.Web.Services;
@@ -34,25 +36,7 @@ public class LaunchRequestRuleTests : IDisposable
     {
         Assert.True(Validation.Validate(new LaunchRequest()).Succeeded);
         Assert.True(Validation.Validate(new LaunchRequest(
-            Mode: "offline", OfflineName: "Player", AccountProfileId: "profile")).Succeeded);
-    }
-
-    [Fact]
-    public void The_Launch_Mode_Matches_Case_Insensitively()
-    {
-        // the matching the endpoint's parse kept: any casing of the three modes parses
-        Assert.True(Validation.Validate(new LaunchRequest(Mode: "Normal")).Succeeded);
-        Assert.True(Validation.Validate(new LaunchRequest(Mode: "OFFLINE")).Succeeded);
-        Assert.True(Validation.Validate(new LaunchRequest(Mode: "Demo")).Succeeded);
-    }
-
-    [Fact]
-    public void An_Unknown_Launch_Mode_Fails_On_The_Mode_Member()
-    {
-        var outcome = Validation.Validate(new LaunchRequest(Mode: "survival"));
-
-        Assert.False(outcome.Succeeded);
-        Assert.Equal(["mode"], outcome.Failures.Select(static f => f.Member));
+            Mode: LaunchMode.Offline, OfflineName: "Player", AccountProfileId: "profile")).Succeeded);
     }
 
     [Fact]
@@ -119,7 +103,8 @@ public class LaunchEndpointsEnvelopeTests
         var response = await host.PostAsync("/api/v1/instances/ghost/launch",
             new { mode = "survival" });
 
-        // the rule failure is the envelope with the member key, not a per-rule code
+        // a name outside the enum fails the body's binding: the envelope with the member
+        // key, not a per-rule code and not a bare 400
         await WaveEnvelope.AssertInvalidRequestAsync(response, "mode");
     }
 }

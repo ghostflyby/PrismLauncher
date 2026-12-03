@@ -9,11 +9,13 @@ using System.ComponentModel.DataAnnotations;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using FlintLauncher.Core.Instances;
 using FlintLauncher.Core.IO;
 using FlintLauncher.Core.Migration;
 using FlintLauncher.Core.Minecraft;
 using FlintLauncher.Core.ModPlatform;
 using FlintLauncher.Core.ModPlatform.Flame;
+using FlintLauncher.Core.Skins;
 using FlintLauncher.Core.Validation;
 using FlintLauncher.Web.Services;
 using Microsoft.Extensions.Validation;
@@ -125,11 +127,11 @@ public sealed record SettingsPutRequest(
 
 // ------------------------------------------------------------------ launch / tasks
 
-/// <summary>POST /instances/{ref}/launch body: the launch mode (normal/offline/demo,
-/// matched case-insensitively), the offline player name, the account to launch with and
-/// the optional direct join target ("server" or "world" — at most one of the two).</summary>
+/// <summary>POST /instances/{ref}/launch body: the launch mode (normal/offline/demo), the
+/// offline player name, the account to launch with and the optional direct join target
+/// ("server" or "world" — at most one of the two).</summary>
 public sealed record LaunchRequest(
-    [property: OneOf("normal", "offline", "demo", IgnoreCase = true)] string Mode = "normal",
+    LaunchMode Mode = LaunchMode.Normal,
     string? OfflineName = null,
     string? AccountProfileId = null,
     LaunchJoinServer? Server = null,
@@ -251,22 +253,19 @@ public sealed record InstalledModView(
     bool Enabled);
 
 /// <summary>One entry of the POST /instances/{id}/mods/install body: the provider the
-/// selection installs from ("modrinth"/"flame", trimmed and matched case-insensitively),
-/// the provider's project id (never blank), and the pinned version (omitted = the
-/// project's latest).</summary>
+/// selection installs from ("modrinth"/"flame"), the provider's project id (never blank),
+/// and the pinned version (omitted = the project's latest).</summary>
 public sealed record ModInstallSelection(
-    [property: OneOf("modrinth", "flame", IgnoreCase = true, Trim = true)] string Provider,
+    ResourceProvider Provider,
     [property: NotBlank] string ProjectId,
     string? VersionId = null);
 
 /// <summary>POST /instances/{id}/mods/update optional body (filter by installed file names).
-/// ReleaseTypes are the channels allowed for this run ("Release"/"Beta"/"Alpha",
-/// case-insensitive); when omitted the global ModUpdateReleaseTypes setting applies.</summary>
+/// ReleaseTypes are the channels allowed for this run ("release"/"beta"/"alpha"); when
+/// omitted the global ModUpdateReleaseTypes setting applies.</summary>
 public sealed record ModsUpdateRequest(
     IReadOnlyList<string>? Mods = null,
-    [property: OneOf("Release", "Beta", "Alpha", IgnoreCase = true,
-        ErrorMessage = "Each {0} entry must be one of: {1}.")]
-    IReadOnlyList<string>? ReleaseTypes = null);
+    IReadOnlyList<ReleaseChannel>? ReleaseTypes = null);
 
 /// <summary>A provider category (Flame /categories or Modrinth /tag/category; Modrinth has
 /// no numeric ids, so the id is the category name like the core LoadCategories mapping).</summary>
@@ -635,29 +634,16 @@ public sealed record ComponentMoveRequest([property: AllowedValues(-1, 1)] int D
 
 /// <summary>POST /instances/{id}/export body (ExportInstanceDialog/ExportPackDialog/
 /// ExportToModListDialog inputs). format selects the export leg — "modrinth" (mrpack),
-/// "flame" (CurseForge zip) or "modlist" — matched trimmed and case-insensitively.
-/// format2 names the mod-list rendering ("html"|"markdown"|"plain"|"json"|"csv", matched
-/// the same way, html when omitted) and is ruled on the modlist leg only.</summary>
+/// "flame" (CurseForge zip) or "modlist". format2 names the mod-list rendering
+/// ("html"|"markdown"|"plain"|"json"|"csv", html when omitted); the modlist leg is the
+/// only one that reads it.</summary>
 public sealed record ExportRequest(
-    [property: OneOf("modrinth", "flame", "modlist", IgnoreCase = true, Trim = true)] string Format,
+    ExportFormat Format,
     string? Name = null,
     string? VersionId = null,
     string? Summary = null,
     string? Author = null,
-    string? Format2 = null) : IValidatableObject
-{
-    /// <summary>The mod-list rendering is a rule only on the leg that renders it.</summary>
-    public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
-    {
-        if (Format.Trim().ToLowerInvariant() == "modlist" && Format2 is not null &&
-            !ModListExportTask.TryParseFormat(Format2, out _, out _))
-        {
-            yield return new ValidationResult(
-                "The field Format2 must be one of: 'html', 'markdown', 'plain', 'json', 'csv'.",
-                [nameof(Format2)]);
-        }
-    }
-}
+    ModListRendering? Format2 = null);
 
 /// <summary>One log/crash-report file of an instance (GET /instances/{id}/logs).</summary>
 public sealed record LogFileView(string Name, string Dir, long SizeBytes, long ModifiedAt);
@@ -684,15 +670,14 @@ public sealed record IconView(string Key, string Name);
 public sealed record IconInstalledResponse(string Key);
 
 /// <summary>PUT /api/v1/settings body: the settings page group plus the typed key/value
-/// map to write. group names one of the launcher/minecraft/java/dirs/language/meta/proxy/
-/// api/tools pages (the wire keys of the group table); values carries that group's
-/// {setting: value} map, so it must be a JSON object.</summary>
+/// map to write. group names the settings page whose keys the body writes; values carries
+/// that group's {setting: value} map, so it must be a JSON object.</summary>
 public sealed record GlobalSettingsPutRequest(
-    [property: AllowedValues("launcher", "minecraft", "java", "dirs", "language", "meta",
-        "proxy", "api", "tools")]
-    string Group,
+    SettingsGroup Group,
     JsonElement Values) : IValidatableObject
 {
+    /// <summary>The values member carries the {setting: value} map, so it must be a JSON
+    /// object.</summary>
     public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
     {
         if (Values.ValueKind != JsonValueKind.Object)
@@ -971,12 +956,11 @@ public sealed record CapeChangeRequest([property: NotBlank] string CapeId);
 public sealed record SkinView(string Name, string Model, string? CapeId, string? Url, bool FileExists);
 
 /// <summary>POST /skins/{name}/apply body: which account wears the stored skin. profileId
-/// is never blank; model overrides the stored variant ("classic"/"slim", matched trimmed
-/// and case-insensitively, empty = unset); omitted = the stored one.</summary>
+/// is never blank; model overrides the stored variant ("classic"/"slim"); omitted = the
+/// stored one.</summary>
 public sealed record SkinApplyRequest(
     [property: NotBlank] string ProfileId,
-    [property: OneOf("classic", "slim", IgnoreCase = true, Trim = true, AllowEmpty = true)]
-    string? Model = null);
+    SkinModelKind? Model = null);
 
 /// <summary>POST /skins response.</summary>
 public sealed record SkinStoredResponse(string Name);
@@ -1008,15 +992,13 @@ internal static class PrismMigrationSources
 }
 
 /// <summary>POST /migration/prism body; mode is one of 'cow', 'move', 'copy' (default
-/// 'cow', matched trimmed and case-insensitively, an empty value taking the default).
-/// source must be a fully qualified path (the one HTTP-boundary parse: it stays a string on
-/// the wire and the rule asserts it converts to the typed domain, which accepts only fully
-/// qualified paths) naming a known launcher data directory.</summary>
+/// 'cow'). source must be a fully qualified path (the one HTTP-boundary parse: it stays a
+/// string on the wire and the rule asserts it converts to the typed domain, which accepts
+/// only fully qualified paths) naming a known launcher data directory.</summary>
 public sealed record PrismImportRequest(
     string Source,
     bool DryRun,
-    [property: OneOf("cow", "move", "copy", IgnoreCase = true, Trim = true, AllowEmpty = true)]
-    string Mode = "cow") : IValidatableObject
+    ImportMethod Mode = ImportMethod.Cow) : IValidatableObject
 {
     public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
     {
@@ -1035,14 +1017,15 @@ public sealed record PrismImportRequest(
 }
 
 /// <summary>GET /migration/prism/plan's mode query parameter: one of 'cow', 'move', 'copy'
-/// (default 'cow'), ruled and matched like the POST body's mode.</summary>
+/// (default 'cow'). A query value binds no converter, so it stays a string: its rule
+/// asserts the parse the handler then runs, matched like the POST body's mode.</summary>
 public sealed record PrismPlanQuery(
     [property: OneOf("cow", "move", "copy", IgnoreCase = true, Trim = true, AllowEmpty = true)]
     string Mode = "cow");
 
-/// <summary>The import-mode parse the POST /migration/prism body and the
-/// /migration/prism/plan query share: the mode a request names — total for a value the
-/// rule accepted, with an empty value taking the 'cow' default.</summary>
+/// <summary>The /migration/prism/plan query parameter's import-mode parse: the mode the
+/// query names — total for a value the rule accepted, with an empty value taking the 'cow'
+/// default.</summary>
 internal static class PrismImportModes
 {
     public static ImportMode Parse(string mode) => mode.Trim().ToLowerInvariant() switch

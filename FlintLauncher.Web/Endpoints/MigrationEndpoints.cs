@@ -109,9 +109,10 @@ public static class MigrationEndpoints
         group.MapPost("/", async ([FromServices] PrismSourceCatalog catalog, [FromServices] FlintPaths paths, [FromServices] MigrationDecisionStore migrationDecisions,
             [FromServices] PrismImportCompletion completion, [FromServices] FlintTaskRegistry registry, PrismImportRequest request) =>
         {
-            // the mode/source rules live on PrismImportRequest: invalid input is refused as
-            // invalid_request (member-keyed) before this handler runs
-            var importMode = PrismImportModes.Parse(request.Mode);
+            // the source rules live on PrismImportRequest, and the mode is an enum the body
+            // bound: invalid input is refused as invalid_request (member-keyed) before this
+            // handler runs
+            var importMode = request.Mode.ToImportMode();
 
             // the typed domain from here on: the existence check is the typed path's own, as
             // a request string reaching a filesystem call directly is what cs/path-injection

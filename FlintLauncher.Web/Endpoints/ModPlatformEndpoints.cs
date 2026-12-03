@@ -296,13 +296,10 @@ public static class ModPlatformEndpoints
             [FromServices] ModrinthClient modrinth, [FromServices] HttpClient http, [FromServices] FlameClient flame,
             [FromServices] FlintTaskRegistry registry) =>
         {
-            // the selections' rules already accepted every provider and projectId, so this
-            // parse has no failure branch left (docs/VALIDATION.md section 2.1)
+            // the selections' rules already accepted every projectId, and every provider is
+            // one the body bound — a name outside the enum was a binding failure
             var requests = selections.Select(selection =>
-            {
-                ModPlatformTasks.TryParseProvider(selection.Provider, out var provider);
-                return new ModInstallRequest(provider, selection.ProjectId, selection.VersionId ?? "");
-            }).ToList();
+                new ModInstallRequest(selection.Provider, selection.ProjectId, selection.VersionId ?? "")).ToList();
 
             await instanceLock.WaitAsync();
             try
@@ -357,7 +354,7 @@ public static class ModPlatformEndpoints
                 // read from the typed user layer
                 IReadOnlyList<IndexedVersionType> releaseTypes =
                     filter?.ReleaseTypes is { Count: > 0 } requested
-                        ? IndexedVersionType.FromStringList(requested)
+                        ? requested.Select(static channel => channel.ToIndexedVersionType()).ToArray()
                         : IndexedVersionType.FromStringList(SettingsJson.ToStringList(
                             config.CurrentValue.ModDownload.ModUpdateReleaseTypes ?? "[]"));
 

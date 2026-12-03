@@ -279,18 +279,4 @@ public sealed class SkinApplyRequestRulesTests : IDisposable
             Assert.Equal(["profileId"], blank.Failures.Select(static failure => failure.Member));
         }
     }
-
-    [Fact]
-    public void The_Model_Override_Is_The_Classic_Slim_Pair()
-    {
-        // empty counts as unset; matching is trimmed and case-insensitive
-        Assert.True(Validation.Validate(new SkinApplyRequest("p")).Succeeded);
-        Assert.True(Validation.Validate(new SkinApplyRequest("p", "")).Succeeded);
-        Assert.True(Validation.Validate(new SkinApplyRequest("p", " SLIM ")).Succeeded);
-        Assert.True(Validation.Validate(new SkinApplyRequest("p", "Classic")).Succeeded);
-
-        var unknown = Validation.Validate(new SkinApplyRequest("p", "wide"));
-        Assert.False(unknown.Succeeded);
-        Assert.Equal(["model"], unknown.Failures.Select(static failure => failure.Member));
-    }
 }

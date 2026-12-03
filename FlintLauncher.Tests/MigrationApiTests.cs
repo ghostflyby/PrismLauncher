@@ -2,10 +2,11 @@
 // SPDX-FileCopyrightText: 2026 FlintLauncher Contributors
 //
 // Tests: POST /migration/prism and /migration/prism/decline request rules and the checks
-// that stay in the handlers. The mode and source rules live on the request records
-// (docs/VALIDATION.md section 5.4): a failure is the section 5.3 invalid_request envelope
-// keyed on the member, and the accepted shapes keep their trimmed, case-insensitive
-// matching. The guards that stay in the handlers: an UNKNOWN source directory files NO
+// that stay in the handlers. The source rules live on the request records (docs/VALIDATION.md
+// section 5.4), the plan query's mode is a ruled string and the POST body's mode an enum
+// the body binds: a failure is the section 5.3 invalid_request envelope keyed on the
+// member, and the accepted shapes keep their trimmed, case-insensitive matching. The
+// guards that stay in the handlers: an UNKNOWN source directory files NO
 // decision record (the old "prism" fallback key let a ~/prism-backup style import/decline
 // seal the canonical PrismLauncher source's key away), the detected-candidate gate of the
 // planning views, and the C++ existing-data protection (Application.cpp:2029/2055
@@ -45,16 +46,10 @@ public sealed class MigrationRequestRuleTests : IDisposable
     private static string KnownSource() => Path.Combine(Path.GetTempPath(), "PrismLauncher");
 
     [Fact]
-    public void An_Unknown_Mode_Fails_On_The_Mode_Member()
+    public void The_Plan_Query_Mode_Matches_Trimmed_Case_Insensitive_And_Takes_Empty_As_The_Default()
     {
-        var failure = Assert.Single(
-            Validation.Validate(new PrismImportRequest(KnownSource(), false, "zip")).Failures);
-        Assert.Equal("mode", failure.Member);
-    }
-
-    [Fact]
-    public void The_Plan_Query_Mode_Is_Ruled_And_Matched_Like_The_Body_Mode()
-    {
+        // a query value binds no converter: the rule keeps the matching the POST body's
+        // enum reads with (WireEnumBindingTests), and the empty value the default covers
         foreach (var mode in new[] { "cow", " MOVE ", "copy", "" })
         {
             Assert.True(Validation.Validate(new PrismPlanQuery(mode)).Succeeded, mode);
@@ -92,11 +87,8 @@ public sealed class MigrationRequestRuleTests : IDisposable
     [Fact]
     public void The_Accepted_Shapes_Pass()
     {
-        // the mode keeps its trimmed, case-insensitive matching, an empty value taking the
-        // 'cow' default; the source is fully qualified and named like a launcher directory
+        // the source is fully qualified and named like a launcher directory
         Assert.True(Validation.Validate(new PrismImportRequest(KnownSource(), false)).Succeeded);
-        Assert.True(Validation.Validate(new PrismImportRequest(KnownSource(), true, " MOVE ")).Succeeded);
-        Assert.True(Validation.Validate(new PrismImportRequest(KnownSource(), false, "")).Succeeded);
         Assert.True(Validation.Validate(new PrismDeclineRequest(KnownSource())).Succeeded);
         // the decline matches the directory name only: a relative path carrying a known
         // launcher directory's name passes (the decline carries no parse rule)
