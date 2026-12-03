@@ -50,6 +50,9 @@ jobs:
           distribution: temurin
           java-version: '21'
 
+      - name: Format
+        run: dotnet format FlintLauncher.slnx --verify-no-changes
+
       - name: Native AOT toolchain
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y clang zlib1g-dev
@@ -58,9 +61,6 @@ jobs:
       # linker, where the trim analysis warnings surface. Every warning fails here.
       - name: Publish
         run: dotnet publish FlintLauncher.Web/FlintLauncher.Web.csproj --configuration Release -warnaserror
-
-      - name: Format
-        run: dotnet format FlintLauncher.slnx --verify-no-changes
 
       - name: Test
         # MTP mode: the xunit v3 test assembly is a self-executing
