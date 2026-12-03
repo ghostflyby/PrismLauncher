@@ -181,7 +181,7 @@ public static class SettingsAndIconsEndpoints
                     values[key] = FlintConfigKeys.IsSecret(key)
                         ? secrets.Get(key) ?? ""
                         : FlintConfigKeys.ShapeOf(key) is { }
-                            ? JsonText(config.Get(key))
+                            ? JsonOf(config.Get(key))
                             : TypedValue(config.Get(key), FlintConfigKeys.Default(key));
                 }
 
@@ -396,17 +396,15 @@ public static class SettingsAndIconsEndpoints
         return InstanceEndpoints.TryConvertByKind(property.Value, kind, out value);
     }
 
-    /// <summary>The JSON text a JSON-shaped key's stored value takes on the wire: the text
-    /// itself for a member that stores it, the serialization of a native map or list.</summary>
-    private static string JsonText(object? value) => value switch
+    /// <summary>The JSON a JSON-shaped key's stored value takes on the wire: the native map
+    /// or list, the text a member that stores it already is.</summary>
+    private static JsonNode? JsonOf(object? value) => value switch
     {
-        null => "",
-        string text => text,
-        EnvMap map => new JsonObject(map.Select(static pair => new KeyValuePair<string, JsonNode?>(pair.Key, pair.Value)))
-            .ToJsonString(),
-        IEnumerable<string> list => new JsonArray(list.Select(static item => (JsonNode?)JsonValue.Create(item)).ToArray())
-            .ToJsonString(),
-        _ => "",
+        null => null,
+        string text => JsonValue.Create(text),
+        EnvMap map => new JsonObject(map.Select(static pair => new KeyValuePair<string, JsonNode?>(pair.Key, pair.Value))),
+        IEnumerable<string> list => new JsonArray(list.Select(static item => (JsonNode?)JsonValue.Create(item)).ToArray()),
+        _ => null,
     };
 
     /// <summary>Normalize a stored value to the kind its key's default declares, for the

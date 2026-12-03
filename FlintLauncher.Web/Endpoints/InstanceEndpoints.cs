@@ -519,6 +519,12 @@ public static class InstanceEndpoints
         double d => JsonValue.Create(d),
         string s => JsonValue.Create(s),
         IReadOnlyList<string> list => new JsonArray(list.Select(v => JsonValue.Create(v)).ToArray()),
+        IReadOnlyList<ShortcutData> shortcuts => new JsonArray(shortcuts.Select(static shortcut => (JsonNode?)new JsonObject
+        {
+            ["name"] = shortcut.Name,
+            ["filePath"] = shortcut.FilePath,
+            ["target"] = (int)shortcut.Target,
+        }).ToArray()),
         EnvMap map => new JsonObject(map.Select(static pair => new KeyValuePair<string, JsonNode?>(pair.Key, pair.Value))),
         byte[] bytes => JsonValue.Create(Convert.ToBase64String(bytes)),
         _ => JsonValue.Create(value.ToString()),
@@ -537,49 +543,49 @@ public static class InstanceEndpoints
     private static string SettingKindName(Setting setting, InstanceKeyEntry? entry) =>
         entry?.JsonShape is { } shape ? JsonShapeName(shape) : KindName(setting.Get() ?? entry?.StoredKind);
 
-    /// <summary>Accepts a value for a JSON-shaped setting, the shape its key declares (an
-    /// object or an array): the native JSON shape, or the legacy JSON-text string of the
-    /// same shape — both handed on as the JSON text the stored converters read. JSON null
-    /// and a blank string reset the member. Anything else is refused, so junk text never
-    /// lands as an empty map or as an unset list.</summary>
-    internal static bool TryConvertJsonShape(JsonElement value, JsonValueKind shape, out object? converted)
+    /// <summary>Accepts a value for a JSON-shaped setting, the shape its key declares
+    /// (<see cref="SettingsJsonShape"/>): the native JSON shape, or the legacy JSON-text
+    /// string of the same shape, every element of the declared kind — both handed on as the
+    /// JSON text the stored converters read. JSON null and a blank string reset the member.
+    /// Anything else is refused, so no element is dropped on the way and no junk text lands
+    /// as an empty map or an unset list.</summary>
+    internal static bool TryConvertJsonShape(JsonElement value, SettingsJsonShape shape, out object? converted)
     {
+        converted = null;
         switch (value.ValueKind)
         {
             case JsonValueKind.Null:
-                converted = null;
                 return true;
             case JsonValueKind.String:
+            {
                 var text = value.GetString();
                 if (string.IsNullOrWhiteSpace(text))
                 {
-                    converted = null;
                     return true;
                 }
 
-                if (TextShape(text) == shape)
+                if (TextOf(text) is not { } document)
                 {
-                    converted = text;
-                    return true;
+                    return false;
                 }
 
-                break;
-            case var kind when kind == shape:
-                converted = value.GetRawText();
-                return true;
-        }
+                using (document)
+                {
+                    return HasShape(document.RootElement, shape, out converted);
+                }
+            }
 
-        converted = null;
-        return false;
+            default:
+                return HasShape(value, shape, out converted);
+        }
     }
 
-    /// <summary>The JSON kind of a JSON text, or null when it does not parse.</summary>
-    private static JsonValueKind? TextShape(string text)
+    /// <summary>The JSON document of a JSON text, or null when it does not parse.</summary>
+    private static JsonDocument? TextOf(string text)
     {
         try
         {
-            using var document = JsonDocument.Parse(text);
-            return document.RootElement.ValueKind;
+            return JsonDocument.Parse(text);
         }
         catch (JsonException)
         {
@@ -587,9 +593,38 @@ public static class InstanceEndpoints
         }
     }
 
+    /// <summary>Whether a JSON value has the declared shape down to its elements; when it
+    /// does, its text is the converted form.</summary>
+    private static bool HasShape(JsonElement json, SettingsJsonShape shape, out object? converted)
+    {
+        var accepted = shape switch
+        {
+            SettingsJsonShape.Map => json.ValueKind == JsonValueKind.Object &&
+                                     json.EnumerateObject().All(static property => property.Value.ValueKind == JsonValueKind.String),
+            SettingsJsonShape.StringList => json.ValueKind == JsonValueKind.Array &&
+                                            json.EnumerateArray().All(static element => element.ValueKind == JsonValueKind.String),
+            _ => json.ValueKind == JsonValueKind.Array && json.EnumerateArray().All(IsShortcut),
+        };
+        converted = accepted ? json.GetRawText() : null;
+        return accepted;
+    }
+
+    /// <summary>A shortcut entry as the stored converter keeps it. Whether the file path
+    /// exists stays the converter's read-time rule: a rule never touches the file system.</summary>
+    private static bool IsShortcut(JsonElement element) =>
+        element.ValueKind == JsonValueKind.Object &&
+        element.TryGetProperty("name", out var name) && name.ValueKind == JsonValueKind.String &&
+        element.TryGetProperty("filePath", out var filePath) && filePath.ValueKind == JsonValueKind.String &&
+        element.TryGetProperty("target", out var target) && target.TryGetInt32(out var value) &&
+        value is >= 0 and < 3;
+
     /// <summary>The expected JSON shape of a JSON-shaped setting, for the refusal message.</summary>
-    internal static string JsonShapeName(JsonValueKind shape) =>
-        shape == JsonValueKind.Object ? "a JSON object" : "a JSON array";
+    internal static string JsonShapeName(SettingsJsonShape shape) => shape switch
+    {
+        SettingsJsonShape.Map => "a JSON object of strings",
+        SettingsJsonShape.StringList => "a JSON array of strings",
+        _ => "a JSON array of shortcuts (name, filePath, target)",
+    };
 
     /// <summary>Accepts a JSON value only when its type matches the kind the setting
     /// declares (bool/int/long/double/string/array-of-string): a wrong type is refused,

@@ -22,7 +22,6 @@
 // reads come from the user layer, instance-side writes are dropped (non-layered).
 
 using System.Globalization;
-using System.Text.Json;
 using FlintLauncher.Core.Instances;
 using FlintLauncher.Core.Settings;
 
@@ -44,10 +43,10 @@ public sealed record InstanceKeyEntry(
     Func<InstanceConfigFile, object?, InstanceConfigFile> Apply)
 {
     /// <summary>
-    ///     The JSON kind a JSON-shaped key takes — an environment map, a list stored through
+    ///     The JSON shape a JSON-shaped key takes — an environment map, a list stored through
     ///     a converter that also reads the legacy JSON-text form; null for a scalar key.
     /// </summary>
-    public JsonValueKind? JsonShape { get; init; }
+    public SettingsJsonShape? JsonShape { get; init; }
 
     /// <summary>
     ///     The kind the key stores, as a boxed sample: what its coercion makes of the number 0 —
@@ -307,7 +306,7 @@ public static class InstanceConfigKeys
                 (_, i) => i.Identity.Shortcuts,
                 i => i.Identity.Shortcuts is not null,
                 (i, v) => i with { Identity = i.Identity with { Shortcuts = ShortcutListOf(v) } })
-                with { JsonShape = JsonValueKind.Array },
+                with { JsonShape = SettingsJsonShape.Shortcuts },
 
             // ---- java (OverrideJavaLocation: path + compatibility; OverrideJavaArgs: args)
             E("JavaPath", "OverrideJavaLocation",
@@ -464,7 +463,7 @@ public static class InstanceConfigKeys
                 (u, i) => i.Launch.Env ?? u.MinecraftMisc.Env,
                 i => i.Launch.Env is not null,
                 (i, v) => i with { Launch = i.Launch with { Env = EnvMapOf(v) } })
-                with { JsonShape = JsonValueKind.Object },
+                with { JsonShape = SettingsJsonShape.Map },
 
             // ---- performance (OverridePerformance)
             E("EnableFeralGamemode", "OverridePerformance",
@@ -687,7 +686,7 @@ public static class InstanceConfigKeys
                 (i, v) => i with
                 {
                     Misc = i.Misc with { ModDownloadLoaders = StringListOf(v) },
-                }) with { JsonShape = JsonValueKind.Array },
+                }) with { JsonShape = SettingsJsonShape.StringList },
 
             // ---- instance-only misc keys
             E("JoinServerOnLaunch", null,
@@ -738,7 +737,7 @@ public static class InstanceConfigKeys
                 (i, v) => i with
                 {
                     Misc = i.Misc with { LinkedInstances = ToStringList(v) },
-                }) with { JsonShape = JsonValueKind.Array },
+                }) with { JsonShape = SettingsJsonShape.StringList },
             E("GlobalDataPacksEnabled", null,
                 (_, i) => i.Misc.GlobalDataPacksEnabled,
                 i => i.Misc.GlobalDataPacksEnabled is not null,

@@ -141,7 +141,8 @@ public class SettingsAndIconsApiRuleWireTests
 
 /// <summary>The JSON-shaped settings keys on the wire (docs/VALIDATION.md section 5.4): a
 /// settings PUT takes the native JSON shape or the legacy JSON-text string of the same
-/// shape, refuses junk text and other JSON types, and the settings views emit the JSON.</summary>
+/// shape down to every element, refuses junk and elements of the wrong kind, and the
+/// settings views emit the native JSON.</summary>
 [Collection("LauncherJars")]
 public class JsonShapedSettingsApiTests
 {
@@ -167,10 +168,10 @@ public class JsonShapedSettingsApiTests
         Assert.Equal(HttpStatusCode.NoContent, legacy.StatusCode);
         Assert.Equal("B", store.Current.MinecraftMisc.Env?["A"]);
 
-        // the view emits the JSON, not the map's type name
+        // the view emits the JSON object, not the map's type name
         var groups = JsonDocument.Parse(await (await host.GetAsync("/api/v1/settings")).Content.ReadAsStringAsync())
             .RootElement.GetProperty("groups");
-        Assert.Equal("""{"A":"B"}""", groups.GetProperty("minecraft").GetProperty("Env").GetString());
+        Assert.Equal("B", groups.GetProperty("minecraft").GetProperty("Env").GetProperty("A").GetString());
     }
 
     [Fact]
@@ -179,13 +180,16 @@ public class JsonShapedSettingsApiTests
         await using var host = await FlintApiHost.StartAsync();
         var store = host.Services.GetRequiredService<FlintConfigStore>();
 
-        // junk text, an array for an object, a number, a boolean
-        foreach (var value in new object[] { "not json", "[]", 42, true })
+        // junk text, an array for an object, a number, a boolean, a value that is not a string
+        foreach (var value in new object[]
+                 {
+                     "not json", "[]", 42, true, """{"A":1}""", new Dictionary<string, object> { ["A"] = 1 },
+                 })
         {
             var put = await host.PutAsync("/api/v1/settings",
                 new { group = "minecraft", values = new Dictionary<string, object> { ["Env"] = value } });
             var error = await AssertRefusedAsync(put, "Env");
-            Assert.Contains("a JSON object", Assert.Single(error.GetProperty("Env").EnumerateArray()).GetString());
+            Assert.Contains("a JSON object of strings", Assert.Single(error.GetProperty("Env").EnumerateArray()).GetString());
         }
 
         Assert.True(store.Current.MinecraftMisc.Env is null or { Count: 0 }, "a refused value must not land");
@@ -223,15 +227,41 @@ public class JsonShapedSettingsApiTests
         var env = await host.PutAsync(path,
             new { overrides = new Dictionary<string, object> { ["Env"] = new Dictionary<string, string> { ["A"] = "1" } } });
         Assert.Equal(HttpStatusCode.NoContent, env.StatusCode);
+        var links = await host.PutAsync(path,
+            new { overrides = new Dictionary<string, object> { ["linkedInstances"] = new[] { "uuid-a" } } });
+        Assert.Equal(HttpStatusCode.NoContent, links.StatusCode);
+        // the shortcut's path must exist for the stored converter to keep the entry
+        var shortcuts = await host.PutAsync(path,
+            new
+            {
+                overrides = new Dictionary<string, object>
+                {
+                    ["shortcuts"] = new[] { new { name = "Game", filePath = host.HomeDir, target = 0 } },
+                },
+            });
+        Assert.Equal(HttpStatusCode.NoContent, shortcuts.StatusCode);
 
         var settings = JsonDocument.Parse(await (await host.GetAsync(path)).Content.ReadAsStringAsync()).RootElement;
         Assert.Equal(["fabric", "forge"],
             settings.GetProperty("ModDownloadLoaders").EnumerateArray().Select(static entry => entry.GetString()));
         Assert.Equal("1", settings.GetProperty("Env").GetProperty("A").GetString());
+        Assert.Equal(["uuid-a"],
+            settings.GetProperty("linkedInstances").EnumerateArray().Select(static entry => entry.GetString()));
+        var shortcut = Assert.Single(settings.GetProperty("shortcuts").EnumerateArray());
+        Assert.Equal("Game", shortcut.GetProperty("name").GetString());
+        Assert.Equal(host.HomeDir, shortcut.GetProperty("filePath").GetString());
+        Assert.Equal(0, shortcut.GetProperty("target").GetInt32());
 
+        // an element of the wrong kind is refused — in the native shape and in the JSON-text
+        // form alike — so nothing is dropped on the way in
         foreach (var (key, value) in new (string, object)[]
                  {
                      ("ModDownloadLoaders", "not json"), ("ModDownloadLoaders", "{}"), ("Env", "not json"), ("Env", 7),
+                     ("ModDownloadLoaders", new object[] { "fabric", 42 }),
+                     ("linkedInstances", new object[] { "uuid-a", 42 }), ("linkedInstances", """["uuid-a",42]"""),
+                     ("Env", new Dictionary<string, object?> { ["A"] = 1 }), ("Env", """{"A":1}"""),
+                     ("shortcuts", new[] { new { name = "a", filePath = "b" } }),
+                     ("shortcuts", """[{"name":"a","filePath":"b","target":3}]"""),
                  })
         {
             var put = await host.PutAsync(path,
@@ -243,6 +273,8 @@ public class JsonShapedSettingsApiTests
         settings = JsonDocument.Parse(await (await host.GetAsync(path)).Content.ReadAsStringAsync()).RootElement;
         Assert.Equal(2, settings.GetProperty("ModDownloadLoaders").GetArrayLength());
         Assert.Equal("1", settings.GetProperty("Env").GetProperty("A").GetString());
+        Assert.Single(settings.GetProperty("linkedInstances").EnumerateArray());
+        Assert.Single(settings.GetProperty("shortcuts").EnumerateArray());
     }
 
     private static async Task<string> CreateInstanceAsync(FlintApiHost host)
