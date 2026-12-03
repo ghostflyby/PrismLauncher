@@ -57,6 +57,7 @@ using FlintLauncher.Core.IO;
 using FlintLauncher.Core.Launch;
 using FlintLauncher.Core.Minecraft.Worlds;
 using FlintLauncher.Core.Net;
+using FlintLauncher.Core.Settings;
 using FlintLauncher.Core.Tasks;
 using FlintLauncher.ExternalApi.Flame;
 using FlintLauncher.ExternalApi.Modrinth;
@@ -323,14 +324,21 @@ public sealed partial class FlameCreationTask : InstanceTask
                 recommendedRam = (int)max;
             }
 
-            // a value below the smallest allocation the memory setting accepts (a small
-            // recommendation, or an unknown system size reducing to 0) would fail the
-            // creation at the setting's rule: the instance keeps the global maximum
-            if (recommendedRam >= MemoryConfig.MinimumAlloc)
+            // the maximum the instance store accepts on its own: a value under the smallest
+            // allocation fails the setting's rule, and a value under the minimum the fresh
+            // instance inherits makes a reversed pair. Either way the instance keeps the
+            // global pair, which allocates at least the recommendation
+            var inheritedMin = Variant.AsInt(_newInstance.Settings.Get("MinMemAlloc"));
+            if (recommendedRam >= MemoryConfig.MinimumAlloc && recommendedRam >= inheritedMin)
             {
                 // writing MaxMemAlloc sets the instance-layer member, which IS the override
                 // (the derived OverrideMemory gate reads true; no gate write exists)
                 _newInstance.Settings.Set("MaxMemAlloc", recommendedRam);
+            }
+            else if (recommendedRam >= MemoryConfig.MinimumAlloc)
+            {
+                LogWarning($"The recommended memory of the modpack ({recommendedRam} MiB) is below the configured " +
+                           $"minimum ({inheritedMin} MiB); the instance keeps the global memory settings.");
             }
         }
 

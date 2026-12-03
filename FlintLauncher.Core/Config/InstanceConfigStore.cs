@@ -69,26 +69,34 @@ public sealed class InstanceConfigStore
     private ValidationOutcome Rule(InstanceConfigFile layer) =>
         new([.. _validation.Validate(layer).Failures, .. ResolvedMemoryPairFailures(layer)]);
 
-    /// <summary>The user layer's memory pair rule over the resolved pair — the instance
-    /// member when the layer sets it, else the user layer's. The instance layer is a raw
-    /// layer and carries no cross-member rule of its own, but it is the layer that decides
-    /// the pair the game is launched with; the failure is reported on the instance layer's
-    /// own member path.</summary>
+    /// <summary>The memory pair rule over the pair the layer decides — the instance member
+    /// when the layer sets it, else the user layer's — for a layer that sets a side: the
+    /// instance layer is a raw layer and carries no cross-member rule of its own, but it is
+    /// the layer that decides the pair the game is launched with. A layer that sets neither
+    /// side decides nothing (the user layer's store rules that pair), and the member rules
+    /// are not re-run over an inherited value. The failure is reported on the instance
+    /// layer's own member path.</summary>
     private IEnumerable<ValidationFailure> ResolvedMemoryPairFailures(InstanceConfigFile layer)
     {
-        var user = ResolvedUserLayer.Memory;
         var memory = layer.Launch.Memory;
-        var resolved = new MemoryConfig
+        if (memory.MinMemAlloc is null && memory.MaxMemAlloc is null)
         {
-            MinMemAlloc = memory.MinMemAlloc ?? user.MinMemAlloc,
-            MaxMemAlloc = memory.MaxMemAlloc ?? user.MaxMemAlloc,
-        };
+            return [];
+        }
 
-        var prefix = $"{nameof(InstanceConfigFile.Launch)}.{nameof(InstanceLaunchConfig.Memory)}.";
-        return _validation.Validate(resolved).Failures.Select(failure => failure with
+        var user = ResolvedUserLayer.Memory;
+        if (MemoryConfig.PairFailure(memory.MinMemAlloc ?? user.MinMemAlloc, memory.MaxMemAlloc ?? user.MaxMemAlloc)
+            is not { } message)
         {
-            Member = FlintValidation.CamelCase(prefix + failure.Member),
-        });
+            return [];
+        }
+
+        return
+        [
+            new ValidationFailure(FlintValidation.CamelCase(
+                $"{nameof(InstanceConfigFile.Launch)}.{nameof(InstanceLaunchConfig.Memory)}.{nameof(MemoryConfig.MaxMemAlloc)}"),
+                message),
+        ];
     }
 
     /// <summary>The live user layer over the record defaults — the host without a config

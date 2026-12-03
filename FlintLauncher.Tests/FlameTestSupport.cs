@@ -318,7 +318,7 @@ internal sealed class FlamePackBuilder
     public string? ManifestJson { get; private set; } = "";
 
     public static FlamePackBuilder Create(long projectId = 123, long fileId = 456,
-        string mcVersion = "1.18.2", string loader = "forge-40.1.0")
+        string mcVersion = "1.18.2", string loader = "forge-40.1.0", int? recommendedRam = null)
     {
         var pack = new FlamePackBuilder();
         var manifest = new JsonObject
@@ -336,6 +336,7 @@ internal sealed class FlamePackBuilder
                     ["id"] = loader,
                     ["primary"] = true,
                 }),
+                ["recommendedRam"] = recommendedRam,
             },
             ["files"] = new JsonArray(new JsonObject
             {

@@ -195,11 +195,42 @@ public class ConfigStoreValidationTests : IDisposable
 
             var warning = Assert.Single(Warnings(sink, typeof(InstanceConfigStore).FullName!));
             Assert.Contains("launch.memory.minMemAlloc", warning.Message);
+            // the range failure is reported once: the pair rule does not re-run it
+            Assert.Contains("breaks 1 configuration rule(s)", warning.Message);
         }
         finally
         {
             factory.Dispose();
         }
+    }
+
+    [Fact]
+    public void An_Instance_Is_Not_Reported_For_The_User_Layer_s_Violation()
+    {
+        var sink = new TestLogSink();
+        var factory = LoggerFactory.Create(builder => builder.AddProvider(sink));
+        var userDir = _dir / "user";
+        userDir.CreateDirectory();
+        (userDir / "flint.json").WriteAllText("""{"memory":{"minMemAlloc":4}}""");
+        var user = new FlintConfigStore(userDir / "flint.json", FlintJsonContext.Default.FlintConfigFile,
+            TestValidation.Validation, factory.CreateLogger<FlintConfigStore>());
+        var environment = new InstanceEnvironment(user.Monitor, FlintJsonContext.Default.InstanceConfigFile,
+            FlintJsonContext.Default.InstanceStateFile, TestValidation.Validation, factory);
+
+        // the user layer kept its violation: an instance that sets no memory side decides no
+        // pair of its own, and one that sets a side does not re-run the member rules over the
+        // inherited value — neither is reported
+        var inheriting = _dir / "inst-user-violation";
+        inheriting.CreateDirectory();
+        _ = new InstanceConfigStore(inheriting, environment);
+
+        var overriding = _dir / "inst-user-violation-override";
+        overriding.CreateDirectory();
+        (overriding / "instance.json").WriteAllText("""{"launch":{"memory":{"maxMemAlloc":2048}}}""");
+        _ = new InstanceConfigStore(overriding, environment);
+
+        Assert.Empty(Warnings(sink, typeof(InstanceConfigStore).FullName!));
+        Assert.Single(Warnings(sink, typeof(FlintConfigStore).FullName!));
     }
 
     [Fact]

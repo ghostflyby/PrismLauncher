@@ -305,11 +305,17 @@ public sealed record MemoryConfig : IValidatableObject
     /// inherits and does not bind the pair, so the rule only ever decides over resolved
     /// values.</summary>
     public IEnumerable<ValidationResult> Validate(ValidationContext validationContext) =>
-        MinMemAlloc is { } minimum && MaxMemAlloc is { } maximum && maximum < minimum
-            ? [new ValidationResult(
-                $"The field {nameof(MaxMemAlloc)} must not be below {nameof(MinMemAlloc)}.",
-                [nameof(MaxMemAlloc)])]
+        PairFailure(MinMemAlloc, MaxMemAlloc) is { } message
+            ? [new ValidationResult(message, [nameof(MaxMemAlloc)])]
             : [];
+
+    /// <summary>The pair rule over two resolved values: the message of the failure, or null
+    /// when the pair passes. The instance store rules the pair its layer decides through it,
+    /// without re-running the member rules over inherited values.</summary>
+    internal static string? PairFailure(int? minimum, int? maximum) =>
+        minimum is { } min && maximum is { } max && max < min
+            ? $"The field {nameof(MaxMemAlloc)} must not be below {nameof(MinMemAlloc)}."
+            : null;
 }
 
 /// <summary>Linux-only performance wrappers (the C++ "Performance" section).</summary>
