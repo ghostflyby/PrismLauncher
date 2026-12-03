@@ -34,6 +34,7 @@ using FlintLauncher.Web.Logging;
 using FlintLauncher.Web.Models;
 using FlintLauncher.Web.OpenApi;
 using FlintLauncher.Web.Services;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
 using TruePath;
 
@@ -474,7 +475,7 @@ public static class WebHostBuilder
             .Produces<HealthResponse>();
 
         var api = app.MapGroup("/api/v1");
-        api.MapGet("/info", (FlintConfig activeConfig) => new InfoResponse(
+        api.MapGet("/info", ([FromServices] FlintConfig activeConfig) => new InfoResponse(
                 activeConfig.LauncherDisplayName,
                 activeConfig.PrintableVersionString(),
                 activeConfig.UserAgent,
