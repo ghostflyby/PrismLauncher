@@ -12,6 +12,7 @@ using FlintLauncher.Web.Models;
 using FlintLauncher.Web.Services;
 using Microsoft.AspNetCore.Mvc;
 using TruePath;
+using TruePath.SystemIo;
 
 namespace FlintLauncher.Web.Endpoints;
 
@@ -112,7 +113,12 @@ public static class MigrationEndpoints
             // invalid_request (member-keyed) before this handler runs
             var importMode = PrismImportModes.Parse(request.Mode);
 
-            if (!Directory.Exists(request.Source))
+            // the typed domain from here on: the existence check is the typed path's own, as
+            // a request string reaching a filesystem call directly is what cs/path-injection
+            // reports
+            AbsolutePath sourceDir = new(request.Source);
+
+            if (!sourceDir.ExistsDirectory())
             {
                 return ApiJson.NotFound("source_not_found", $"source directory '{request.Source}' does not exist");
             }
@@ -121,8 +127,6 @@ public static class MigrationEndpoints
             // (prism/polymc/multimc) — the old code hardcoded "prism"; the request record's
             // known-directory rule guarantees the match
             var sourceName = PrismMigrationSources.LegacyNameFor(request.Source)!;
-
-            AbsolutePath sourceDir = new(request.Source);
 
             if (request.DryRun)
             {

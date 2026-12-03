@@ -228,6 +228,24 @@ public class MigrationApiTests
         Assert.False(File.Exists(PrismRecordPath(host)));
     }
 
+    // a known-launcher-named source that does not exist is not found, for the real import
+    // and the dry-run preview alike, before anything runs
+    [Fact]
+    public async Task Import_Of_A_Missing_Source_Is_Not_Found()
+    {
+        await using var host = await FlintApiHost.StartAsync();
+        var missing = Path.Combine(TempRoot(), "PrismLauncher");
+
+        foreach (var dryRun in new[] { true, false })
+        {
+            var response = await host.PostAsync("/api/v1/migration/prism",
+                new { source = missing, mode = "copy", dryRun });
+
+            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+            Assert.Equal("source_not_found", ErrorCode(response));
+        }
+    }
+
     // --------------------------------------------------- the request records' rules (5.3/5.4)
 
     // the mode rule lives on PrismImportRequest: an off-set mode is the invalid_request
