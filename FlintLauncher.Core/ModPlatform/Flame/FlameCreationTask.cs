@@ -328,16 +328,18 @@ public sealed partial class FlameCreationTask : InstanceTask
                 }
             }
 
-            // the maximum the instance store accepts on its own: a value under the smallest
-            // allocation fails the setting's rule, and a value under the minimum the fresh
-            // instance inherits makes a reversed pair. Either way the instance keeps the
-            // global pair, which allocates at least what is left of the recommendation
+            // the bounds the instance store accepts on its own: under the smallest allocation
+            // the setting's rule refuses the value, and under the minimum the fresh instance
+            // inherits the pair is reversed. Either way the instance keeps the global pair,
+            // which allocates at least what is left of the recommendation. Above the largest
+            // allocation — reachable only with an unknown system size, which bounds nothing —
+            // the value is cut to it
             var inheritedMin = Variant.AsInt(_newInstance.Settings.Get("MinMemAlloc"));
             if (recommendedRam >= MemoryConfig.MinimumAlloc && recommendedRam >= inheritedMin)
             {
                 // writing MaxMemAlloc sets the instance-layer member, which IS the override
                 // (the derived OverrideMemory gate reads true; no gate write exists)
-                _newInstance.Settings.Set("MaxMemAlloc", recommendedRam);
+                _newInstance.Settings.Set("MaxMemAlloc", Math.Min(recommendedRam, MemoryConfig.MaximumAlloc));
             }
             else if (recommendedRam >= MemoryConfig.MinimumAlloc)
             {
