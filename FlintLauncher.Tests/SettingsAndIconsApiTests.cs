@@ -10,6 +10,7 @@
 using System.ComponentModel.DataAnnotations;
 using System.Net;
 using System.Text.Json;
+using FlintLauncher.Core.Config;
 using FlintLauncher.Core.Validation;
 using FlintLauncher.Web.Endpoints;
 using FlintLauncher.Web.Models;
@@ -135,5 +136,129 @@ public class SettingsAndIconsApiRuleWireTests
         Assert.True(error.GetProperty("errors").TryGetProperty(member, out var messages),
             $"'{member}' is missing from the failures: {error.GetProperty("errors").GetRawText()}");
         Assert.NotEmpty(messages.EnumerateArray());
+    }
+}
+
+/// <summary>The JSON-shaped settings keys on the wire (docs/VALIDATION.md section 5.4): a
+/// settings PUT takes the native JSON shape or the legacy JSON-text string of the same
+/// shape, refuses junk text and other JSON types, and the settings views emit the JSON.</summary>
+[Collection("LauncherJars")]
+public class JsonShapedSettingsApiTests
+{
+    [Fact]
+    public async Task Env_Takes_The_Native_Object_And_The_Legacy_Text()
+    {
+        await using var host = await FlintApiHost.StartAsync();
+        var store = host.Services.GetRequiredService<FlintConfigStore>();
+
+        // the dictionary keys are the environment's own (an anonymous object's members would
+        // be camel-cased on the wire)
+        var native = await host.PutAsync("/api/v1/settings",
+            new
+            {
+                group = "minecraft",
+                values = new Dictionary<string, object> { ["Env"] = new Dictionary<string, string> { ["JAVA_TOOL_OPTIONS"] = "-Xmx1g" } },
+            });
+        Assert.Equal(HttpStatusCode.NoContent, native.StatusCode);
+        Assert.Equal("-Xmx1g", store.Current.MinecraftMisc.Env?["JAVA_TOOL_OPTIONS"]);
+
+        var legacy = await host.PutAsync("/api/v1/settings",
+            new { group = "minecraft", values = new Dictionary<string, object> { ["Env"] = """{"A":"B"}""" } });
+        Assert.Equal(HttpStatusCode.NoContent, legacy.StatusCode);
+        Assert.Equal("B", store.Current.MinecraftMisc.Env?["A"]);
+
+        // the view emits the JSON, not the map's type name
+        var groups = JsonDocument.Parse(await (await host.GetAsync("/api/v1/settings")).Content.ReadAsStringAsync())
+            .RootElement.GetProperty("groups");
+        Assert.Equal("""{"A":"B"}""", groups.GetProperty("minecraft").GetProperty("Env").GetString());
+    }
+
+    [Fact]
+    public async Task Junk_Text_And_Other_Json_Types_Are_Refused()
+    {
+        await using var host = await FlintApiHost.StartAsync();
+        var store = host.Services.GetRequiredService<FlintConfigStore>();
+
+        // junk text, an array for an object, a number, a boolean
+        foreach (var value in new object[] { "not json", "[]", 42, true })
+        {
+            var put = await host.PutAsync("/api/v1/settings",
+                new { group = "minecraft", values = new Dictionary<string, object> { ["Env"] = value } });
+            var error = await AssertRefusedAsync(put, "Env");
+            Assert.Contains("a JSON object", Assert.Single(error.GetProperty("Env").EnumerateArray()).GetString());
+        }
+
+        Assert.True(store.Current.MinecraftMisc.Env is null or { Count: 0 }, "a refused value must not land");
+    }
+
+    [Fact]
+    public async Task Json_Null_Resets_The_Member()
+    {
+        await using var host = await FlintApiHost.StartAsync();
+        var store = host.Services.GetRequiredService<FlintConfigStore>();
+        Assert.Equal(HttpStatusCode.NoContent, (await host.PutAsync("/api/v1/settings",
+            new
+            {
+                group = "minecraft",
+                values = new Dictionary<string, object> { ["Env"] = new Dictionary<string, string> { ["A"] = "1" } },
+            })).StatusCode);
+
+        var reset = await host.PutAsync("/api/v1/settings",
+            new { group = "minecraft", values = new Dictionary<string, object?> { ["Env"] = null } });
+        Assert.Equal(HttpStatusCode.NoContent, reset.StatusCode);
+        Assert.True(store.Current.MinecraftMisc.Env is null or { Count: 0 });
+    }
+
+    [Fact]
+    public async Task An_Instance_List_And_Environment_Take_The_Native_Shape()
+    {
+        await using var host = await FlintApiHost.StartAsync();
+        var path = $"/api/v1/instances/{Uri.EscapeDataString(await CreateInstanceAsync(host))}/settings";
+
+        // the keys are unset so far: their declared shape decides, whatever kind the
+        // registered default has
+        var loaders = await host.PutAsync(path,
+            new { overrides = new Dictionary<string, object> { ["ModDownloadLoaders"] = new[] { "fabric", "forge" } } });
+        Assert.Equal(HttpStatusCode.NoContent, loaders.StatusCode);
+        var env = await host.PutAsync(path,
+            new { overrides = new Dictionary<string, object> { ["Env"] = new Dictionary<string, string> { ["A"] = "1" } } });
+        Assert.Equal(HttpStatusCode.NoContent, env.StatusCode);
+
+        var settings = JsonDocument.Parse(await (await host.GetAsync(path)).Content.ReadAsStringAsync()).RootElement;
+        Assert.Equal(["fabric", "forge"],
+            settings.GetProperty("ModDownloadLoaders").EnumerateArray().Select(static entry => entry.GetString()));
+        Assert.Equal("1", settings.GetProperty("Env").GetProperty("A").GetString());
+
+        foreach (var (key, value) in new (string, object)[]
+                 {
+                     ("ModDownloadLoaders", "not json"), ("ModDownloadLoaders", "{}"), ("Env", "not json"), ("Env", 7),
+                 })
+        {
+            var put = await host.PutAsync(path,
+                new { overrides = new Dictionary<string, object> { [key] = value } });
+            await AssertRefusedAsync(put, key);
+        }
+
+        // the refused writes changed nothing
+        settings = JsonDocument.Parse(await (await host.GetAsync(path)).Content.ReadAsStringAsync()).RootElement;
+        Assert.Equal(2, settings.GetProperty("ModDownloadLoaders").GetArrayLength());
+        Assert.Equal("1", settings.GetProperty("Env").GetProperty("A").GetString());
+    }
+
+    private static async Task<string> CreateInstanceAsync(FlintApiHost host)
+    {
+        var create = await host.PostAsync("/api/v1/instances/vanilla", new { name = "JsonShapes", mcVersion = "1.20.1" });
+        Assert.Equal(HttpStatusCode.Created, create.StatusCode);
+        return JsonDocument.Parse(await create.Content.ReadAsStringAsync()).RootElement.GetProperty("id").GetString()!;
+    }
+
+    private static async Task<JsonElement> AssertRefusedAsync(HttpResponseMessage put, string member)
+    {
+        Assert.Equal(HttpStatusCode.BadRequest, put.StatusCode);
+        var error = JsonDocument.Parse(await put.Content.ReadAsStringAsync()).RootElement.GetProperty("error");
+        Assert.Equal("invalid_request", error.GetProperty("code").GetString());
+        var errors = error.GetProperty("errors");
+        Assert.True(errors.TryGetProperty(member, out _), $"'{member}' is missing from the failures: {errors.GetRawText()}");
+        return errors.Clone();
     }
 }

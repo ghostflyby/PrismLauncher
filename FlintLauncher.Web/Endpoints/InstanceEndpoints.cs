@@ -423,15 +423,11 @@ public static class InstanceEndpoints
                         return ApiJson.Error("unknown_setting", $"no registered setting '{property.Name}'", 400);
                     }
 
-                    // value kind follows the current value (bool/int/long/double/string), or
-                    // the kind the key stores when the setting carries neither a value nor a
-                    // default; a value of the wrong JSON type is refused, never coerced to a
-                    // default (docs/VALIDATION.md section 2.2)
-                    var kind = setting.Get() ?? InstanceConfigKeys.Resolve(setting.Id)?.StoredKind;
-                    if (!TryConvertByKind(property.Value, kind, out var converted))
+                    var entry = InstanceConfigKeys.Resolve(setting.Id);
+                    if (!TryConvertSetting(property.Value, setting, entry, out var converted))
                     {
                         return ApiJson.Error([new ValidationFailure(property.Name,
-                            $"The field {property.Name} must be {KindName(kind)}.")]);
+                            $"The field {property.Name} must be {SettingKindName(setting, entry)}.")]);
                     }
 
                     writes.Add((setting, converted));
@@ -523,17 +519,86 @@ public static class InstanceEndpoints
         double d => JsonValue.Create(d),
         string s => JsonValue.Create(s),
         IReadOnlyList<string> list => new JsonArray(list.Select(v => JsonValue.Create(v)).ToArray()),
+        EnvMap map => new JsonObject(map.Select(static pair => new KeyValuePair<string, JsonNode?>(pair.Key, pair.Value))),
         byte[] bytes => JsonValue.Create(Convert.ToBase64String(bytes)),
         _ => JsonValue.Create(value.ToString()),
     };
+
+    /// <summary>Accepts a value for an instance setting: a JSON-shaped key takes its declared
+    /// shape (<see cref="TryConvertJsonShape"/>), any other the kind the setting declares
+    /// (<see cref="TryConvertByKind"/> — its current value, else the kind its key stores).</summary>
+    private static bool TryConvertSetting(JsonElement value, Setting setting, InstanceKeyEntry? entry,
+        out object? converted) =>
+        entry?.JsonShape is { } shape
+            ? TryConvertJsonShape(value, shape, out converted)
+            : TryConvertByKind(value, setting.Get() ?? entry?.StoredKind, out converted);
+
+    /// <summary>The expected JSON type of an instance setting, for the refusal message.</summary>
+    private static string SettingKindName(Setting setting, InstanceKeyEntry? entry) =>
+        entry?.JsonShape is { } shape ? JsonShapeName(shape) : KindName(setting.Get() ?? entry?.StoredKind);
+
+    /// <summary>Accepts a value for a JSON-shaped setting, the shape its key declares (an
+    /// object or an array): the native JSON shape, or the legacy JSON-text string of the
+    /// same shape — both handed on as the JSON text the stored converters read. JSON null
+    /// and a blank string reset the member. Anything else is refused, so junk text never
+    /// lands as an empty map or as an unset list.</summary>
+    internal static bool TryConvertJsonShape(JsonElement value, JsonValueKind shape, out object? converted)
+    {
+        switch (value.ValueKind)
+        {
+            case JsonValueKind.Null:
+                converted = null;
+                return true;
+            case JsonValueKind.String:
+                var text = value.GetString();
+                if (string.IsNullOrWhiteSpace(text))
+                {
+                    converted = null;
+                    return true;
+                }
+
+                if (TextShape(text) == shape)
+                {
+                    converted = text;
+                    return true;
+                }
+
+                break;
+            case var kind when kind == shape:
+                converted = value.GetRawText();
+                return true;
+        }
+
+        converted = null;
+        return false;
+    }
+
+    /// <summary>The JSON kind of a JSON text, or null when it does not parse.</summary>
+    private static JsonValueKind? TextShape(string text)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(text);
+            return document.RootElement.ValueKind;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>The expected JSON shape of a JSON-shaped setting, for the refusal message.</summary>
+    internal static string JsonShapeName(JsonValueKind shape) =>
+        shape == JsonValueKind.Object ? "a JSON object" : "a JSON array";
 
     /// <summary>Accepts a JSON value only when its type matches the kind the setting
     /// declares (bool/int/long/double/string/array-of-string): a wrong type is refused,
     /// never silently coerced (docs/VALIDATION.md section 2.2). A global setting declares
     /// its kind through the key's default, an instance setting through its current value or,
     /// when it carries none, through the kind its key stores; a setting that declares no
-    /// kind refuses every value. An explicit JSON null on the string kind clears the value,
-    /// like the global settings handler's null-to-empty convention.</summary>
+    /// kind refuses every value. A JSON-shaped setting is converted by
+    /// <see cref="TryConvertJsonShape"/> instead. An explicit JSON null on the string kind
+    /// clears the value, like the global settings handler's null-to-empty convention.</summary>
     internal static bool TryConvertByKind(JsonElement value, object? current, out object? converted)
     {
         switch (current)

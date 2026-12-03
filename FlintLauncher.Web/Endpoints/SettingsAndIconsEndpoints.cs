@@ -13,6 +13,7 @@
 // the wire contract is unchanged for the host.
 
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using FlintLauncher.Core.Config;
 using FlintLauncher.Core.Icons;
 using FlintLauncher.Core.Instances;
@@ -179,7 +180,9 @@ public static class SettingsAndIconsEndpoints
                     // typed stack's resolved fold (defaults = the record property defaults)
                     values[key] = FlintConfigKeys.IsSecret(key)
                         ? secrets.Get(key) ?? ""
-                        : TypedValue(config.Get(key), FlintConfigKeys.Default(key));
+                        : FlintConfigKeys.ShapeOf(key) is { }
+                            ? JsonText(config.Get(key))
+                            : TypedValue(config.Get(key), FlintConfigKeys.Default(key));
                 }
 
                 groups[group] = values;
@@ -209,13 +212,15 @@ public static class SettingsAndIconsEndpoints
             var secretWrites = new List<KeyValuePair<string, string>>();
             foreach (var prop in body.Values.EnumerateObject())
             {
-                // the kind a global setting declares is its default's; a value of another
-                // JSON type is refused, never coerced (docs/VALIDATION.md section 2.2) —
-                // the same contract as the instance settings endpoint
-                if (!InstanceEndpoints.TryConvertByKind(prop.Value, FlintConfigKeys.Default(prop.Name), out var value))
+                // a JSON-shaped key takes its declared shape (the native JSON, or the
+                // legacy JSON-text form); every other key converts by the kind its default
+                // declares. A value of the wrong JSON type is refused, never coerced
+                // (docs/VALIDATION.md section 2.2) — the same contract as the instance
+                // settings endpoint
+                if (!TryConvertSetting(prop, out var value, out var expected))
                 {
                     return ApiJson.Error([new ValidationFailure(prop.Name,
-                        $"The field {prop.Name} must be {InstanceEndpoints.KindName(FlintConfigKeys.Default(prop.Name))}.")]);
+                            $"The field {prop.Name} must be {expected}.")]);
                 }
 
                 if (FlintConfigKeys.IsSecret(prop.Name))
@@ -375,38 +380,43 @@ public static class SettingsAndIconsEndpoints
         }).WithMetadata(new FormUploadMarker("multipart form: icon file, or form field iconKey referencing an installed icon")).Produces(204);
     }
 
-    /// <summary>Normalize a stored value to the kind its key's default declares, for the
-    /// settings view. The stored value is a boxed JsonElement (the raw values of a body the
-    /// store landed); unwrap it to managed primitives first, otherwise it would fall
-    /// through every Variant pattern (numbers became 0, booleans became false).</summary>
-    private static object TypedValue(object? raw, object? def)
+    /// <summary>Converts a body value by its key's declared kind: a JSON-shaped key takes its
+    /// shape, every other key the kind its default declares. On a refusal,
+    /// <paramref name="expected"/> names the JSON type for the message.</summary>
+    private static bool TryConvertSetting(JsonProperty property, out object? value, out string expected)
     {
-        var value = UnwrapJson(raw);
-        return def switch
+        if (FlintConfigKeys.ShapeOf(property.Name) is { } shape)
         {
-            bool => Variant.AsBool(value),
-            int => Variant.AsInt(value),
-            long => Variant.AsLong(value),
-            double => Variant.AsDouble(value),
-            _ => Variant.AsString(value),
-        };
-    }
-
-    private static object? UnwrapJson(object? raw)
-    {
-        if (raw is not JsonElement element)
-        {
-            return raw;
+            expected = InstanceEndpoints.JsonShapeName(shape);
+            return InstanceEndpoints.TryConvertJsonShape(property.Value, shape, out value);
         }
 
-        return element.ValueKind switch
-        {
-            JsonValueKind.True => true,
-            JsonValueKind.False => false,
-            JsonValueKind.Number => element.TryGetInt64(out var l) ? l : element.GetDouble(),
-            JsonValueKind.String => element.GetString(),
-            JsonValueKind.Null => "",
-            _ => element.ToString(),
-        };
+        var kind = FlintConfigKeys.Default(property.Name);
+        expected = InstanceEndpoints.KindName(kind);
+        return InstanceEndpoints.TryConvertByKind(property.Value, kind, out value);
     }
+
+    /// <summary>The JSON text a JSON-shaped key's stored value takes on the wire: the text
+    /// itself for a member that stores it, the serialization of a native map or list.</summary>
+    private static string JsonText(object? value) => value switch
+    {
+        null => "",
+        string text => text,
+        EnvMap map => new JsonObject(map.Select(static pair => new KeyValuePair<string, JsonNode?>(pair.Key, pair.Value)))
+            .ToJsonString(),
+        IEnumerable<string> list => new JsonArray(list.Select(static item => (JsonNode?)JsonValue.Create(item)).ToArray())
+            .ToJsonString(),
+        _ => "",
+    };
+
+    /// <summary>Normalize a stored value to the kind its key's default declares, for the
+    /// settings view.</summary>
+    private static object TypedValue(object? value, object? def) => def switch
+    {
+        bool => Variant.AsBool(value),
+        int => Variant.AsInt(value),
+        long => Variant.AsLong(value),
+        double => Variant.AsDouble(value),
+        _ => Variant.AsString(value),
+    };
 }
