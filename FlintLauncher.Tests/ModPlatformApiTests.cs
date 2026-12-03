@@ -475,6 +475,18 @@ public class FlintApiModsTests : IDisposable
         await WaveEnvelope.AssertInvalidRequestAsync(update, "releaseTypes[0]");
     }
 
+    // a null channel cannot bind the enum: the binder refuses it by its index, where the
+    // rule these channels used to carry refused the whole list
+    [Fact]
+    public async Task Mods_Update_NullReleaseType_IsInvalidRequest()
+    {
+        await using var host = await FlintApiHost.StartAsync(_modrinthApi);
+
+        var update = await host.PostAsync("/api/v1/instances/ghost/mods/update",
+            new { releaseTypes = new object?[] { "release", null } });
+        await WaveEnvelope.AssertInvalidRequestAsync(update, "releaseTypes[1]");
+    }
+
     [Fact]
     public async Task Mods_Update_EndToEnd_ReplacesFile_BumpsMetadata_PublishesResult()
     {

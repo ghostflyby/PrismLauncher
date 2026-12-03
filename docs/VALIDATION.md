@@ -113,10 +113,12 @@ time, not at build time.
   `RequiresUnreferencedCode`. The warning surfaces only at `dotnet publish`: a plain build
   with `PublishAot` shows none. CI therefore publishes with `-warnaserror` instead of
   building.
-- A `null` element of a collection is refused by nothing else: the source-generated JSON
-  metadata carries no element nullability, so the binder accepts one, and the engine skips a
-  `null` element instead of ruling it. `NotNullElementsAttribute` is the rule that refuses
-  it. An element's own rules run and are keyed with its index (`items[0].count`).
+- A `null` element of a collection of a reference type is refused by nothing else: the
+  source-generated JSON metadata carries no element nullability, so the binder accepts one,
+  and the engine skips a `null` element instead of ruling it. `NotNullElementsAttribute` is
+  the rule that refuses it. An element of a non-nullable value type, an enum included,
+  cannot be `null`: the binder refuses it, keyed by its index (`releaseTypes[1]`). An
+  element's own rules run and are keyed with its index (`items[0].count`).
 - Class-level validation (`IValidatableObject`) runs only when every member rule passed.
 - The generator walks every handler parameter's type as a request graph; it has no binding
   metadata of its own. A service parameter therefore declares `[FromServices]`, which

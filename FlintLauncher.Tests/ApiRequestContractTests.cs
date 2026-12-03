@@ -156,8 +156,8 @@ public class ApiRequestContractTests
             .PropertyType == typeof(Type);
 
     // ------------------------------------------ section 5.1: the declaration shapes
-    // (a required enum member and a nullable enum member have no endpoint that carries
-    // them as a string: WireEnumBindingTests holds those rows host-free)
+    // (the two enum rows with no test here, a required enum member and a nullable enum
+    // member, are held by ExportApiEndpointsTests and WireEnumBindingTests respectively)
 
     [Fact]
     public async Task Shape_Member_Without_Default_Absent_Is_A_Binding_Failure()

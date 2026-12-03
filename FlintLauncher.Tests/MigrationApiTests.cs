@@ -267,7 +267,7 @@ public class MigrationApiTests
         await AssertInvalidRequestAsync(response, "source");
     }
 
-    // the mode keeps its trimmed, case-insensitive matching (the TryParseMode parity)
+    // the mode is read trimmed and case-insensitively, the matching it had under its rule
     [Fact]
     public async Task The_Mode_Keeps_Its_Trimmed_Case_Insensitive_Matching()
     {
@@ -340,6 +340,8 @@ public class MigrationApiTests
         Assert.True(plan.GetProperty("dryRun").GetBoolean());
         Assert.True(plan.GetProperty("totalFiles").GetInt64() > 0);
     }
+
+    // ------------------------------------------------------- the plan query's mode (5.4)
 
     [Fact]
     public async Task Plan_Unknown_Mode_Is_InvalidRequest()

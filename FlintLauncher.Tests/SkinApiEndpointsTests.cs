@@ -347,7 +347,8 @@ public class SkinApiEndpointsTests : IDisposable
     public async Task Apply_Stored_Skin_Uploads_The_Override_Or_Else_The_Stored_Variant()
     {
         // the library's apply composes the account upload: the body's model override is
-        // the upload's variant, and an omitted one is the variant the skin was stored with
+        // the upload's variant, and a null one (sent here, or omitted — both bind the
+        // same) is the variant the skin was stored with
         await using var host = await SeededHost();
 
         foreach (var (name, stored) in new[] { ("Classic Skin", "classic"), ("Slim Skin", "slim") })

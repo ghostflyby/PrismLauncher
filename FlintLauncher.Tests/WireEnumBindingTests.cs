@@ -74,7 +74,7 @@ public sealed class WireEnumBindingTests : IDisposable
     }
 
     [Fact]
-    public void A_Value_Outside_The_Enum_Is_A_Binding_Failure_Keyed_By_The_Member()
+    public void A_Refused_Value_Is_A_Binding_Failure_Keyed_By_Its_Path()
     {
         foreach (var (type, json, path) in RefusedCases)
         {
@@ -131,13 +131,14 @@ public sealed class WireEnumBindingTests : IDisposable
     }
 
     // every shape an enum member refuses: a name outside the enum, an integer, an integer
-    // string, an empty string, a JSON null on a non-nullable member, a required member
-    // that is absent — keyed by JSON path
+    // string, another token kind, an empty string, a JSON null on a non-nullable member or
+    // as a list element, a required member that is absent — keyed by JSON path
     private static readonly (Type Type, string Json, string Path)[] RefusedCases =
     [
         (typeof(LaunchRequest), """{"mode":"survival"}""", "$.mode"),
         (typeof(LaunchRequest), """{"mode":1}""", "$.mode"),
         (typeof(LaunchRequest), """{"mode":"1"}""", "$.mode"),
+        (typeof(LaunchRequest), """{"mode":true}""", "$.mode"),
         (typeof(LaunchRequest), """{"mode":""}""", "$.mode"),
         (typeof(LaunchRequest), """{"mode":null}""", "$.mode"),
         (typeof(ModInstallSelection), """{"provider":"ftb","projectId":"p"}""", "$.provider"),

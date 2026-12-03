@@ -78,7 +78,7 @@ public sealed class ExportApiEndpointsTests
     }
 
     [Fact]
-    public async Task An_Unknown_Format2_Is_Refused_On_Every_Leg()
+    public async Task An_Unknown_Format2_Is_Refused_Off_The_Modlist_Leg()
     {
         // the enum binds on every leg: a rendering the leg would not read is still refused
         // at the body, where it used to be ignored off the modlist leg
