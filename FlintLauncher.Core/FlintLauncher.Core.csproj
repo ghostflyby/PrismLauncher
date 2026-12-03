@@ -64,7 +64,8 @@
 
   <Target Name="NewLaunchJar" Inputs="@(NewLaunchSource)" Outputs="$(JarOutputDir)NewLaunch.jar" Condition="'$(FlintSkipJarBuild)' != 'true'">
     <MakeDir Directories="$(JarOutputDir)classes/newlaunch"/>
-    <Exec Command="javac --release 8 -d &quot;$(JarOutputDir)classes/newlaunch&quot; @(NewLaunchSource->'&quot;%(FullPath)&quot;', ' ')"/>
+    <!-- -Xlint:-options: javac 21+ flags release 8 as obsolete; the jars stay Java 8. -->
+    <Exec Command="javac --release 8 -Xlint:-options -d &quot;$(JarOutputDir)classes/newlaunch&quot; @(NewLaunchSource->'&quot;%(FullPath)&quot;', ' ')"/>
     <Exec Command="jar --create --file &quot;$(JarOutputDir)NewLaunch.jar&quot; --main-class org.prismlauncher.EntryPoint -C &quot;$(JarOutputDir)classes/newlaunch&quot; ."/>
   </Target>
 
@@ -73,7 +74,7 @@
   <Target Name="NewLaunchLegacyJar" DependsOnTargets="NewLaunchJar" Inputs="@(NewLaunchLegacySource);$(JarOutputDir)NewLaunch.jar" Outputs="$(JarOutputDir)NewLaunchLegacy.jar" Condition="'$(FlintSkipJarBuild)' != 'true'">
     <MakeDir Directories="$(JarOutputDir)classes/legacy"/>
     <WriteLinesToFile File="$(JarOutputDir)classes/legacy.mf" Lines="Class-Path: NewLaunch.jar" Overwrite="true"/>
-    <Exec Command="javac --release 8 -cp &quot;$(JarOutputDir)NewLaunch.jar&quot; -d &quot;$(JarOutputDir)classes/legacy&quot; @(NewLaunchLegacySource->'&quot;%(FullPath)&quot;', ' ')"/>
+    <Exec Command="javac --release 8 -Xlint:-options -cp &quot;$(JarOutputDir)NewLaunch.jar&quot; -d &quot;$(JarOutputDir)classes/legacy&quot; @(NewLaunchLegacySource->'&quot;%(FullPath)&quot;', ' ')"/>
     <Exec Command="jar --create --file &quot;$(JarOutputDir)NewLaunchLegacy.jar&quot; --main-class org.prismlauncher.EntryPoint --manifest &quot;$(JarOutputDir)classes/legacy.mf&quot; -C &quot;$(JarOutputDir)classes/legacy&quot; ."/>
   </Target>
 
