@@ -184,7 +184,16 @@ The instance layer decides the pair the game is launched with, so the same rule 
 layer sets it, else the user layer's — and reports the failure on the instance layer's own
 member path (`launch.memory.maxMemAlloc`). A minimum above the inherited maximum is refused
 therefore, and a write may settle both sides at once where setting them one after the other
-would pass through a reversed pair.
+would pass through a reversed pair. The rule runs for a layer that sets a side: a layer that
+sets neither decides no pair, and the member rules are not re-run over an inherited value —
+a violation there is the user layer's and is warned by its own store. A writer that cannot
+settle both sides follows the same line: a Flame pack whose recommended memory sits below
+the inherited minimum leaves the instance on the global pair.
+
+The reverse direction is not checked. A user-layer write is ruled against the user layer
+alone, so it can move one side past an instance's own side and leave that instance with a
+reversed pair; the instance store reports it the next time it loads, and the launch
+pipeline emits the flags swapped for it.
 
 ### 4.3 Consumers
 
@@ -277,11 +286,11 @@ after the response records are audited for non-nullable members that can be `nul
   bare-array body or on the member of a record: a bare array has no `IValidatableObject`,
   and a `List<T>` subclass that implements it is not run. String length uses
   `[StringLength]`, `[Range]` uses the `int` or `double` overload.
-- A URL rule is `AbsoluteUrlAttribute`. The scheme set follows what the value feeds: a URL
-  the launcher fetches from accepts `http`, `https` and `file` (the import source, parsed as
-  it arrives); a download-server override is the base of derived HTTP clients, accepts
-  `http` and `https` only, and is `Trim`med with a blank value declared unset, as the
-  handlers that build the clients always read it.
+- A URL rule is `AbsoluteUrlAttribute`. The scheme set follows what the value feeds: the
+  import source accepts `http`, `https` and `file` and is parsed as it arrives; a
+  download-server override and a Technic pack or Solder URL accept `http` and `https` only,
+  are trimmed, and declare a blank value unset, as the handlers that build the clients read
+  them.
 - Enum-like members use `OneOfAttribute` with the matching the consumer applies: a mode is
   case-insensitive, provider names are trimmed and case-insensitive, a member whose empty
   value means unset (the import mode, the skin model) declares `AllowEmpty`. A list of
@@ -293,7 +302,12 @@ after the response records are audited for non-nullable members that can be `nul
   kind a settings value must have is declared: a global setting through its key's default,
   an instance setting through its current value or, when it carries neither, through the
   kind its key stores (`InstanceKeyEntry.StoredKind`). A number is a 32-bit integer when the
-  declared kind is `int`; one outside that range is refused like a string would be.
+  declared kind is `int`; one outside that range is refused like a string would be. A
+  JSON-shaped key declares its shape on its entry (`JsonShape`: `Env` on both layers, the
+  release-type, loader, shortcut and linked-instance lists): it takes the native JSON shape
+  or the legacy JSON-text string of the same shape, handed on as the JSON text the stored
+  converters read; JSON `null` and a blank string reset the member, and anything else — junk
+  text included — is refused. The settings views emit the JSON of such a key.
 - A settings body commits as one store write (`SettingsObject.SetMany`): a refused value
   lands none of its keys, the time trio included, and one write may move both sides of a
   pair. A value equal to the setting's effective value is not an override and is not
