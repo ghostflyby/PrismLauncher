@@ -180,8 +180,8 @@ public static class SettingsAndIconsEndpoints
                     // typed stack's resolved fold (defaults = the record property defaults)
                     values[key] = FlintConfigKeys.IsSecret(key)
                         ? secrets.Get(key) ?? ""
-                        : FlintConfigKeys.ShapeOf(key) is { }
-                            ? JsonOf(config.Get(key))
+                        : FlintConfigKeys.ShapeOf(key) is { } shape
+                            ? JsonOf(config.Get(key), shape)
                             : TypedValue(config.Get(key), FlintConfigKeys.Default(key));
                 }
 
@@ -397,14 +397,15 @@ public static class SettingsAndIconsEndpoints
     }
 
     /// <summary>The JSON a JSON-shaped key's stored value takes on the wire: the native map
-    /// or list, the text a member that stores it already is.</summary>
-    private static JsonNode? JsonOf(object? value) => value switch
+    /// or list, the text a member that stores it already is. An unset member reads as the
+    /// empty shape.</summary>
+    private static JsonNode JsonOf(object? value, SettingsJsonShape shape) => value switch
     {
-        null => null,
+        null => shape == SettingsJsonShape.Map ? new JsonObject() : new JsonArray(),
         string text => JsonValue.Create(text),
         EnvMap map => new JsonObject(map.Select(static pair => new KeyValuePair<string, JsonNode?>(pair.Key, pair.Value))),
         IEnumerable<string> list => new JsonArray(list.Select(static item => (JsonNode?)JsonValue.Create(item)).ToArray()),
-        _ => null,
+        _ => shape == SettingsJsonShape.Map ? new JsonObject() : new JsonArray(),
     };
 
     /// <summary>Normalize a stored value to the kind its key's default declares, for the

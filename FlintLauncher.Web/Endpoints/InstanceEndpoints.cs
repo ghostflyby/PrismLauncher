@@ -547,8 +547,10 @@ public static class InstanceEndpoints
     /// (<see cref="SettingsJsonShape"/>): the native JSON shape, or the legacy JSON-text
     /// string of the same shape, every element of the declared kind — both handed on as the
     /// JSON text the stored converters read. JSON null and a blank string reset the member.
-    /// Anything else is refused, so no element is dropped on the way and no junk text lands
-    /// as an empty map or an unset list.</summary>
+    /// Anything else is refused, so no element is dropped on the way in and no junk text
+    /// lands as an empty map or an unset list. The one entry a stored converter still drops
+    /// — a shortcut whose file path does not exist — is decided at the write: a rule never
+    /// touches the file system.</summary>
     internal static bool TryConvertJsonShape(JsonElement value, SettingsJsonShape shape, out object? converted)
     {
         converted = null;
@@ -599,7 +601,7 @@ public static class InstanceEndpoints
     {
         var accepted = shape switch
         {
-            SettingsJsonShape.Map => json.ValueKind == JsonValueKind.Object &&
+            SettingsJsonShape.Map => json.ValueKind == JsonValueKind.Object && MembersDistinct(json) &&
                                      json.EnumerateObject().All(static property => property.Value.ValueKind == JsonValueKind.String),
             SettingsJsonShape.StringList => json.ValueKind == JsonValueKind.Array &&
                                             json.EnumerateArray().All(static element => element.ValueKind == JsonValueKind.String),
@@ -609,21 +611,35 @@ public static class InstanceEndpoints
         return accepted;
     }
 
-    /// <summary>A shortcut entry as the stored converter keeps it. Whether the file path
-    /// exists stays the converter's read-time rule: a rule never touches the file system.</summary>
-    private static bool IsShortcut(JsonElement element) =>
-        element.ValueKind == JsonValueKind.Object &&
-        element.TryGetProperty("name", out var name) && name.ValueKind == JsonValueKind.String &&
-        element.TryGetProperty("filePath", out var filePath) && filePath.ValueKind == JsonValueKind.String &&
-        element.TryGetProperty("target", out var target) && target.TryGetInt32(out var value) &&
-        value is >= 0 and < 3;
+    /// <summary>Whether an object's member names are distinct: a duplicated name would be
+    /// ruled on one occurrence and read on another.</summary>
+    private static bool MembersDistinct(JsonElement json) =>
+        json.EnumerateObject().Select(static property => property.Name).Distinct(StringComparer.Ordinal).Count() ==
+        json.EnumerateObject().Count();
+
+    /// <summary>A shortcut entry as the stored converter keeps it: exactly its three members
+    /// — a string <c>name</c>, a string <c>filePath</c> and an integer <c>target</c> from 0
+    /// to 2, each once. Whether the file path exists is not a member rule: the stored
+    /// converter drops such an entry at the write.</summary>
+    private static bool IsShortcut(JsonElement element)
+    {
+        if (element.ValueKind != JsonValueKind.Object || element.EnumerateObject().Count() != 3)
+        {
+            return false;
+        }
+
+        return element.TryGetProperty("name", out var name) && name.ValueKind == JsonValueKind.String &&
+               element.TryGetProperty("filePath", out var filePath) && filePath.ValueKind == JsonValueKind.String &&
+               element.TryGetProperty("target", out var target) && target.TryGetInt32(out var value) &&
+               value is >= 0 and < 3;
+    }
 
     /// <summary>The expected JSON shape of a JSON-shaped setting, for the refusal message.</summary>
     internal static string JsonShapeName(SettingsJsonShape shape) => shape switch
     {
         SettingsJsonShape.Map => "a JSON object of strings",
         SettingsJsonShape.StringList => "a JSON array of strings",
-        _ => "a JSON array of shortcuts (name, filePath, target)",
+        _ => "a JSON array of shortcuts (a string name, a string filePath, a target from 0 to 2)",
     };
 
     /// <summary>Accepts a JSON value only when its type matches the kind the setting

@@ -180,10 +180,12 @@ public class JsonShapedSettingsApiTests
         await using var host = await FlintApiHost.StartAsync();
         var store = host.Services.GetRequiredService<FlintConfigStore>();
 
-        // junk text, an array for an object, a number, a boolean, a value that is not a string
+        // junk text, an array for an object, a number, a boolean, a value that is not a
+        // string, a duplicated member name
         foreach (var value in new object[]
                  {
                      "not json", "[]", 42, true, """{"A":1}""", new Dictionary<string, object> { ["A"] = 1 },
+                     """{"A":"x","A":"y"}""",
                  })
         {
             var put = await host.PutAsync("/api/v1/settings",
@@ -211,6 +213,30 @@ public class JsonShapedSettingsApiTests
             new { group = "minecraft", values = new Dictionary<string, object?> { ["Env"] = null } });
         Assert.Equal(HttpStatusCode.NoContent, reset.StatusCode);
         Assert.True(store.Current.MinecraftMisc.Env is null or { Count: 0 });
+
+        // the view stays readable while the member is reset: it reads as the empty shape
+        var view = await host.GetAsync("/api/v1/settings");
+        Assert.Equal(HttpStatusCode.OK, view.StatusCode);
+        var env = JsonDocument.Parse(await view.Content.ReadAsStringAsync()).RootElement
+            .GetProperty("groups").GetProperty("minecraft").GetProperty("Env");
+        Assert.Equal(JsonValueKind.Object, env.ValueKind);
+        Assert.Empty(env.EnumerateObject());
+    }
+
+    [Fact]
+    public async Task A_Fractional_Syntax_Integer_Is_Not_The_Int_Kind()
+    {
+        await using var host = await FlintApiHost.StartAsync();
+
+        // the raw body keeps the token as written; a serialized number would not
+        foreach (var body in new[]
+                 {
+                     """{"group":"proxy","values":{"ProxyPort":8080.0}}""", """{"group":"proxy","values":{"ProxyPort":808e0}}""",
+                 })
+        {
+            var put = await host.Client.PutAsJsonAsync("/api/v1/settings", JsonDocument.Parse(body).RootElement);
+            await AssertRefusedAsync(put, "ProxyPort");
+        }
     }
 
     [Fact]
@@ -253,21 +279,33 @@ public class JsonShapedSettingsApiTests
         Assert.Equal(0, shortcut.GetProperty("target").GetInt32());
 
         // an element of the wrong kind is refused — in the native shape and in the JSON-text
-        // form alike — so nothing is dropped on the way in
+        // form alike, a duplicated or extra member included — so nothing is dropped on the
+        // way in
         foreach (var (key, value) in new (string, object)[]
                  {
                      ("ModDownloadLoaders", "not json"), ("ModDownloadLoaders", "{}"), ("Env", "not json"), ("Env", 7),
                      ("ModDownloadLoaders", new object[] { "fabric", 42 }),
                      ("linkedInstances", new object[] { "uuid-a", 42 }), ("linkedInstances", """["uuid-a",42]"""),
                      ("Env", new Dictionary<string, object?> { ["A"] = 1 }), ("Env", """{"A":1}"""),
+                     ("Env", """{"A":"x","A":"y"}"""),
                      ("shortcuts", new[] { new { name = "a", filePath = "b" } }),
-                     ("shortcuts", """[{"name":"a","filePath":"b","target":3}]"""),
+                     ("shortcuts", """[{"name":"a","name":5,"filePath":"b","target":0}]"""),
+                     ("shortcuts", """[{"name":"a","filePath":"b","target":1.0}]"""),
+                     ("shortcuts", """[{"name":"a","filePath":"b","target":1e0}]"""),
+                     ("shortcuts", """[{"name":"a","filePath":"b","target":0,"extra":1}]"""),
                  })
         {
             var put = await host.PutAsync(path,
                 new { overrides = new Dictionary<string, object> { [key] = value } });
             await AssertRefusedAsync(put, key);
         }
+
+        // the refusal names what a shortcut entry must be
+        var outOfRange = await host.PutAsync(path,
+            new { overrides = new Dictionary<string, object> { ["shortcuts"] = """[{"name":"a","filePath":"b","target":3}]""" } });
+        var refusal = await AssertRefusedAsync(outOfRange, "shortcuts");
+        Assert.Contains("a target from 0 to 2",
+            Assert.Single(refusal.GetProperty("shortcuts").EnumerateArray()).GetString());
 
         // the refused writes changed nothing
         settings = JsonDocument.Parse(await (await host.GetAsync(path)).Content.ReadAsStringAsync()).RootElement;
