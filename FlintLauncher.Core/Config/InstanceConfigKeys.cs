@@ -40,7 +40,15 @@ public sealed record InstanceKeyEntry(
     string? GateKey,
     Func<FlintConfigFile, InstanceConfigFile, object?> Get,
     Func<InstanceConfigFile, bool> IsSet,
-    Func<InstanceConfigFile, object?, InstanceConfigFile> Apply);
+    Func<InstanceConfigFile, object?, InstanceConfigFile> Apply)
+{
+    /// <summary>
+    ///     The kind the key stores, as a boxed sample: what its coercion makes of the number 0 —
+    ///     an int, long, bool or string member answers its own type. The kind a setting declares
+    ///     when it carries neither a value nor a default.
+    /// </summary>
+    public object? StoredKind => Get(FlintConfigFile.Default(), Apply(InstanceConfigFile.Default(), 0L));
+}
 
 public static class InstanceConfigKeys
 {

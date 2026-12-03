@@ -3,6 +3,7 @@
 
 using FlintLauncher.Core.Validation;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using TruePath;
 
 namespace FlintLauncher.Core.Config;
@@ -12,6 +13,7 @@ public sealed class InstanceConfigStore
     private readonly Lock _lock = new();
     private readonly TypedJsonFile<InstanceConfigFile> _file;
     private readonly FlintValidation _validation;
+    private readonly IOptionsMonitor<FlintConfigFile>? _userConfig;
     private readonly ILogger _logger;
 
     /// <summary>Build (and load) the store for one instance.json. The validation engine and
@@ -23,6 +25,7 @@ public sealed class InstanceConfigStore
         ConfigPath = instanceRoot / "instance.json";
         _file = new TypedJsonFile<InstanceConfigFile>(ConfigPath, environment.ConfigInfo);
         _validation = environment.Validation;
+        _userConfig = environment.UserConfig;
         _logger = environment.LoggerFactory.CreateLogger<InstanceConfigStore>();
 
         // raw payload — nulls are the layer
@@ -40,7 +43,7 @@ public sealed class InstanceConfigStore
 
     /// <summary>The rule check a legacy import runs before it commits: the outcome the
     /// store's own refusal is computed from, for a candidate layer.</summary>
-    internal ValidationOutcome Validate(InstanceConfigFile layer) => _validation.Validate(layer);
+    internal ValidationOutcome Validate(InstanceConfigFile layer) => Rule(layer);
 
     /// <summary>Apply <paramref name="mutate"/> to the payload and persist immediately. A
     /// write that introduces a rule violation is refused before anything is swapped or
@@ -61,11 +64,43 @@ public sealed class InstanceConfigStore
         }
     }
 
+    /// <summary>The layer's rules: the member rules of the raw layer, plus the memory pair
+    /// rule over the values the layer decides.</summary>
+    private ValidationOutcome Rule(InstanceConfigFile layer) =>
+        new([.. _validation.Validate(layer).Failures, .. ResolvedMemoryPairFailures(layer)]);
+
+    /// <summary>The user layer's memory pair rule over the resolved pair — the instance
+    /// member when the layer sets it, else the user layer's. The instance layer is a raw
+    /// layer and carries no cross-member rule of its own, but it is the layer that decides
+    /// the pair the game is launched with; the failure is reported on the instance layer's
+    /// own member path.</summary>
+    private IEnumerable<ValidationFailure> ResolvedMemoryPairFailures(InstanceConfigFile layer)
+    {
+        var user = ResolvedUserLayer.Memory;
+        var memory = layer.Launch.Memory;
+        var resolved = new MemoryConfig
+        {
+            MinMemAlloc = memory.MinMemAlloc ?? user.MinMemAlloc,
+            MaxMemAlloc = memory.MaxMemAlloc ?? user.MaxMemAlloc,
+        };
+
+        var prefix = $"{nameof(InstanceConfigFile.Launch)}.{nameof(InstanceLaunchConfig.Memory)}.";
+        return _validation.Validate(resolved).Failures.Select(failure => failure with
+        {
+            Member = FlintValidation.CamelCase(prefix + failure.Member),
+        });
+    }
+
+    /// <summary>The live user layer over the record defaults — the host without a config
+    /// store resolves against the defaults alone.</summary>
+    private FlintConfigFile ResolvedUserLayer =>
+        _userConfig?.CurrentValue is { } user ? FlintConfigFold.MergeOverDefault(user) : FlintConfigFile.Default();
+
     /// <summary>One warning for a loaded payload that breaks a rule — the data stays (the
     /// load face of docs/VALIDATION.md section 1).</summary>
     private void WarnWhenViolating(InstanceConfigFile loaded)
     {
-        var outcome = _validation.Validate(loaded);
+        var outcome = Rule(loaded);
         if (!outcome.Succeeded)
         {
             _logger.LogWarning(
@@ -87,8 +122,8 @@ public sealed class InstanceConfigStore
     /// introduces.</exception>
     private void ThrowIfIntroducesViolations(InstanceConfigFile candidate)
     {
-        var introduced = _validation.Validate(candidate).Failures
-            .Except(_validation.Validate(Current).Failures)
+        var introduced = Rule(candidate).Failures
+            .Except(Rule(Current).Failures)
             .ToArray();
         if (introduced.Length > 0)
         {

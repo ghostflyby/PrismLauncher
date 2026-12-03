@@ -78,6 +78,33 @@ public sealed class InstanceJsonSettingsObject(AbsolutePath instanceRoot, Instan
         StateStore.EnsureMaterialized();
     }
 
+    /// <summary>One store commit for every config-backed write of the batch: the candidate
+    /// layer carries them all, so the rules see the batch as a whole and a refusal
+    /// persists nothing — the time trio included, whose per-key writes follow the commit.</summary>
+    public override void SetMany(IEnumerable<(Setting Setting, object? Value)> writes)
+    {
+        var batch = writes.ToArray();
+        var layer = batch.Where(static write => !IsStateKey(write.Setting.Id))
+            .Where(static write => !Equals(write.Setting.Get(), write.Value))
+            .ToArray();
+        if (layer.Length > 0)
+        {
+            ConfigStore.Update(current => layer.Aggregate(current,
+                (payload, write) => Apply(write.Setting.Id, payload, write.Value)));
+            StateStore.EnsureMaterialized();
+        }
+
+        foreach (var (setting, value) in batch.Where(static write => IsStateKey(write.Setting.Id)))
+        {
+            setting.Set(value);
+        }
+
+        foreach (var (setting, value) in layer)
+        {
+            EmitSettingChanged(setting, value);
+        }
+    }
+
     internal override object? RetrieveValue(Setting setting)
     {
         if (IsStateKey(setting.Id))

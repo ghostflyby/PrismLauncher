@@ -767,6 +767,31 @@ public class FlintConfigStoreTests : IDisposable
         Assert.Null(converted.Current.Launch.Memory.MaxMemAlloc);
         Assert.Equal("-Xmx2G", converted.Current.Launch.Java.JvmArgs);
     }
+
+    [Fact]
+    public void RunAll_Drops_The_Side_Of_A_Reversed_Memory_Pair_And_Reports_It()
+    {
+        // the memory pair rule names the maximum, whichever side of the pair moved
+        // (docs/VALIDATION.md section 6): the maximum goes back first, and when that
+        // leaves the pair reversed the minimum is the value the import drops
+        var paths = Paths;
+        paths.DataRoot.CreateDirectory();
+        (paths.DataRoot / "prismlauncher.cfg").WriteAllText(
+            "[General]\nMinMemAlloc=6144\nMaxMemAlloc=2048\nLanguage=zh_CN\n");
+        var store = NewStore();
+        var (secrets, state) = NewSideStores();
+        var run = FlintMigration.RunAll(paths, null, store, secrets, state, [],
+            TestInstanceEnvironment.Default(store));
+
+        var refused = Assert.Single(run.Config.Rejected);
+        Assert.Equal("MinMemAlloc", refused.Key);
+        Assert.Equal("6144", refused.Value);
+
+        // the pair landed rule-conforming, and the rest of the file with it
+        Assert.Equal(512, store.Current.Memory.MinMemAlloc);
+        Assert.Equal(2048, store.Current.Memory.MaxMemAlloc);
+        Assert.Equal("zh_CN", store.Current.Language.Language);
+    }
 }
 
 // ------------------------------------------------------------- wire rerouting (API level)

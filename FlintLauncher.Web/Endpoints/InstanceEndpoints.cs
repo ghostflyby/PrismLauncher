@@ -423,33 +423,30 @@ public static class InstanceEndpoints
                         return ApiJson.Error("unknown_setting", $"no registered setting '{property.Name}'", 400);
                     }
 
-                    // value kind follows the current value (bool/int/long/double/string);
-                    // a value of the wrong JSON type is refused, never coerced to a default
-                    // (docs/VALIDATION.md section 2.2)
-                    if (!TryConvertByKind(property.Value, setting.Get(), out var converted))
+                    // value kind follows the current value (bool/int/long/double/string), or
+                    // the kind the key stores when the setting carries neither a value nor a
+                    // default; a value of the wrong JSON type is refused, never coerced to a
+                    // default (docs/VALIDATION.md section 2.2)
+                    var kind = setting.Get() ?? InstanceConfigKeys.Resolve(setting.Id)?.StoredKind;
+                    if (!TryConvertByKind(property.Value, kind, out var converted))
                     {
                         return ApiJson.Error([new ValidationFailure(property.Name,
-                            $"The field {property.Name} must be {KindName(setting.Get())}.")]);
+                            $"The field {property.Name} must be {KindName(kind)}.")]);
                     }
 
                     writes.Add((setting, converted));
                 }
 
-                // phase 2 — the applied writes. Keys commit per key (the endpoint's wire
-                // shape is an overrides object, each key its own write); a rule-breaking
-                // value is refused by the instance store before that key persists, the
-                // envelope carrying the store's member failures. Keys of the batch before
-                // the refused one are their own valid writes and stay applied.
-                foreach (var (setting, converted) in writes)
+                // phase 2 — the whole batch commits as one store write: a rule-breaking
+                // value refuses all of it, nothing persists, and the envelope carries the
+                // store's member failures
+                try
                 {
-                    try
-                    {
-                        setting.Set(converted);
-                    }
-                    catch (ValidationFailedException e)
-                    {
-                        return ApiJson.Error(e.Failures);
-                    }
+                    settings.SetMany(writes);
+                }
+                catch (ValidationFailedException e)
+                {
+                    return ApiJson.Error(e.Failures);
                 }
 
                 return Results.NoContent();
@@ -531,10 +528,12 @@ public static class InstanceEndpoints
     };
 
     /// <summary>Accepts a JSON value only when its type matches the kind the setting
-    /// declares through its current value (bool/int/long/double/string/array-of-string):
-    /// a wrong type is refused, never silently coerced (docs/VALIDATION.md section 2.2).
-    /// An explicit JSON null on the string kind clears the value, like the global settings
-    /// handler's null-to-empty convention.</summary>
+    /// declares (bool/int/long/double/string/array-of-string): a wrong type is refused,
+    /// never silently coerced (docs/VALIDATION.md section 2.2). A global setting declares
+    /// its kind through the key's default, an instance setting through its current value or,
+    /// when it carries none, through the kind its key stores; a setting that declares no
+    /// kind refuses every value. An explicit JSON null on the string kind clears the value,
+    /// like the global settings handler's null-to-empty convention.</summary>
     internal static bool TryConvertByKind(JsonElement value, object? current, out object? converted)
     {
         switch (current)
@@ -580,6 +579,9 @@ public static class InstanceEndpoints
                 }
 
                 break;
+            case null:
+                // a setting that declares no kind has no storage a write could land in
+                break;
             default:
                 if (value.ValueKind == JsonValueKind.Null)
                 {
@@ -601,12 +603,13 @@ public static class InstanceEndpoints
     }
 
     /// <summary>The expected JSON type of a setting, for the refusal message.</summary>
-    private static string KindName(object? current) => current switch
+    internal static string KindName(object? current) => current switch
     {
         bool => "a boolean",
         int or long => "an integer",
         double => "a number",
         IReadOnlyList<string> => "an array of strings",
+        null => "the value of a setting that declares a kind",
         _ => "a string",
     };
 }

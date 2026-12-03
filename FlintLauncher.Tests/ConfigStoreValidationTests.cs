@@ -208,21 +208,25 @@ public class ConfigStoreValidationTests : IDisposable
         var sink = new TestLogSink();
         var root = _dir / "inst-inherited";
         root.CreateDirectory();
-        (root / "instance.json").WriteAllText("""{"misc":{"instanceType":"Legacy"}}""");
+        (root / "instance.json").WriteAllText("""{"launch":{"memory":{"minMemAlloc":4}}}""");
 
         var (store, factory) = NewInstanceStore(sink, root);
         try
         {
-            // the unknown discriminator was loaded as-is (the placeholder's shape); a write
-            // it is not part of goes through and the violation stays in the payload
+            // a write the violation is not part of goes through, and the inherited
+            // violation stays in the payload (kept at the load, docs/VALIDATION.md section 1)
             store.Update(current => current with { Identity = current.Identity with { Notes = "kept" } });
-            Assert.Equal("Legacy", store.Current.Misc.InstanceType);
+            Assert.Equal(4, store.Current.Launch.Memory.MinMemAlloc);
             Assert.Equal("kept", store.Current.Identity.Notes);
-            Assert.Contains("\"instanceType\":\"Legacy\"", (root / "instance.json").ReadAllText());
+            Assert.Contains("\"minMemAlloc\":4", (root / "instance.json").ReadAllText());
 
-            // the repair write clears the inherited violation
-            store.Update(current => current with { Misc = current.Misc with { InstanceType = "OneSix" } });
-            Assert.Equal("OneSix", store.Current.Misc.InstanceType);
+            // the repair write clears the inherited violation; the load warned once
+            store.Update(current => current with
+            {
+                Launch = current.Launch with { Memory = current.Launch.Memory with { MinMemAlloc = 512 } },
+            });
+            Assert.Equal(512, store.Current.Launch.Memory.MinMemAlloc);
+            Assert.Single(Warnings(sink, typeof(InstanceConfigStore).FullName!));
         }
         finally
         {
@@ -259,6 +263,59 @@ public class ConfigStoreValidationTests : IDisposable
         {
             factory.Dispose();
         }
+    }
+
+    [Fact]
+    public void Instance_Update_Refuses_A_Minimum_Above_The_Inherited_Maximum()
+    {
+        var root = _dir / "inst-pair";
+        root.CreateDirectory();
+        var store = new InstanceConfigStore(root, new TestGlobalSettings());
+
+        // the layer decides the pair the game launches with: the maximum comes from the
+        // user layer, and the pair rule names it
+        var exception = Assert.Throws<ValidationFailedException>(() => store.Update(current => current with
+        {
+            Launch = current.Launch with { Memory = new InstanceMemoryConfig { MinMemAlloc = 6144 } },
+        }));
+        Assert.Equal(["launch.memory.maxMemAlloc"], exception.Failures.Select(static f => f.Member));
+        Assert.False((root / "instance.json").ExistsFile());
+
+        store.Update(current => current with
+        {
+            Launch = current.Launch with { Memory = new InstanceMemoryConfig { MinMemAlloc = 2048 } },
+        });
+
+        // the maximum alone would sit below the minimum: one write carrying both sides
+        // lands the pair
+        store.Update(current => current with
+        {
+            Launch = current.Launch with { Memory = new() { MinMemAlloc = 512, MaxMemAlloc = 1024 } },
+        });
+        Assert.Equal(512, store.Current.Launch.Memory.MinMemAlloc);
+        Assert.Equal(1024, store.Current.Launch.Memory.MaxMemAlloc);
+    }
+
+    [Fact]
+    public void The_Cfg_Conversion_Drops_The_Side_Of_A_Reversed_Pair_That_Clears_The_Rule()
+    {
+        // the maximum is the member the pair rule names, but its reset leaves the minimum
+        // above the inherited maximum: the minimum is the key that clears the failure
+        var root = _dir / "inst-cfg-pair";
+        root.CreateDirectory();
+        File.WriteAllText((root / "instance.cfg").Value,
+            "[General]\nOverrideMemory=true\nMinMemAlloc=6144\nMaxMemAlloc=2048\n");
+        var user = new TestGlobalSettings();
+        var rejected = new List<RejectedLegacyValue>();
+        Assert.True(LegacyInstanceConversion.ConvertOne(root, user, rejected));
+
+        var refused = Assert.Single(rejected);
+        Assert.Equal("MinMemAlloc", refused.Key);
+        Assert.Equal("6144", refused.Value);
+
+        var converted = new InstanceConfigStore(root, user);
+        Assert.Null(converted.Current.Launch.Memory.MinMemAlloc);
+        Assert.Equal(2048, converted.Current.Launch.Memory.MaxMemAlloc);
     }
 
     // --------------------------------------------------------------------- the fixtures
@@ -395,17 +452,17 @@ public class SettingsWriteRefusalApiTests
     }
 
     [Fact]
-    public async Task A_Rule_Breaking_Key_Refuses_Only_Its_Own_Write()
+    public async Task A_Rule_Breaking_Key_Refuses_The_Whole_Batch()
     {
         await using var host = await FlintApiHost.StartAsync();
         var create = await host.PostAsync("/api/v1/instances/vanilla",
-            new { name = "PerKey", mcVersion = "1.20.1" });
+            new { name = "WholeBatch", mcVersion = "1.20.1" });
         Assert.Equal(HttpStatusCode.Created, create.StatusCode);
         var id = JsonDocument.Parse(await create.Content.ReadAsStringAsync()).RootElement
             .GetProperty("id").GetString();
 
-        // the endpoint's keys commit per key: the refused key names itself in the envelope,
-        // and the batch's own valid write before it stays applied
+        // the batch commits as one store write: the refused key names itself in the
+        // envelope, and the valid write before it lands nothing
         var put = await host.PutAsync($"/api/v1/instances/{Uri.EscapeDataString(id!)}/settings",
             new { overrides = new Dictionary<string, object> { ["notes"] = "kept", ["MinMemAlloc"] = 4 } });
 
@@ -418,6 +475,125 @@ public class SettingsWriteRefusalApiTests
         var settings = JsonDocument.Parse(await (await host.GetAsync(
                 $"/api/v1/instances/{Uri.EscapeDataString(id!)}/settings")).Content.ReadAsStringAsync())
             .RootElement;
-        Assert.Equal("kept", settings.GetProperty("notes").GetString());
+        Assert.False(settings.TryGetProperty("notes", out _), "notes must stay unset");
+
+        // the same batch with a value the rule accepts lands whole
+        var accepted = await host.PutAsync($"/api/v1/instances/{Uri.EscapeDataString(id!)}/settings",
+            new { overrides = new Dictionary<string, object> { ["notes"] = "kept", ["MinMemAlloc"] = 512 } });
+        Assert.Equal(HttpStatusCode.NoContent, accepted.StatusCode);
+        Assert.Equal("kept", JsonDocument.Parse(await (await host.GetAsync(
+                $"/api/v1/instances/{Uri.EscapeDataString(id!)}/settings")).Content.ReadAsStringAsync())
+            .RootElement.GetProperty("notes").GetString());
+    }
+
+    [Fact]
+    public async Task A_Reversed_Memory_Pair_Refuses_The_Whole_Instance_Batch()
+    {
+        await using var host = await FlintApiHost.StartAsync();
+        var create = await host.PostAsync("/api/v1/instances/vanilla",
+            new { name = "PairRefusal", mcVersion = "1.20.1" });
+        Assert.Equal(HttpStatusCode.Created, create.StatusCode);
+        var path = $"/api/v1/instances/{Uri.EscapeDataString(
+            JsonDocument.Parse(await create.Content.ReadAsStringAsync()).RootElement.GetProperty("id").GetString()!)}/settings";
+
+        // the new instance inherits the user layer's maximum: a minimum above it is a
+        // reversed pair, and the valid write beside it lands nothing
+        var put = await host.PutAsync(path,
+            new { overrides = new Dictionary<string, object> { ["notes"] = "kept", ["MinMemAlloc"] = 6144 } });
+        Assert.Equal(HttpStatusCode.BadRequest, put.StatusCode);
+        var error = JsonDocument.Parse(await put.Content.ReadAsStringAsync()).RootElement
+            .GetProperty("error");
+        Assert.Equal("invalid_request", error.GetProperty("code").GetString());
+        Assert.True(
+            error.GetProperty("errors").TryGetProperty("launch.memory.maxMemAlloc", out var messages),
+            $"'launch.memory.maxMemAlloc' is missing from the failures: {error.GetProperty("errors").GetRawText()}");
+        Assert.NotEmpty(messages.EnumerateArray());
+
+        // both sides of one batch are judged as a pair: the maximum alone would pass
+        var both = await host.PutAsync(path,
+            new { overrides = new Dictionary<string, object> { ["MaxMemAlloc"] = 2048, ["MinMemAlloc"] = 6144 } });
+        Assert.Equal(HttpStatusCode.BadRequest, both.StatusCode);
+
+        var settings = JsonDocument.Parse(await (await host.GetAsync(path)).Content.ReadAsStringAsync())
+            .RootElement;
+        Assert.False(settings.TryGetProperty("notes", out _), "notes must stay unset");
+        Assert.False(settings.TryGetProperty("MaxMemAlloc", out _), "the refused batch must not land its maximum");
+
+        // a rule-conforming pair lands as one write
+        var accepted = await host.PutAsync(path,
+            new { overrides = new Dictionary<string, object> { ["MinMemAlloc"] = 1024, ["MaxMemAlloc"] = 2048 } });
+        Assert.Equal(HttpStatusCode.NoContent, accepted.StatusCode);
+        settings = JsonDocument.Parse(await (await host.GetAsync(path)).Content.ReadAsStringAsync())
+            .RootElement;
+        Assert.Equal(1024, settings.GetProperty("MinMemAlloc").GetInt32());
+        Assert.Equal(2048, settings.GetProperty("MaxMemAlloc").GetInt32());
+    }
+
+    [Fact]
+    public async Task A_Setting_Without_A_Value_Or_Default_Takes_The_Kind_Its_Key_Stores()
+    {
+        await using var host = await FlintApiHost.StartAsync();
+        var create = await host.PostAsync("/api/v1/instances/vanilla",
+            new { name = "UndeclaredKind", mcVersion = "1.20.1" });
+        Assert.Equal(HttpStatusCode.Created, create.StatusCode);
+        var path = $"/api/v1/instances/{Uri.EscapeDataString(
+            JsonDocument.Parse(await create.Content.ReadAsStringAsync()).RootElement.GetProperty("id").GetString()!)}/settings";
+
+        // ExportRecommendedRAM is registered without a default, and its key stores an int
+        var number = await host.PutAsync(path,
+            new { overrides = new Dictionary<string, object> { ["ExportRecommendedRAM"] = 4096 } });
+        Assert.Equal(HttpStatusCode.NoContent, number.StatusCode);
+
+        // a number the kind cannot hold, or a value of another kind, is refused
+        foreach (var value in new object[] { 7000000000L, "4096", true })
+        {
+            var put = await host.PutAsync(path,
+                new { overrides = new Dictionary<string, object> { ["ExportRecommendedRAM"] = value } });
+            Assert.Equal(HttpStatusCode.BadRequest, put.StatusCode);
+            var error = JsonDocument.Parse(await put.Content.ReadAsStringAsync()).RootElement
+                .GetProperty("error");
+            Assert.Equal("invalid_request", error.GetProperty("code").GetString());
+            Assert.NotEmpty(error.GetProperty("errors").GetProperty("ExportRecommendedRAM").EnumerateArray());
+        }
+
+        var settings = JsonDocument.Parse(await (await host.GetAsync(path)).Content.ReadAsStringAsync())
+            .RootElement;
+        Assert.Equal(4096, settings.GetProperty("ExportRecommendedRAM").GetInt32());
+    }
+
+    [Fact]
+    public async Task A_Global_Value_Outside_Its_Kind_Is_Refused_Not_A_Server_Fault()
+    {
+        await using var host = await FlintApiHost.StartAsync();
+        var store = host.Services.GetRequiredService<FlintConfigStore>();
+
+        // an int outside the 32-bit range, a string for an int, a number for a string, a
+        // boolean for a string
+        foreach (var (key, value) in new (string, object)[]
+                 {
+                     ("ProxyPort", 7000000000L), ("ProxyPort", "8080"), ("ProxyUser", 42), ("ProxyType", true),
+                 })
+        {
+            var put = await host.PutAsync("/api/v1/settings",
+                new { group = "proxy", values = new Dictionary<string, object> { [key] = value } });
+            Assert.Equal(HttpStatusCode.BadRequest, put.StatusCode);
+            var error = JsonDocument.Parse(await put.Content.ReadAsStringAsync()).RootElement
+                .GetProperty("error");
+            Assert.Equal("invalid_request", error.GetProperty("code").GetString());
+            Assert.True(error.GetProperty("errors").TryGetProperty(key, out _),
+                $"'{key}' is missing from the failures: {error.GetProperty("errors").GetRawText()}");
+        }
+
+        Assert.Equal(8080, store.Current.Proxy.ProxyPort);
+        Assert.Equal("", store.Current.Proxy.ProxyUser);
+        Assert.Equal("None", store.Current.Proxy.ProxyType);
+    }
+
+    [Fact]
+    public void Every_Global_Key_Declares_Its_Kind()
+    {
+        // the settings PUT converts by the key's default: a key without one would refuse
+        // every write
+        Assert.All(FlintConfigKeys.All, entry => Assert.NotNull(entry.Default));
     }
 }

@@ -209,9 +209,15 @@ public static class SettingsAndIconsEndpoints
             var secretWrites = new List<KeyValuePair<string, string>>();
             foreach (var prop in body.Values.EnumerateObject())
             {
-                var value = TypedValue(
-                    prop.Value.ValueKind == JsonValueKind.Null ? "" : prop.Value.Clone(),
-                    FlintConfigKeys.Default(prop.Name));
+                // the kind a global setting declares is its default's; a value of another
+                // JSON type is refused, never coerced (docs/VALIDATION.md section 2.2) —
+                // the same contract as the instance settings endpoint
+                if (!InstanceEndpoints.TryConvertByKind(prop.Value, FlintConfigKeys.Default(prop.Name), out var value))
+                {
+                    return ApiJson.Error([new ValidationFailure(prop.Name,
+                        $"The field {prop.Name} must be {InstanceEndpoints.KindName(FlintConfigKeys.Default(prop.Name))}.")]);
+                }
+
                 if (FlintConfigKeys.IsSecret(prop.Name))
                 {
                     // the secret trio never touches flint.json — its write goes to the
@@ -369,10 +375,10 @@ public static class SettingsAndIconsEndpoints
         }).WithMetadata(new FormUploadMarker("multipart form: icon file, or form field iconKey referencing an installed icon")).Produces(204);
     }
 
-    /// <summary>Coerce the incoming JSON value to the declared default's kind, like the
-    /// instance settings endpoint. The incoming value is a boxed JsonElement (the body's
-    /// raw values); unwrap it to managed primitives first, otherwise it would fall through
-    /// every Variant pattern (numbers became 0, booleans became false).</summary>
+    /// <summary>Normalize a stored value to the kind its key's default declares, for the
+    /// settings view. The stored value is a boxed JsonElement (the raw values of a body the
+    /// store landed); unwrap it to managed primitives first, otherwise it would fall
+    /// through every Variant pattern (numbers became 0, booleans became false).</summary>
     private static object TypedValue(object? raw, object? def)
     {
         var value = UnwrapJson(raw);

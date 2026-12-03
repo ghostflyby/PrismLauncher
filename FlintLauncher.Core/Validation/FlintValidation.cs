@@ -49,6 +49,6 @@ public sealed class FlintValidation(IOptions<ValidationOptions> options)
     /// <summary>Lower-cases the first letter of every dotted segment — "Proxy.ProxyPort"
     /// becomes "proxy.proxyPort", "Items[0].Kind" becomes "items[0].kind" — the member path
     /// shape the error envelope documents.</summary>
-    private static string CamelCase(string path) =>
+    internal static string CamelCase(string path) =>
         string.Join('.', path.Split('.').Select(JsonNamingPolicy.CamelCase.ConvertName));
 }

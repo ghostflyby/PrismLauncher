@@ -94,10 +94,10 @@ public sealed record InstanceJavaConfig
 /// <summary>JVM memory allocation (OverrideMemory family).</summary>
 public sealed record InstanceMemoryConfig
 {
-    [Range(8, 1048576)]
+    [Range(MemoryConfig.MinimumAlloc, MemoryConfig.MaximumAlloc)]
     public int? MinMemAlloc { get; init; }
 
-    [Range(8, 1048576)]
+    [Range(MemoryConfig.MinimumAlloc, MemoryConfig.MaximumAlloc)]
     public int? MaxMemAlloc { get; init; }
 
     // PermGen died with the Java <8 support floor (2026-10-05): PermSize is a pre-8 concept.

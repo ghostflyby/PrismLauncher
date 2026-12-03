@@ -323,9 +323,15 @@ public sealed partial class FlameCreationTask : InstanceTask
                 recommendedRam = (int)max;
             }
 
-            // writing MaxMemAlloc sets the instance-layer member, which IS the override
-            // (the derived OverrideMemory gate reads true; no separate gate write exists)
-            _newInstance.Settings.Set("MaxMemAlloc", recommendedRam);
+            // a value below the smallest allocation the memory setting accepts (a small
+            // recommendation, or an unknown system size reducing to 0) would fail the
+            // creation at the setting's rule: the instance keeps the global maximum
+            if (recommendedRam >= MemoryConfig.MinimumAlloc)
+            {
+                // writing MaxMemAlloc sets the instance-layer member, which IS the override
+                // (the derived OverrideMemory gate reads true; no gate write exists)
+                _newInstance.Settings.Set("MaxMemAlloc", recommendedRam);
+            }
         }
 
         var jarmodsPath = StagingPath / "minecraft" / "jarmods";
