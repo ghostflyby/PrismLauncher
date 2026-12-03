@@ -314,20 +314,24 @@ public sealed partial class FlameCreationTask : InstanceTask
         // only set memory if this is a fresh instance
         if (recommendedRam > 0)
         {
+            // an unknown system size bounds nothing: like DefaultMaxMemAlloc, the
+            // recommendation stands instead of being reduced by 90% of zero
             var sysMiB = HardwareInfo.TotalRamMiB();
-            var max = (ulong)(sysMiB * 0.9);
-
-            if ((ulong)recommendedRam > max)
+            if (sysMiB > 0)
             {
-                LogWarning($"The recommended memory of the modpack exceeds 90% of your system RAM—reducing it " +
-                           $"from {recommendedRam} MiB to {max} MiB!");
-                recommendedRam = (int)max;
+                var max = (ulong)(sysMiB * 0.9);
+                if ((ulong)recommendedRam > max)
+                {
+                    LogWarning($"The recommended memory of the modpack exceeds 90% of your system RAM—reducing it " +
+                               $"from {recommendedRam} MiB to {max} MiB!");
+                    recommendedRam = (int)max;
+                }
             }
 
             // the maximum the instance store accepts on its own: a value under the smallest
             // allocation fails the setting's rule, and a value under the minimum the fresh
             // instance inherits makes a reversed pair. Either way the instance keeps the
-            // global pair, which allocates at least the recommendation
+            // global pair, which allocates at least what is left of the recommendation
             var inheritedMin = Variant.AsInt(_newInstance.Settings.Get("MinMemAlloc"));
             if (recommendedRam >= MemoryConfig.MinimumAlloc && recommendedRam >= inheritedMin)
             {

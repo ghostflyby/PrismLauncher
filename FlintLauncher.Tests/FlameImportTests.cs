@@ -163,12 +163,13 @@ public class FlameImportTests : IDisposable
     [Fact]
     public async Task Recommended_Memory_Becomes_The_Instance_Maximum()
     {
-        var pack = FlamePackBuilder.Create(recommendedRam: 2048);
+        // small enough to stay under 90% of any host's memory
+        var pack = FlamePackBuilder.Create(recommendedRam: 1024);
 
         using var doc = JsonDocument.Parse(await File.ReadAllTextAsync(
             Path.Combine(await CreateThroughTheTask(pack, "staging-ram"), "instance.json")));
         var memory = doc.RootElement.GetProperty("launch").GetProperty("memory");
-        Assert.Equal(2048, memory.GetProperty("maxMemAlloc").GetInt32());
+        Assert.Equal(1024, memory.GetProperty("maxMemAlloc").GetInt32());
         Assert.True(!memory.TryGetProperty("minMemAlloc", out var minimum) || minimum.ValueKind == JsonValueKind.Null);
     }
 
