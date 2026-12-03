@@ -50,14 +50,17 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: Restore
-        run: dotnet restore FlintLauncher.slnx
+      - name: Native AOT toolchain
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y clang zlib1g-dev
 
-      - name: Build
-        run: dotnet build FlintLauncher.slnx --no-restore --configuration Release
+      # The Native AOT publish replaces the build: only it runs the IL compiler and
+      # linker, where the trim analysis warnings surface. Every warning fails here.
+      - name: Publish
+        run: dotnet publish FlintLauncher.Web/FlintLauncher.Web.csproj --configuration Release -warnaserror
 
       - name: Format
-        run: dotnet format FlintLauncher.slnx --verify-no-changes --no-restore
+        run: dotnet format FlintLauncher.slnx --verify-no-changes
 
       - name: Test
         # MTP mode: the xunit v3 test assembly is a self-executing
@@ -65,7 +68,7 @@ jobs:
         # longer exists. --report-trx (provided by
         # Microsoft.Testing.Extensions.TrxReport, referenced by the test
         # project) writes the .trx into TestResults.
-        run: dotnet test --solution FlintLauncher.slnx --no-build --configuration Release --report-trx --results-directory TestResults
+        run: dotnet test --solution FlintLauncher.slnx --configuration Release --report-trx --results-directory TestResults
 
       - name: Upload test results
         uses: actions/upload-artifact@v7
