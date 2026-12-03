@@ -14,6 +14,10 @@
 - **Null and absence are declared, not ruled.** A request record's constructor signature is
   its contract: a parameter without a default is mandatory, a non-nullable parameter refuses
   JSON `null`, a default fills an absent member. `[Required]` is not used on request records.
+- **A rule on one member is an attribute on that member.** `IValidatableObject` is reserved
+  for a rule that spans members, for the shape of a dynamic body, and for a domain rule no
+  attribute expresses. Member rules are reported first: a record's `IValidatableObject`
+  rules are evaluated only once every member rule passed.
 - **Core obtains validation by injection.** Every Core component that validates takes
   `FlintValidation` as a required dependency. There is no lazily created default.
 - **A write that breaks a rule is refused; an inherited violation is not a write's doing.**
@@ -100,12 +104,19 @@ time, not at build time.
 - `[AllowedValues]` fails on `null`; `[Range]`, `[RegularExpression]` and `[StringLength]` pass.
 - `[Range(Type, string, string)]`, `[MinLength]`, `[MaxLength]` and `[Length]` carry
   `RequiresUnreferencedCode`. The warning surfaces only at `dotnet publish`: a plain build
-  with `PublishAot` shows none.
+  with `PublishAot` shows none. CI therefore publishes with `-warnaserror` instead of
+  building.
 - A `null` element of a collection is refused by nothing else: the source-generated JSON
   metadata carries no element nullability, so the binder accepts one, and the engine skips a
   `null` element instead of ruling it. `NotNullElementsAttribute` is the rule that refuses
   it. An element's own rules run and are keyed with its index (`items[0].count`).
 - Class-level validation (`IValidatableObject`) runs only when every member rule passed.
+- The generator walks every handler parameter's type as a request graph; it has no binding
+  metadata of its own. A service parameter therefore declares `[FromServices]`, which
+  excludes it: the run-time inference binds the service either way, but only the attribute
+  stops the walk.
+- A member attribute's `IsValid` receives a `null` member value and decides it itself:
+  `NotBlankAttribute` fails it, `OneOfAttribute` passes it.
 - Under `PublishAot` the request delegate generator does not compile an `[AsParameters]`
   positional record that has a nullable reference parameter. A route or query parameter
   record therefore declares every optional member non-nullable with a default, the way a
@@ -123,7 +134,9 @@ time, not at build time.
 | `ValidationOutcome` | `FlintLauncher.Core.Validation` | `Succeeded`, `Failures`, `ThrowIfFailed()` |
 | `ValidationFailure` | `FlintLauncher.Core.Validation` | `Member` (camelCase path) and `Message` |
 | `ValidationFailedException` | `FlintLauncher.Core.Validation` | carries the failures; thrown by `ThrowIfFailed()` |
-| `OneOfAttribute` | `FlintLauncher.Core.Validation` | enum-like rule that passes on `null` |
+| `OneOfAttribute` | `FlintLauncher.Core.Validation` | enum-like rule that passes on `null`. `Trim`, `IgnoreCase` and `AllowEmpty` follow the consumer's matching; on a sequence other than a string every element must be one of the set |
+| `NotBlankAttribute` | `FlintLauncher.Core.Validation` | string rule that fails `null`, empty and whitespace-only; for the non-nullable members of request records |
+| `AbsoluteUrlAttribute` | `FlintLauncher.Core.Validation` | URL rule over a declared scheme set; `AllowEmpty` declares a blank value unset, `Trim` follows the consumer's parse |
 | `NotNullElementsAttribute` | `FlintLauncher.Core.Validation` | collection rule that passes on `null`: no element is `null` |
 | `MinElementsAttribute` | `FlintLauncher.Core.Validation` | collection rule that passes on `null`: at least `Minimum` elements |
 | `AddFlintValidation` | `FlintLauncher.Core.Validation` | extension on `IServiceCollection`: the assembly's `AddValidation()` call, and the `FlintValidation` registration |
@@ -139,7 +152,9 @@ never see `Microsoft.Extensions.Validation` types.
   these records pass on `null` and bind a value only when one is set. Enum-like members use
   `OneOfAttribute`; `[AllowedValues]` does not fit.
 - A cross-member rule (`IValidatableObject`) is declared on the resolved user layer only. The
-  instance layer is a raw layer and cannot see the values it inherits.
+  instance layer is a raw layer and cannot see the values it inherits; the one rule that
+  spans its inherited and its own members — the memory pair — is applied by
+  `InstanceConfigStore` over the pair the layer decides (section 4.3).
 - `[Range]` uses the `int` or `double` overload; a collection length rule is
   `MinElementsAttribute`.
 
@@ -164,13 +179,20 @@ the layer. A file that already carries the reversed pair is kept on load like an
 violation (section 1), and the launch pipeline still emits the flags swapped for it
 (upstream parity).
 
+The instance layer decides the pair the game is launched with, so the same rule reaches it:
+`InstanceConfigStore` runs it over the pair the layer decides — an instance member when the
+layer sets it, else the user layer's — and reports the failure on the instance layer's own
+member path (`launch.memory.maxMemAlloc`). A minimum above the inherited maximum is refused
+therefore, and a write may settle both sides at once where setting them one after the other
+would pass through a reversed pair.
+
 ### 4.3 Consumers
 
 | Consumer | Change | Behavior |
 |---|---|---|
 | `InstanceEnvironment` | gains `FlintValidation Validation` and `ILoggerFactory LoggerFactory` | hands both to every instance-side store |
 | `FlintConfigStore` | constructor takes `FlintValidation` and `ILogger<FlintConfigStore>` | `Update` validates the candidate before it is persisted and refuses the violations the write introduces (an inherited violation is not refused — it stays repairable); the constructor's load and `Reload` validate the resolved snapshot, log one warning per load and keep it |
-| `InstanceConfigStore` | constructor takes `FlintValidation` and a logger, both from the environment | `Update` as above; the constructor's load logs and keeps |
+| `InstanceConfigStore` | constructor takes `FlintValidation` and a logger, both from the environment; the environment's user-layer monitor supplies the inherited values | `Update` as above, over the layer's member rules plus the memory pair rule over the resolved pair; the constructor's load logs and keeps |
 | `LauncherStateStore`, `MigrationDecisionStore`, `FileSecretStore` | none | carry no rules |
 
 A store's write path is the only way a rule reaches persistence for the writers that go
@@ -245,25 +267,43 @@ after the response records are audited for non-nullable members that can be `nul
 
 ### 5.4 Request record conventions
 
-- Attributes are written `[property: …]` on positional records; a rule that spans members is
-  `IValidatableObject` on the record.
+- Attributes are written `[property: …]` on positional records. A rule on one member is an
+  attribute on that member; `IValidatableObject` on the record is for a rule that spans
+  members, for the shape of a dynamic body, and for a domain rule no attribute expresses
+  (a migration source directory, a form file part). The stock attributes that would fit do
+  not: `RegularExpressionAttribute` full-matches its pattern and passes an empty string,
+  `RequiredAttribute` passes a whitespace-only one, `UrlAttribute` accepts a relative URL.
 - Collection rules are the two attributes of section 4.1, declared on the parameter of a
   bare-array body or on the member of a record: a bare array has no `IValidatableObject`,
   and a `List<T>` subclass that implements it is not run. String length uses
   `[StringLength]`, `[Range]` uses the `int` or `double` overload.
-- A URL rule is `IValidatableObject`, which `[Url]` does not express. The scheme set follows
-  what the value feeds: a URL the launcher fetches from accepts `http`, `https` and `file`
-  (the import source); a download-server override is the base of derived HTTP clients and
-  accepts `http` and `https` only, as the handler checks it replaced always did.
-- Enum-like members keep the matching they have today (for example provider names are trimmed
-  and case-insensitive).
+- A URL rule is `AbsoluteUrlAttribute`. The scheme set follows what the value feeds: a URL
+  the launcher fetches from accepts `http`, `https` and `file` (the import source, parsed as
+  it arrives); a download-server override is the base of derived HTTP clients, accepts
+  `http` and `https` only, and is `Trim`med with a blank value declared unset, as the
+  handlers that build the clients always read it.
+- Enum-like members use `OneOfAttribute` with the matching the consumer applies: a mode is
+  case-insensitive, provider names are trimmed and case-insensitive, a member whose empty
+  value means unset (the import mode, the skin model) declares `AllowEmpty`. A list of
+  enum-like strings carries the attribute on the list itself, with a message naming the
+  entries.
 - Dynamic-shape bodies (`JsonElement` members such as `overrides` and `values`) validate their
   shape in `IValidatableObject`; a value of the wrong type inside them is refused by the
-  handler as the `invalid_request` envelope, never coerced to a default (section 2.2).
-- A multipart form body binds no validated record. The handler answers its body-shape checks
-  (content type, a missing file part) as a bare `invalid_request`, and member-value rules it
-  cannot hand to the engine write the same envelope through `ApiJson.Error(failures)` with
-  the engine's member keys and messages (the skin-library store and the icon upload).
+  handler as the `invalid_request` envelope, never coerced to a default (section 2.2). The
+  kind a settings value must have is declared: a global setting through its key's default,
+  an instance setting through its current value or, when it carries neither, through the
+  kind its key stores (`InstanceKeyEntry.StoredKind`). A number is a 32-bit integer when the
+  declared kind is `int`; one outside that range is refused like a string would be.
+- A settings body commits as one store write (`SettingsObject.SetMany`): a refused value
+  lands none of its keys, the time trio included, and one write may move both sides of a
+  pair. A value equal to the setting's effective value is not an override and is not
+  written, as with a single write.
+- A multipart form body binds no record by itself. The handler constructs its form-derived
+  record (`SkinUploadRequest`, `CapeChangeRequest`), which carries `[ValidatableType]` and
+  rules declared like every other record's, and runs it through the engine. The body-shape
+  checks before that (content type, a missing file part) are a bare `invalid_request`; a
+  rule the handler keeps on a raw form field (the skin-library store's name) writes the
+  envelope through `ApiJson.Error(failures)` with the engine's message shape.
 - Route and query parameters that carry a rule bind through an `[AsParameters]` positional
   record with the same conventions. An enum-like parameter stays a string and its rule
   asserts the parse the handler then runs, like a body string (section 2.2): binding it to
@@ -286,8 +326,18 @@ A legacy value that reads but breaks a rule is not imported either: the member k
 value it had before the import (an instance member stays unset), and the value is reported
 with its key and the rule that refused it — one warning per value on the Prism import, the
 task's status line on the flint migration. A refusal never fails the whole import; the
-parts that did not land are named. An instance layer whose refusal no single imported key
-clears is the one exception: its conversion is reported as failed.
+parts that did not land are named.
+
+Only a failure the file did not already carry is the import's to clear: a refusal on a
+member the import did not touch is the user's own value and is left alone. A cross-member
+rule names one member of the pair it rules (the memory pair names the maximum, whichever
+side moved), so the member the rule named goes back to its pre-import value first, then the
+other members of its domain the import changed, one at a time, until one return clears the
+failure; when none does alone, the whole changed domain goes back. An instance layer has no
+pre-import values: its set keys go back to inheriting the same way, the named key first, and
+when no single key clears the failure the keys of the named member's gate family go back
+together. An instance layer whose refusal nothing clears is the one exception: its
+conversion is reported as failed.
 
 ## 7. Not covered
 
@@ -299,6 +349,9 @@ clears is the one exception: its conversion is reported as failed.
 
 - `FlintValidation.Validate` throws for a type without metadata, so a missing `[ValidatableType]`
   root fails the first test that validates that type.
-- Every request record of the Web assembly resolves to validation metadata.
+- Every request record of the Web assembly resolves to validation metadata, rule-bearing
+  records (a member attribute or an `IValidatableObject`) reached by an endpoint or not.
 - Every request record has rule tests that need no host.
 - Each declaration shape of section 5.1 has a test for an absent member and for JSON `null`.
+- Every global settings key declares a kind (its default is never `null`), so the settings
+  PUT refuses no writable key.
