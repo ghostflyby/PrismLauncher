@@ -57,7 +57,6 @@
 
 using System.ComponentModel;
 using System.Globalization;
-using System.Text.Json;
 using System.Text.Json.Nodes;
 using FlintLauncher.Core.Config;
 using FlintLauncher.Core.Launch;
@@ -397,71 +396,10 @@ public abstract class BaseInstance : INotifyPropertyChanged
         SetShortcuts(currentShortcuts);
     }
 
-    public List<ShortcutData> Shortcuts()
-    {
-        var data = Variant.AsString(InstanceSettings.Get("shortcuts"));
-        if (data.Length == 0)
-        {
-            return [];
-        }
-
-        JsonDocument document;
-        try
-        {
-            document = JsonDocument.Parse(data);
-        }
-        catch (JsonException)
-        {
-            return [];
-        }
-
-        using (document)
-        {
-            if (document.RootElement.ValueKind != JsonValueKind.Array)
-            {
-                return [];
-            }
-
-            var results = new List<ShortcutData>();
-            foreach (var elem in document.RootElement.EnumerateArray())
-            {
-                if (elem.ValueKind != JsonValueKind.Object)
-                {
-                    continue;
-                }
-
-                if (!elem.TryGetProperty("name", out var name) || !elem.TryGetProperty("filePath", out var filePath) ||
-                    !elem.TryGetProperty("target", out var target))
-                {
-                    continue;
-                }
-
-                var value = target.ValueKind == JsonValueKind.Number ? target.GetInt32() : -1;
-                if (name.ValueKind != JsonValueKind.String || filePath.ValueKind != JsonValueKind.String ||
-                    value < 0 || value >= 3)
-                {
-                    continue;
-                }
-
-                var shortcutName = name.GetString();
-                var path = filePath.GetString();
-                if (shortcutName is null || path is null)
-                {
-                    continue;
-                }
-
-                if (!File.Exists(path) && !Directory.Exists(path))
-                {
-                    // (upstream logs a qWarning here)
-                    continue;
-                }
-
-                results.Add(new ShortcutData(shortcutName, path, (ShortcutTarget)value));
-            }
-
-            return results;
-        }
-    }
+    /// <summary>The stored shortcuts, whichever form the setting holds them in — the typed
+    /// list, or its JSON text. An entry whose file path does not exist is dropped.</summary>
+    public List<ShortcutData> Shortcuts() =>
+        ShortcutListJsonConverter.FromObject(InstanceSettings.Get("shortcuts")) ?? [];
 
     public void SetShortcuts(IReadOnlyList<ShortcutData> shortcuts)
     {

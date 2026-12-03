@@ -136,6 +136,40 @@ public class InstanceTests : IDisposable
     }
 
     [Fact]
+    public void Registered_Shortcuts_Accumulate_Over_The_Stored_List()
+    {
+        var instance = CreateInstance();
+        var first = Path.Combine(_root, "first.txt");
+        var second = Path.Combine(_root, "second.txt");
+        File.WriteAllText(first, "1");
+        File.WriteAllText(second, "2");
+
+        // the stored list is read back whatever form the setting holds it in, so the second
+        // registration adds to it instead of replacing it
+        instance.RegisterShortcut(new ShortcutData("First", first));
+        instance.RegisterShortcut(new ShortcutData("Second", second));
+
+        Assert.Equal(["First", "Second"], instance.Shortcuts().Select(static shortcut => shortcut.Name));
+        Assert.Equal(["First", "Second"],
+            new MinecraftInstance(Settings(), new AbsolutePath(_root)).Shortcuts()
+                .Select(static shortcut => shortcut.Name));
+    }
+
+    [Fact]
+    public void The_Custom_Environment_Reaches_The_Launch_Environment()
+    {
+        _global.StubSet("Env", """{"FROM_USER_LAYER":"global"}""");
+        var instance = CreateInstance();
+
+        // the user layer's map reaches the environment, and the instance's own map replaces it
+        Assert.Equal("global", instance.CreateEnvironment()["FROM_USER_LAYER"]);
+        instance.Settings.Set("Env", """{"FROM_INSTANCE":"local"}""");
+        var environment = instance.CreateEnvironment();
+        Assert.False(environment.ContainsKey("FROM_USER_LAYER"));
+        Assert.Equal("local", environment["FROM_INSTANCE"]);
+    }
+
+    [Fact]
     public void GameRoot_PrefersMinecraftDir_UsesDotMinecraftFallback()
     {
         var instance = CreateInstance();
