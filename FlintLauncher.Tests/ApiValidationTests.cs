@@ -10,6 +10,7 @@
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using FlintLauncher.Core.ModPlatform;
 using FlintLauncher.Core.Validation;
 using FlintLauncher.Web.Endpoints;
 using FlintLauncher.Web.Models;
@@ -197,7 +198,7 @@ public class ApiErrorServiceTests : IDisposable
         Assert.True(validation.Validate(new LaunchJoinServer("addr")).Succeeded);
         Assert.True(validation.Validate(new OfflineAccountRequest("n")).Succeeded);
         Assert.True(validation.Validate(new ModsUpdateRequest()).Succeeded);
-        Assert.True(validation.Validate(new ModInstallSelection("modrinth", "p")).Succeeded);
+        Assert.True(validation.Validate(new ModInstallSelection(ResourceProvider.Modrinth, "p")).Succeeded);
         Assert.True(validation.Validate(new CopyInstanceRequest("n")).Succeeded);
         Assert.True(validation.Validate(new WorldRenameRequest("n")).Succeeded);
         Assert.True(validation.Validate(new WorldCopyRequest("n")).Succeeded);
@@ -208,8 +209,8 @@ public class ApiErrorServiceTests : IDisposable
         Assert.True(validation.Validate(new ComponentPatchRequest("1.21.4")).Succeeded);
         Assert.True(validation.Validate(new ComponentInstallRequest("u")).Succeeded);
         Assert.True(validation.Validate(new ComponentMoveRequest(1)).Succeeded);
-        Assert.True(validation.Validate(new ExportRequest("modrinth")).Succeeded);
-        Assert.True(validation.Validate(new GlobalSettingsPutRequest("launcher",
+        Assert.True(validation.Validate(new ExportRequest(ExportFormat.Modrinth)).Succeeded);
+        Assert.True(validation.Validate(new GlobalSettingsPutRequest(SettingsGroup.Launcher,
             JsonDocument.Parse("{}").RootElement.Clone())).Succeeded);
         Assert.True(validation.Validate(new PasteRequest("paste body")).Succeeded);
         Assert.True(validation.Validate(new AtLauncherInstallRequest("n", "v")).Succeeded);

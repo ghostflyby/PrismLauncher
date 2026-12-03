@@ -1,66 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // SPDX-FileCopyrightText: 2026 FlintLauncher Contributors
 //
-// Tests: POST /instances/{id}/export request rules. format and format2 are ruled on
-// ExportRequest itself (docs/VALIDATION.md section 5.4): a failure is the section 5.3
-// invalid_request envelope keyed on the member, the accepted values keep their trimmed,
-// case-insensitive matching, and format2 rules on the modlist leg only. The instance
-// lookup stays an environment check in the handler.
+// Tests: POST /instances/{id}/export on the wire. format and format2 are enums the body
+// binds (docs/VALIDATION.md section 5.4): a value outside them is the section 5.3
+// invalid_request envelope keyed on the member, their names keep their trimmed,
+// case-insensitive matching, and an omitted format2 renders the html default. The binding
+// itself has its own host-free tests (WireEnumBindingTests); the instance lookup stays an
+// environment check in the handler.
 
 using System.Net;
 using System.Text.Json;
-using FlintLauncher.Core.Validation;
-using FlintLauncher.Web.Models;
-using FlintLauncher.Web.Services;
-using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace FlintLauncher.Tests;
-
-/// <summary>The record's rules, host-free (docs/VALIDATION.md section 8).</summary>
-public sealed class ExportRequestRuleTests : IDisposable
-{
-    private readonly ServiceProvider _provider;
-
-    public ExportRequestRuleTests()
-    {
-        var services = new ServiceCollection();
-        services.AddLogging();
-        services.AddApiValidation();
-        _provider = services.BuildServiceProvider();
-    }
-
-    public void Dispose() => _provider.Dispose();
-
-    private FlintValidation Validation => _provider.GetRequiredService<FlintValidation>();
-
-    [Fact]
-    public void An_Unknown_Format_Fails_On_The_Format_Member()
-    {
-        var failure = Assert.Single(Validation.Validate(new ExportRequest("curseforge")).Failures);
-        Assert.Equal("format", failure.Member);
-    }
-
-    [Fact]
-    public void An_Unknown_Format2_Fails_On_The_Format2_Member_On_The_Modlist_Leg()
-    {
-        var failure = Assert.Single(
-            Validation.Validate(new ExportRequest("modlist", Format2: "yaml")).Failures);
-        Assert.Equal("format2", failure.Member);
-    }
-
-    [Fact]
-    public void The_Accepted_Shapes_Pass()
-    {
-        // both keys keep their trimmed, case-insensitive matching; format2 is not ruled
-        // off the modlist leg and an unset one takes the html default
-        Assert.True(Validation.Validate(new ExportRequest("modrinth")).Succeeded);
-        Assert.True(Validation.Validate(new ExportRequest(" MODRINTH ")).Succeeded);
-        Assert.True(Validation.Validate(new ExportRequest("modlist")).Succeeded);
-        Assert.True(Validation.Validate(new ExportRequest("modlist", Format2: " CSV ")).Succeeded);
-        Assert.True(Validation.Validate(new ExportRequest("flame", Format2: "yaml")).Succeeded);
-    }
-}
 
 [Collection("LauncherJars")]
 public sealed class ExportApiEndpointsTests
@@ -126,14 +78,30 @@ public sealed class ExportApiEndpointsTests
     }
 
     [Fact]
-    public async Task Format2_Is_Not_Ruled_Off_The_Modlist_Leg()
+    public async Task An_Unknown_Format2_Is_Refused_Off_The_Modlist_Leg()
     {
+        // the enum binds on every leg: a rendering the leg would not read is still refused
+        // at the body, where it used to be ignored off the modlist leg
         await using var host = await FlintApiHost.StartAsync();
         var id = await CreateVanillaInstanceAsync(host, "Export Off Leg");
 
-        await AcceptedTaskAsync(await host.PostAsync(
+        var response = await host.PostAsync(
             $"/api/v1/instances/{Uri.EscapeDataString(id)}/export",
-            new { format = "flame", format2 = "yaml" }));
+            new { format = "flame", format2 = "yaml" });
+
+        await AssertInvalidRequestAsync(response, "format2");
+    }
+
+    [Fact]
+    public async Task A_Known_Format2_Is_Accepted_Off_The_Modlist_Leg()
+    {
+        // only the modlist leg reads the rendering: a valid one binds on any other leg too,
+        // and the request is accepted there
+        await using var host = await FlintApiHost.StartAsync();
+        var id = await CreateVanillaInstanceAsync(host, "Export Off Leg Valid");
+
+        await AcceptedTaskAsync(await host.PostAsync(
+            $"/api/v1/instances/{Uri.EscapeDataString(id)}/export", new { format = "flame", format2 = "html" }));
     }
 
     [Fact]

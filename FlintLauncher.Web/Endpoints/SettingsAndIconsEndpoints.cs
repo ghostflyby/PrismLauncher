@@ -34,10 +34,10 @@ public static class SettingsAndIconsEndpoints
     /// <summary>group -> ordered wire keys — the keys each C++ settings page owns. The
     /// VALUES live once, in the record defaults (FlintConfigKeys / the record property
     /// initializers); this table only fixes membership and order.</summary>
-    public static readonly IReadOnlyDictionary<string, IReadOnlyList<string>> Groups =
-        new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal)
+    public static readonly IReadOnlyDictionary<SettingsGroup, IReadOnlyList<string>> Groups =
+        new Dictionary<SettingsGroup, IReadOnlyList<string>>()
         {
-            ["launcher"] =
+            [SettingsGroup.Launcher] =
             [
                 "MenuBarInsteadOfToolBar",
                 "NumberOfConcurrentTasks",
@@ -62,7 +62,7 @@ public static class SettingsAndIconsEndpoints
                 "DownloadGameFilesDuringInstanceCreation",
                 "ShowModIncompat",
             ],
-            ["minecraft"] =
+            [SettingsGroup.Minecraft] =
             [
                 "MinMemAlloc",
                 "MaxMemAlloc",
@@ -92,7 +92,7 @@ public static class SettingsAndIconsEndpoints
                 "LowMemWarning",
                 "OnlineFixes",
             ],
-            ["java"] =
+            [SettingsGroup.Java] =
             [
                 // C++ default is the empty path: the automatic-java machinery fills it
                 "JavaPath",
@@ -107,7 +107,7 @@ public static class SettingsAndIconsEndpoints
                 "AutomaticJavaDownload",
                 "AutomaticJavaSwitch",
             ],
-            ["dirs"] =
+            [SettingsGroup.Dirs] =
             [
                 // LauncherPage folders (IconsDir/SkinsDir relative to the data dir, JavaDir
                 // under store root semantics since the store remount; InstanceDir itself is
@@ -120,13 +120,13 @@ public static class SettingsAndIconsEndpoints
                 "SkinsDir",
                 "JavaDir",
             ],
-            ["language"] =
+            [SettingsGroup.Language] =
             [
                 // LanguagePage
                 "Language",
                 "UseSystemLocale",
             ],
-            ["meta"] =
+            [SettingsGroup.Meta] =
             [
                 // custom mirrors: MetaURLOverride feeds the metadata index, ResourceURLOverride
                 // the AssetUpdateTask and LegacyFMLLibsURLOverride the LegacyFMLLibrariesTask
@@ -135,7 +135,7 @@ public static class SettingsAndIconsEndpoints
                 "ResourceURLOverride",
                 "LegacyFMLLibsURLOverride",
             ],
-            ["proxy"] =
+            [SettingsGroup.Proxy] =
             [
                 // ProxyPage: written values reach the client's handlers through NetConfigApplier;
                 // ProxyPass is a secret — same wire key, ISecretStore storage
@@ -145,7 +145,7 @@ public static class SettingsAndIconsEndpoints
                 "ProxyUser",
                 "ProxyPass",
             ],
-            ["api"] =
+            [SettingsGroup.Api] =
             [
                 "FlameKeyOverride",
                 "ModrinthToken",
@@ -156,7 +156,7 @@ public static class SettingsAndIconsEndpoints
                 "PastebinType",
                 "PastebinCustomAPIBase",
             ],
-            ["tools"] =
+            [SettingsGroup.Tools] =
             [
                 "JsonEditor",
                 "JProfilerPath",
@@ -185,7 +185,7 @@ public static class SettingsAndIconsEndpoints
                             : TypedValue(config.Get(key), FlintConfigKeys.Default(key));
                 }
 
-                groups[group] = values;
+                groups[group.WireName()] = values;
             }
 
             return Results.Ok(new SettingsGroupsResponse(groups));
@@ -204,7 +204,7 @@ public static class SettingsAndIconsEndpoints
                 if (!keys.Contains(prop.Name))
                 {
                     return ApiJson.Error("unknown_setting",
-                        $"key '{prop.Name}' is not part of group '{body.Group}'", 400);
+                        $"key '{prop.Name}' is not part of group '{body.Group.WireName()}'", 400);
                 }
             }
 
@@ -275,7 +275,7 @@ public static class SettingsAndIconsEndpoints
             // the dir-kind models re-pointed through the subscription already; this second,
             // idempotent pass is the one whose failure reaches the caller (a root that cannot
             // be created is a 500, not a log line)
-            if (body.Group == "dirs")
+            if (body.Group == SettingsGroup.Dirs)
             {
                 dirSettings.Apply();
             }

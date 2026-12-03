@@ -136,7 +136,9 @@ public static class SkinLibraryEndpoints
             }
 
             var account = accounts[index];
-            var variant = ParseVariant(request.Model) ?? (skin.Model == SkinModelKind.Slim ? "slim" : "classic");
+            // the account upload spelling of the model override, or of the stored variant
+            // when it is omitted
+            var variant = (request.Model ?? skin.Model) == SkinModelKind.Slim ? "slim" : "classic";
             var upload = SkinUpload.Make(account.AccessToken() ?? "", texture, variant, auth, http);
             try
             {
@@ -158,7 +160,7 @@ public static class SkinLibraryEndpoints
         skin.Url,
         skin.Path.ExistsFile());
 
-    /// <summary>The form/body model field: "classic"/"slim" (the account upload spelling);
+    /// <summary>The form's model field: "classic"/"slim" (the account upload spelling);
     /// omitted/empty = classic (the SkinManageDialog default).</summary>
     private static bool TryParseModel(string raw, out SkinModelKind kind,
         [NotNullWhen(false)] out IResult? error)
@@ -181,12 +183,4 @@ public static class SkinLibraryEndpoints
                 return false;
         }
     }
-
-    private static string? ParseVariant(string? raw) => raw?.Trim().ToLowerInvariant() switch
-    {
-        null or "" => null,
-        "classic" => "classic",
-        "slim" => "slim",
-        _ => null,
-    };
 }

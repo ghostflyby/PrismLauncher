@@ -5,7 +5,6 @@
 // drives the ReadyForLaunch gate through POST /tasks/{id}/proceed) and hands the tracked
 // task id back (202).
 
-using System.Diagnostics;
 using FlintLauncher.Core.Auth;
 using FlintLauncher.Core.Instances;
 using FlintLauncher.Core.Launch;
@@ -27,16 +26,6 @@ public static class LaunchEndpoints
             [FromServices] LaunchFactory factory,
             [FromServices] FlintTaskRegistry registry) =>
         {
-            // the DTO's mode rule guarantees the match below (the same case-insensitive
-            // set), so the parse carries no failure branch
-            var mode = request.Mode.ToLowerInvariant() switch
-            {
-                "normal" => LaunchMode.Normal,
-                "offline" => LaunchMode.Offline,
-                "demo" => LaunchMode.Demo,
-                _ => throw new UnreachableException($"'{request.Mode}' passed the mode rule but does not parse"),
-            };
-
             // direct join target (LaunchController.setTargetToJoin): bypasses the instance
             // JoinServerOnLaunch setting
             MinecraftTarget? targetToJoin = null;
@@ -95,7 +84,7 @@ public static class LaunchEndpoints
                 // diagnostics logger are the factory's injected globals (C++
                 // APPLICATION->settings()/logger), AutoProceed=false — the client drives the
                 // ReadyForLaunch gate through POST /tasks/{id}/proceed
-                var controller = factory.CreateController(instance, mode,
+                var controller = factory.CreateController(instance, request.Mode,
                     request.OfflineName ?? "", account, () => accounts, autoProceed: false,
                     targetToJoin);
 

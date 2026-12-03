@@ -36,11 +36,15 @@
 //  - QVariant ids become strings (null = null QVariant); the Flame write path parses them
 //    back to integers like the C++ toInt() calls.
 
+using System.Text.Json.Serialization;
+using FlintLauncher.Core.Json;
 using FlintLauncher.Core.Minecraft;
 
 namespace FlintLauncher.Core.ModPlatform;
 
-/// <summary>Port of ModPlatform::ResourceProvider.</summary>
+/// <summary>Port of ModPlatform::ResourceProvider. Serialized as JSON it is its camelCase
+/// name ("modrinth"/"flame"), never a number.</summary>
+[JsonConverter(typeof(CamelCaseEnumConverter<ResourceProvider>))]
 public enum ResourceProvider : byte
 {
     Modrinth = 0,

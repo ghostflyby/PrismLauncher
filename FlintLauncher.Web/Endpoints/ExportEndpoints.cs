@@ -39,10 +39,8 @@ public static class ExportEndpoints
             [FromServices] InstanceList instances, [FromServices] InstanceMutationLock instanceLock,
             [FromServices] ModrinthClient modrinth, [FromServices] HttpClient http, [FromServices] FlameClient flame, [FromServices] FlintTaskRegistry registry) =>
         {
-            // the format/format2 rules live on ExportRequest: invalid input is refused as
-            // invalid_request (member-keyed) before this handler runs
-            var format = request.Format.Trim().ToLowerInvariant();
-
+            // the format/format2 members are enums the body bound: a value outside their
+            // range was refused as invalid_request before this handler ran
             await instanceLock.WaitAsync();
             try
             {
@@ -60,34 +58,34 @@ public static class ExportEndpoints
                 // DirNameFromString strips characters that are invalid in paths (like the
                 // C++ export file-name suggestion)
                 var baseName = FileNaming.DirNameFromString($"{name}-{versionId}", instanceRoot);
-                var extension = format switch
+                var extension = request.Format switch
                 {
-                    "modrinth" => "mrpack",
-                    "flame" => "zip",
+                    ExportFormat.Modrinth => "mrpack",
+                    ExportFormat.Flame => "zip",
                     // the modlist leg appends "-mods" after the base name (the C++ dialog's
                     // default file suggestion)
                     _ => "",
                 };
-                AbsolutePath output = format == "modlist"
+                AbsolutePath output = request.Format == ExportFormat.Modlist
                     ? default
                     : instanceRoot / $"{baseName}.{extension}";
 
-                var kind = format switch
+                var kind = request.Format switch
                 {
-                    "modrinth" => "export-modrinth",
-                    "flame" => "export-flame",
+                    ExportFormat.Modrinth => "export-modrinth",
+                    ExportFormat.Flame => "export-flame",
                     _ => "export-modlist",
                 };
                 Func<CancellationToken, Task> export;
-                switch (format)
+                switch (request.Format)
                 {
-                    case "modrinth":
+                    case ExportFormat.Modrinth:
                     {
                         export = token => ModrinthPackExportTask.ExportAsync(name, versionId,
                             request.Summary ?? "", optionalFiles: true, instance, output, modrinth, http, token);
                         break;
                     }
-                    case "flame":
+                    case ExportFormat.Flame:
                     {
                         var options = new FlamePackExportTask.Options
                         {
@@ -105,11 +103,9 @@ public static class ExportEndpoints
                     }
                     default:
                     {
-                        // the parse cannot fail here: format2 is ruled on the record, and an
-                        // unset format2 takes the C++ dialog's html default
-                        ModListExportTask.TryParseFormat(request.Format2, out var modlistFormat,
-                            out var modlistExtension);
-                        output = instanceRoot / $"{baseName}-mods.{modlistExtension}";
+                        // an unset format2 takes the C++ dialog's html default
+                        var modlistFormat = (request.Format2 ?? ModListRendering.Html).ToModListFormat();
+                        output = instanceRoot / $"{baseName}-mods.{ModListExportTask.ExtensionOf(modlistFormat)}";
                         var modlistOutput = output;
                         export = token => ModListExportTask.ExportAsync(instance, modlistOutput,
                             modlistFormat, OptionalData.Version | OptionalData.FileName, token);

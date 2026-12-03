@@ -222,8 +222,8 @@ public class SkinLibraryApiTests : IAsyncDisposable
         Assert.Equal(["profileId"], blankProfileError.GetProperty("errors")
             .EnumerateObject().Select(static key => key.Name).ToArray());
 
-        // an unknown model override fails the body rule instead of silently wearing the
-        // stored variant
+        // an unknown model override is a binding failure on the member instead of silently
+        // wearing the stored variant
         var unknownModel = await httpClient.PostAsJsonAsync("/api/v1/skins/Real/apply",
             new { profileId = "no-such-profile", model = "wide" });
         Assert.Equal(HttpStatusCode.BadRequest, unknownModel.StatusCode);
@@ -250,8 +250,8 @@ public class SkinLibraryApiTests : IAsyncDisposable
 }
 
 /// <summary>The apply request record's rules without a host (docs/VALIDATION.md section
-/// 8): the profileId is never blank, and the model override is the classic/slim pair
-/// matched trimmed and case-insensitively (empty counts as unset).</summary>
+/// 8): the profileId is never blank. The model override is an enum the body binds
+/// (WireEnumBindingTests).</summary>
 public sealed class SkinApplyRequestRulesTests : IDisposable
 {
     private readonly ServiceProvider _provider;
@@ -278,19 +278,5 @@ public sealed class SkinApplyRequestRulesTests : IDisposable
             Assert.False(blank.Succeeded);
             Assert.Equal(["profileId"], blank.Failures.Select(static failure => failure.Member));
         }
-    }
-
-    [Fact]
-    public void The_Model_Override_Is_The_Classic_Slim_Pair()
-    {
-        // empty counts as unset; matching is trimmed and case-insensitive
-        Assert.True(Validation.Validate(new SkinApplyRequest("p")).Succeeded);
-        Assert.True(Validation.Validate(new SkinApplyRequest("p", "")).Succeeded);
-        Assert.True(Validation.Validate(new SkinApplyRequest("p", " SLIM ")).Succeeded);
-        Assert.True(Validation.Validate(new SkinApplyRequest("p", "Classic")).Succeeded);
-
-        var unknown = Validation.Validate(new SkinApplyRequest("p", "wide"));
-        Assert.False(unknown.Succeeded);
-        Assert.Equal(["model"], unknown.Failures.Select(static failure => failure.Member));
     }
 }

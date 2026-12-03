@@ -12,10 +12,14 @@
 // lives on FlintLauncher.Core.Auth.MinecraftAccount.FillSession.
 
 using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
+using FlintLauncher.Core.Json;
 
 namespace FlintLauncher.Core.Instances;
 
-/// <summary>Port of LaunchMode.</summary>
+/// <summary>Port of LaunchMode. Serialized as JSON it is its camelCase name
+/// ("normal"/"offline"/"demo"), never a number.</summary>
+[JsonConverter(typeof(CamelCaseEnumConverter<LaunchMode>))]
 public enum LaunchMode
 {
     Normal,

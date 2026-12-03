@@ -26,11 +26,16 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using FlintLauncher.Core.IO;
+using FlintLauncher.Core.Json;
 using TruePath;
 using TruePath.SystemIo;
 
 namespace FlintLauncher.Core.Skins;
 
+/// <summary>The skin model variants. Serialized as JSON a variant is its camelCase name
+/// ("classic"/"slim"), never a number; the skin index and the library's view carry the
+/// Mojang spelling "CLASSIC"/"SLIM" in string members of their own.</summary>
+[JsonConverter(typeof(CamelCaseEnumConverter<SkinModelKind>))]
 public enum SkinModelKind
 {
     Classic,
