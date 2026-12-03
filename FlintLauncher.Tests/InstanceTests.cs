@@ -153,6 +153,10 @@ public class InstanceTests : IDisposable
         Assert.Equal(["First", "Second"],
             new MinecraftInstance(Settings(), new AbsolutePath(_root)).Shortcuts()
                 .Select(static shortcut => shortcut.Name));
+
+        // the list handed out is a copy: the stored list is not mutated through it
+        instance.Shortcuts().Clear();
+        Assert.Equal(2, instance.Shortcuts().Count);
     }
 
     [Fact]

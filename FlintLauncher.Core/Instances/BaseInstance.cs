@@ -397,9 +397,10 @@ public abstract class BaseInstance : INotifyPropertyChanged
     }
 
     /// <summary>The stored shortcuts, whichever form the setting holds them in — the typed
-    /// list, or its JSON text. An entry whose file path does not exist is dropped.</summary>
+    /// list, or its JSON text — as a copy: the stored list is the store's to mutate. An
+    /// entry whose file path does not exist is dropped when the list is read from JSON.</summary>
     public List<ShortcutData> Shortcuts() =>
-        ShortcutListJsonConverter.FromObject(InstanceSettings.Get("shortcuts")) ?? [];
+        ShortcutListJsonConverter.FromObject(InstanceSettings.Get("shortcuts")) is { } stored ? [.. stored] : [];
 
     public void SetShortcuts(IReadOnlyList<ShortcutData> shortcuts)
     {

@@ -2,9 +2,9 @@
 // SPDX-FileCopyrightText: 2026 FlintLauncher Contributors
 //
 // The settings-layer dynamic-JSON text helpers (the tail of the former JsonUtils, relocated
-// next to their only consumers): the INI-era settings values that carry arbitrary JSON
-// strings — the custom environment QVariantMap (MinecraftInstance's "Env") and the
-// linked-instances string list. These are dynamic shapes BY DESIGN (arbitrary user JSON in
+// next to their consumers): the INI-era settings values that carry arbitrary JSON strings —
+// the linked-instances string list (the custom environment map is read through
+// EnvMapJsonConverter instead). These are dynamic shapes BY DESIGN (arbitrary user JSON in
 // a settings string, not a fixed schema), which is why they are the documented typed-
 // migration keep in docs/JSON-MIGRATION.md §4 rather than records.
 
