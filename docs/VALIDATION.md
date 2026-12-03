@@ -304,10 +304,12 @@ after the response records are audited for non-nullable members that can be `nul
   kind its key stores (`InstanceKeyEntry.StoredKind`). A number is a 32-bit integer when the
   declared kind is `int`; one outside that range is refused like a string would be. A
   JSON-shaped key declares its shape on its entry (`JsonShape`: `Env` on both layers, the
-  release-type, loader, shortcut and linked-instance lists): it takes the native JSON shape
-  or the legacy JSON-text string of the same shape, handed on as the JSON text the stored
-  converters read; JSON `null` and a blank string reset the member, and anything else — junk
-  text included — is refused. The settings views emit the JSON of such a key.
+  instance's loader, shortcut and linked-instance lists), and the shape rules every element:
+  `Env` is an object of strings, the lists arrays of strings, `shortcuts` an array of
+  `name`/`filePath`/`target` objects. The value arrives as the native JSON or as the legacy
+  JSON-text string and is handed on as the JSON text the stored converters read, so no
+  element is dropped on the way in; JSON `null` and a blank string reset the member, and
+  anything else is refused. The settings views emit the native JSON of such a key.
 - A settings body commits as one store write (`SettingsObject.SetMany`): a refused value
   lands none of its keys, the time trio included, and one write may move both sides of a
   pair. A value equal to the setting's effective value is not an override and is not
