@@ -1,7 +1,7 @@
 # State 聚类设计（架构革新 · state）
 
 状态：**决议已定**（2026-10-02）。
-修订：2026-12-04 [LAYERING.md](LAYERING.md)：playtime is syncable data. launcher-state.json no longer carries playtime: the launcher-wide total moves to `<data-root>/playtime.json`, and the one-shot flag that guards it travels with it. The S5 list "C9 伪配置" loses TotalPlayTime and TotalPlayTimeMigrated; the §2 draft is updated to match. S5's registration in FlintJsonContext is superseded: the store types move to a serializer context of their own.
+修订：2026-12-04 [LAYERING.md](LAYERING.md)：the per-instance playtime becomes syncable data in a file of its own (`playtime.json`), which goes through the `stateVersion` evolution of §2. The launcher-wide total is syncable data too, so it does not belong in a machine-local file, but where it lives is not designed yet (its section 9); the §2 draft keeps it for now. The registration in FlintJsonContext that §0 states is superseded: the store types move to a serializer context of their own.
 事实输入：[FILE-LAYOUT-ANALYSIS.md](FILE-LAYOUT-ANALYSIS.md)（§1 现状清单、§3 XDG 映射）+ 2026-10-02 讨论；承接 config 决议的收容对象（CONFIG.md C8 hidden、C9 伪配置、C4 过渡参照）。
 
 ---
@@ -32,11 +32,13 @@
 public sealed record LauncherState          // stateVersion = 1 起
 {
     public required int StateVersion { get; init; }
+    public PlaytimeState Playtime { get; init; } = new();          // ← TotalPlayTime / TotalPlayTimeMigrated
     public bool UserAskedAboutAutomaticJavaDownload { get; init; }
     public string LastOfflinePlayerName { get; init; } = "";
     public JavaDetectState Java { get; init; } = new();            // ← Java 探测缓存（map 化）
     public UiState Ui { get; init; } = new();                      // ← instgroups 的 hidden / ungrouped.hidden（C8）
 }
+public sealed record PlaytimeState { public long Total { get; init; } public bool Migrated { get; init; } }
 public sealed record JavaDetectState
 {
     public Dictionary<string, JavaDetectEntry> Detections { get; init; } = new();  // key = java 可执行路径
@@ -45,7 +47,7 @@ public sealed record JavaDetectEntry(string Signature, JdkFind.JavaExecutable Ex
 public sealed record UiState { public IReadOnlyList<string> HiddenGroups { get; init; } = []; public bool UngroupedHidden { get; init; } }
 ```
 
-读取方改造点（统一批次）：`InstanceList.MigrateTotalPlayTime`（the total lands in `<data-root>/playtime.json`, [LAYERING.md](LAYERING.md)）、`LaunchController` 离线名、JavaUtils 探测缓存、`InstanceList` 折叠态读写、settings 层相关键摘除。
+读取方改造点（统一批次）：`InstanceList.MigrateTotalPlayTime`（PlaytimeSettings 钩子改状态文件）、`LaunchController` 离线名、JavaUtils 探测缓存、`InstanceList` 折叠态读写、settings 层相关键摘除。
 
 ## 3. 目标布局
 

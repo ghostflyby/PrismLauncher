@@ -1,7 +1,7 @@
 # Data 聚类设计（架构革新 · data）
 
 状态：**决议已定**（2026-10-02）。
-修订：2026-10-02 CACHE.md E2 将 java/ 改判 store（D9/§2 已同步）；§2 补 secrets.json（CONFIG.md C4 过渡位）。2026-12-04 [LAYERING.md](LAYERING.md) revises D4 and §2: `instance.json` is the data descriptor (identity, type, managed pack, linked instances, export); instance config lives in `settings.json` (roamable) and `.local/settings.json` (non-roaming); `instance-state.json` is replaced by the syncable `playtime.json`; the uuid is syncable data. §2 is updated to match. `accounts.json` and `secrets.json` are the secret class — neither roamable nor non-roaming data. D4's registration in `FlintJsonContext` is superseded: the store types move to a serializer context of their own. The groups file name is settled as `groups.json`, so the §3 point about it closes for the name. The game directory of §2: Flint creates `minecraft/` and accepts `.minecraft/` where an import left it.
+修订：2026-10-02 CACHE.md E2 将 java/ 改判 store（D9/§2 已同步）；§2 补 secrets.json（CONFIG.md C4 过渡位）。2026-12-04 [LAYERING.md](LAYERING.md) revises the instance file split of section 0 and §2: `instance.json` is the data descriptor (identity, type, managed pack, linked instances, export); instance config lives in `settings.json` (roamable) and `.local/settings.json` (non-roaming); `instance-state.json` is replaced by the syncable `playtime.json`; the uuid is syncable data. §2 is updated to match. `accounts.json` and `secrets.json` are the secret class — neither roamable nor non-roaming data. The registration in `FlintJsonContext` that the same decision states is superseded: the store types move to a serializer context of their own. The groups file name is settled as `groups.json`, so the §3 point about it closes for the name. The game directory of §2 is `minecraft/`: an instance takes that name when it enters Flint's layout, and the `.minecraft/` the instance file split names is superseded.
 事实输入：[FILE-LAYOUT-ANALYSIS.md](FILE-LAYOUT-ANALYSIS.md) + 2026-10-02 data 聚类审计（端点硬编码、死代码、寻址地基盘点）。
 
 ---
@@ -34,7 +34,6 @@
 
 ```
 <data-root>/
-├── playtime.json                   # LAYERING.md: launcher-wide playtime total (syncable data)
 ├── .local/
 │   └── flint.json                  # LAYERING.md: non-roaming launcher config
 ├── accounts.json (0600)            # D7：不动
@@ -48,7 +47,7 @@
     │   ├── playtime.json           # LAYERING.md: lastLaunchTime / lastTimePlayed / totalTimePlayed (syncable data)
     │   ├── .local/                 # LAYERING.md: settings.json (non-roaming config), natives/
     │   ├── mmc-pack.json + patches/  # 不动
-    │   └── minecraft/              # LAYERING.md: owned by the game; `.minecraft/` where an import left it
+    │   └── minecraft/              # LAYERING.md: owned by the game — the only name
     └── .tmp/                       # staging，保留
 ```
 
