@@ -13,7 +13,7 @@
 - **凡是有固定结构化格式且我们要消费的，都使用数据类型和序列化**。游戏和加载器本身不容忍奇怪格式——"启发式读取"不是豁免。
 - **不透明子区域建模成字典**（动态键 → `Dictionary<string, T>`；真正的多态片段 → `JsonElement` + mapper）。
 - 测试有没有断言 **不是判据**。钉住内部行为的断言随迁移更新为新契约。
-- **What the launcher persists is typed JSON**: a source-generated type info from a serializer context of the store types' own, written indented, without comments — [reform/LAYERING.md](reform/LAYERING.md), section 6.
+- **What the launcher persists as a store is typed JSON**: a source-generated type info, and for the store files of [reform/LAYERING.md](reform/LAYERING.md) section 6 a serializer context of the store types' own that writes indented, without comments. The download ledger keeps its compact, byte-compatible form.
 
 ## 2. 源生成器事实（已验证，勿再踩）
 

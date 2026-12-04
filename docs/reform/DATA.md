@@ -1,7 +1,7 @@
 # Data 聚类设计（架构革新 · data）
 
 状态：**决议已定**（2026-10-02）。
-修订：2026-10-02 CACHE.md E2 将 java/ 改判 store（D9/§2 已同步）；§2 补 secrets.json（CONFIG.md C4 过渡位）。2026-12-04 [LAYERING.md](LAYERING.md) revises D4 and §2: `instance.json` is the data descriptor (identity, type, managed pack, linked instances, export); instance config lives in `settings.json` (roamable) and `.local/settings.json` (non-roaming); `instance-state.json` is replaced by the syncable `playtime.json`; the uuid is syncable data. §2 is updated to match. `accounts.json` and `secrets.json` are the secret class — neither roamable nor non-roaming data.
+修订：2026-10-02 CACHE.md E2 将 java/ 改判 store（D9/§2 已同步）；§2 补 secrets.json（CONFIG.md C4 过渡位）。2026-12-04 [LAYERING.md](LAYERING.md) revises D4 and §2: `instance.json` is the data descriptor (identity, type, managed pack, linked instances, export); instance config lives in `settings.json` (roamable) and `.local/settings.json` (non-roaming); `instance-state.json` is replaced by the syncable `playtime.json`; the uuid is syncable data. §2 is updated to match. `accounts.json` and `secrets.json` are the secret class — neither roamable nor non-roaming data. D4's registration in `FlintJsonContext` is superseded: the store types move to a serializer context of their own. The groups file name is settled as `groups.json`, so the §3 point about it closes for the name. The game directory of §2: Flint creates `minecraft/` and accepts `.minecraft/` where an import left it.
 事实输入：[FILE-LAYOUT-ANALYSIS.md](FILE-LAYOUT-ANALYSIS.md) + 2026-10-02 data 聚类审计（端点硬编码、死代码、寻址地基盘点）。
 
 ---
@@ -48,12 +48,12 @@
     │   ├── playtime.json           # LAYERING.md: lastLaunchTime / lastTimePlayed / totalTimePlayed (syncable data)
     │   ├── .local/                 # LAYERING.md: settings.json (non-roaming config), natives/
     │   ├── mmc-pack.json + patches/  # 不动
-    │   └── .minecraft/             # 游戏自理
+    │   └── minecraft/              # LAYERING.md: owned by the game; `.minecraft/` where an import left it
     └── .tmp/                       # staging，保留
 ```
 
 ## 3. 开放点（归统一迁移批次）
 
 - instance.cfg ↔ settings.json 双轨判定标记（CONFIG.md 开放点，与 C5 导入器合流）。
-- groups 独立文件的命名与 `GroupFilePath` override 去留（C8 残留）。
+- ~~groups 独立文件的命名~~ `groups.json`（[LAYERING.md](LAYERING.md)）与 `GroupFilePath` override 去留（C8 残留）。
 - inode 索引的重建时机细节（仅 LoadList vs 目录事件）——首版随 LoadList，够用。

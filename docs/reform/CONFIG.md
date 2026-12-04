@@ -2,7 +2,7 @@
 
 状态：**决议已定**（2026-10-02）。实施细节（record 全集、层栈 API、导入器规格）随统一迁移批次出。
 事实输入：[FILE-LAYOUT-ANALYSIS.md](FILE-LAYOUT-ANALYSIS.md)（§1 现状清单、§5 Model 审计）+ 2026-10-02 两轮讨论。
-修订：2026-12-04 [LAYERING.md](LAYERING.md) supersedes the layer stack and the format direction of this document. The "机/同" column of §1 stops being an annotation and decides the store: a config type is stored by its level and its roamability, and non-roaming config sits with the data under `<data-root>/.local/`, not in the config root. Every store file is a raw layer (explicit values only), which replaces the resolved-shape `flint.json` of §2. C1–C5 and C8–C10 stand; the record domains of C6 and the fold of C7 are restated there, and its section 3 settles the record set of the first §3 point. In §1C the uuid and playtime row is superseded, and the "配置" row splits: name, notes, iconKey, shortcuts and the managed pack and export families are instance data (`instance.json`); the join, account, latest-version and data-pack keys are instance config (`settings.json`). The dual-track point of §3 now reads `instance.cfg` ↔ `settings.json`. The format of C5 is completed there, section 6: a serializer context of the store types' own that writes indented, and no JSONC.
+修订：2026-12-04 [LAYERING.md](LAYERING.md) supersedes the layer stack and the format direction of this document. The "机/同" column of §1 stops being an annotation and decides the store: a config type is stored by its level and its roamability, and non-roaming config sits with the data under `<data-root>/.local/`, not in the config root. Every store file is a raw layer (explicit values only), which replaces the resolved-shape `flint.json` of §2. C1–C5, C8 and C10 stand, and C9 stands except for `TotalPlayTime` and `TotalPlayTimeMigrated`, which are syncable data together with the total they guard; the record domains of C6 and the fold of C7 are restated there, and its section 3 settles the record set of the first §3 point and the marker of the second. In §1C the uuid and playtime row is superseded, and the "配置" row splits: name, notes, iconKey, shortcuts, linkedInstances and the managed pack and export families are instance data (`instance.json`); AutomaticJava, CountGameTime, Profiler, the join, account and latest-version keys and GlobalDataPacksEnabled are instance config (`settings.json`); GlobalDataPacksPath is instance config in `.local/settings.json`. The dual-track point of §3 now reads `instance.cfg` ↔ `settings.json`. The format of C5 is completed there, section 6: a serializer context of the store types' own that writes indented, and no JSONC.
 
 ---
 
@@ -58,7 +58,7 @@
 | 杂项 | CloseAfterLaunch, QuitAfterGameStop, OnlineFixes | — | ✓ | ✓ | 同步 |
 | 环境 | Env（JSON 对象） | — | ✓ | ✓ | 本机 |
 | Mods | ModMetadataDisabled, ModDependenciesDisabled, SkipModpackUpdatePrompt, ShowModIncompat, DownloadGameFilesDuringInstanceCreation, ModUpdateReleaseTypes | — | ✓ | ✓（ModDownloadLoaders 门） | 同步 |
-| 状态 | TotalPlayTime, TotalPlayTimeMigrated, LastHostname, LastOfflinePlayerName | — | — | — | **state**（C9，非配置） |
+| 状态 | TotalPlayTime, TotalPlayTimeMigrated, LastHostname, LastOfflinePlayerName | — | — | — | **state**（C9，非配置）。~~TotalPlayTime, TotalPlayTimeMigrated~~ → superseded by [LAYERING.md](LAYERING.md): syncable data at `<data-root>/playtime.json`, flag included |
 
 ### B. instgroups.json（C8 拆分）
 
@@ -93,6 +93,6 @@ java（OverrideJavaLocation：JavaPath/JvmArgs/IgnoreJavaCompatibility）、wind
 ## 3. 开放点（随统一迁移批次定）
 
 - record 全集定稿与 `/settings` API 分组映射（现十组 → record 域）。
-- instance.cfg ↔ instance.json 双轨过渡：读 Prism 实例恒读 cfg（兼容承诺），Flint 自建/自写实例落 json 的切换时机与判定标记。
-- instgroups 拆分后的文件命名与 GroupFilePath override 去留。
+- instance.cfg ↔ ~~instance.json~~ settings.json 双轨过渡：读 Prism 实例恒读 cfg（兼容承诺），Flint 自建/自写实例落 json 的切换时机与~~判定标记~~ → the marker is a format version in the descriptor ([LAYERING.md](LAYERING.md), section 8)。
+- instgroups 拆分后的文件命名与 GroupFilePath override 去留。The file name is settled as `groups.json` ([LAYERING.md](LAYERING.md)); the override stays open.
 - ~~state 伪配置的具体收容文件~~ → 已决：`launcher-state.json` 单文件收容（含 hidden 折叠态、java 探测缓存 map 化），见 [STATE.md](STATE.md) S4/S5。

@@ -1,7 +1,9 @@
 # Layering and roaming (architecture reform · layering)
 
-Status: **decided** (2026-12-04). None of it is implemented: the code still writes the
-pre-layering layout described in section 2.
+Status: **decided** (2026-12-04). The layout of section 6 is not implemented: the code still
+writes the pre-layering layout described in section 2. Three decisions hold in the code
+already — `groups.json` in the config root, the secret class, and a write side that ignores
+the Prism and MultiMC layouts.
 Inputs: the decisions of [CONFIG.md](CONFIG.md), [DATA.md](DATA.md) and [STATE.md](STATE.md),
 and an audit of the config and instance stores (`FlintLauncher.Core/Config`,
 `FlintLauncher.Core/Instances`).
@@ -16,19 +18,19 @@ carries a revision note; their original decision text stays where it is.
 
 | Decision | Content |
 |---|---|
-| **Levels are the classification** | Config is classified by level only: launcher config and instance config. "Interface" versus "launch" is not a classification — interface preferences are one config type at the launcher level. A classification is logical: it owns several config types and several stores. |
+| **Levels are the classification** | Config is classified by level only: launcher config and instance config. "Interface" versus "launch" is not a classification — interface preferences are one config type at the launcher level. A classification is logical: each one owns several config types and several stores. |
 | **Types span levels** | A config type is a record family with a fixed key set. An overridable type exists at both levels, and the launcher value is the default of the instance value. The other types belong to one level. Section 3 lists every type. |
-| **Roamable means usable on another machine** | A config type is roamable when its value holds on a machine other than the one that wrote it. It is a property of the type: there is no middle state such as "roamable with a machine override", and no key of a type is classified on its own. |
+| **Roamable means usable on another machine** | A config type is roamable when its value holds on a machine other than the one that wrote it. It is a property of the type: there is no middle state such as "roamable with a machine override", and no key of a type is classified on its own. Syncable names the same property, said of a datum instead of a config type. |
 | **The override family is the unit of placement** | A family — the keys one instance gate covers, such as memory or java location — lands in one store, at both levels. Resetting a family stays a single commit of one file. Two boolean preferences that are portable by themselves ride with their families: `LowMemWarning` (memory) and `IgnoreJavaCompatibility` (java location). |
 | **The store follows level and roamability** | See the table below. One file per cell; types are its top-level sections. A type gets a file of its own when it needs one. |
-| **Non-roaming config sits with the data** | The config root is the roamable set and nothing else. Every non-roaming file the launcher writes sits under a `.local/` directory: `<data-root>/.local/` at the launcher level, `<instance>/.local/` at the instance level. |
+| **Non-roaming config sits with the data** | The config root is the roamable set and nothing else. Every non-roaming config file the launcher writes sits under a `.local/` directory: `<data-root>/.local/` at the launcher level, `<instance>/.local/` at the instance level. |
 | **Resolution** | Per key: instance value, else launcher value, else default. There is no layer between the two levels. |
 | **Raw layers** | Every store file carries the values that were set explicitly and nothing else. Defaults live in the record initializers only. |
-| **Structured stores are typed JSON** | JSON through a source-generated type info of a record. The store types have a serializer context of their own, and it writes indented. The files carry no comments: JSONC is not adopted. Section 6. |
+| **Structured stores are typed JSON** | JSON through a source-generated type info of a record. The record types of the stores in section 6 have a serializer context of their own, and it writes indented. The files carry no comments: JSONC is not adopted. Section 6. |
 | **Memory, JVM arguments and commands are non-roaming** | The "machine" column of the CONFIG.md matrix was right for them; section 3 gives the reasons. |
 | **`groups.json` is config** | Launcher config, roamable, in the config root next to `flint.json`. C8 is unchanged. |
 | **Config, data and state are told apart by what losing them costs** | Section 4. Applied to the instance directory: `instance.json` is a data descriptor, the config moves to the settings files. |
-| **Data splits by roamability too** | Section 5, with its two limits: the game owns the layout of `.minecraft/`, and for data "usable elsewhere" is not enough. |
+| **Data splits by roamability too** | Section 5, with its two limits: the game owns the layout of its directory, and for data "usable elsewhere" is not enough. |
 | **Secrets are a third class** | They take part in neither side. |
 | **The uuid is syncable** | An instance replicated on two machines keeps its uuid. |
 | **Playtime is syncable data** | At both levels, in files of their own. |
@@ -42,11 +44,15 @@ carries a revision note; their original decision text stays where it is.
 | instance | `<instance>/settings.json` | `<instance>/.local/settings.json` |
 
 Why `.local/` is a directory and not a file at the data root: directory watching is recursive
-(`DirectoryWatch.cs:168`), so a file at the data root would put the whole instance tree under
-a watcher. An instance root is watched already; its `.local/` costs nothing.
+(`DirectoryWatch.cs:168`), and a file is watched through its directory. The data root holds
+the icons, the skins and the instances, and on the platform defaults other roots sit inside it
+as well (`FlintPaths.cs`) — on macOS `config/`, `store/` and `state/` — so a file at its top
+level would put all of that under a watcher. The instance tree is watched already: discovery
+registers the `instances` directory recursively (`InstanceList.cs:836`), so an instance's
+`.local/` costs nothing.
 
 Why raw layers: today `flint.json` stores the resolved shape, every member written even at
-its default (`FlintConfigStore.cs:113`). An unset member is then unobservable, and a default
+its default (`FlintConfigStore.cs:117`). An unset member is then unobservable, and a default
 that depends on the machine — `MaxMemAlloc` by RAM, `DownloadsDir` by the home directory —
 travels as if it were a choice.
 
@@ -65,18 +71,24 @@ travels as if it were a choice.
 - `instance.json` holds data, config and remembered dialog input together: `Identity`,
   `Launch`, `Managed`, `Export`, `Misc` (`InstanceConfigFile.cs:41`). `Profiler` is config and
   sits in the export record (`InstanceConfigFile.cs:175`).
-- The launcher owns more files in an instance root than the config: `natives/`, extracted at
-  every launch (`ExtractNatives.cs:61`), and the instance-local `libraries/`
-  (`MinecraftInstance.cs:335`). `ModsCacheLocation` names a `mods.cache`
-  (`MinecraftInstance.cs:298`) that nothing reads or writes; it is not part of the layout.
+- The launcher owns more files in an instance root than the config: `natives/`, extracted
+  before every launch (`ExtractNatives.cs:42`) and deleted after it (`ExtractNatives.cs:61`),
+  and the instance-local `libraries/` (`MinecraftInstance.cs:335`). `ModsCacheLocation` names
+  a `mods.cache` (`MinecraftInstance.cs:298`) that nothing reads or writes; it is not part of
+  the layout.
 - Every `JsonSerializer` call site passes a source-generated type info: no store writes INI
-  or an untyped document. Each file format Flint writes already has a context of its own in
-  Core, and those write indented: `accounts.json` (`AccountWire.cs:147`), the skins index
+  or an untyped document. Most file formats Flint writes have a context of their own in Core,
+  and these write indented: `accounts.json` (`AccountWire.cs:147`), the skins index
   (`SkinModel.cs:64`), `mmc-pack.json` (`PackProfile.cs:1201`) and the patches
-  (`VersionFormatJson.cs:504`). The stores registered in `FlintJsonContext` do not — it is
-  the wire context and writes compact (`WriteIndented = false`, `FlintJsonContext.cs:22`) —
-  and `groups.json` has a context of its own that kept the compact default
-  (`InstanceGroupModel.cs:92`).
+  (`VersionFormatJson.cs:504`). Two do not: the download ledger `metacache.json`, kept
+  compact in a context of its own (`HttpMetaCache.cs:82`), and the stores registered in
+  `FlintJsonContext` — it is the wire context and writes compact
+  (`WriteIndented = false`, `FlintJsonContext.cs:22`). `groups.json` has a context of its own
+  that kept the compact default (`InstanceGroupModel.cs:92`).
+- The game directory has two names. Flint creates `minecraft/` and resolves that name unless
+  only `.minecraft/` exists (`MinecraftInstance.cs:316`), the layout of an instance imported
+  from Prism or MultiMC. One installer writes into `.minecraft/` as well
+  (`FtbPackInstallTask.cs:304`).
 - An instance copy copies the whole directory, then rewrites name, icon and uuid
   (`InstanceCopyTask.cs:85`).
 - The imports already take the write path for config. The INI projection is pruned against
@@ -90,8 +102,9 @@ travels as if it were a choice.
 ## 3. Key placement
 
 "Both" marks an overridable type: the launcher value is the default, the instance value the
-override. "Launcher only" and "instance only" mark a type of one level. The section names are
-not normative; the placement is.
+override. "Launcher only" and "instance only" mark a type of one level. The rows a type has
+in the launcher and in the instance table together are its key set; the Levels column says at
+which level a key exists. The section names are not normative; the placement is.
 
 ### Launcher config, roamable — `flint.json`
 
@@ -132,8 +145,9 @@ although the launcher `java` group of the wire exposes it today.
 Three of these are the ones that look like intent and are not:
 
 - **Memory.** The maximum allocation is bound by the physical RAM and its default is derived
-  from it (`FlintConfigFile.cs:276`). The launch pipeline guards it: an allocation above
-  70 % of the available RAM warns or asks for confirmation (`EnsureAvailableMemory.cs:61`).
+  from it (`FlintConfigFile.cs:276`). The launch pipeline guards it: when 70 % of the larger
+  of the minimum and the maximum allocation exceeds the available RAM, it warns or asks for
+  confirmation (`EnsureAvailableMemory.cs:61`).
 - **JVM arguments.** The pre-launch check catches manual memory options and `-version:` only
   (`JavaCommon.cs:50`). Any other argument reaches the JVM, and one the JVM does not know is
   a launch failure.
@@ -147,7 +161,7 @@ instance roams.
 | Type | Keys |
 |---|---|
 | window, console, launcher lifecycle, legacy fixes | the keys listed for `flint.json` |
-| game time | `ShowGameTime`, `RecordGameTime`, `CountGameTime` |
+| game time | `ShowGameTime`, `RecordGameTime`; `CountGameTime`, which belongs to no gate family |
 | java automation | `AutomaticJava` |
 | join target | `JoinServerOnLaunch`, `JoinServerOnLaunchAddress`, `JoinWorldOnLaunch` |
 | account binding | `UseAccountForInstance`, `InstanceAccountId` |
@@ -209,15 +223,15 @@ and `.local/settings.json` say how it is launched and shown.
 |---|---|---|---|
 | data root | `playtime.json`, `icons/`, `skins/` | `.local/`, `instances/.tmp/` | `accounts.json`, `secrets.json` |
 | instance root, owned by the launcher | `instance.json`, `settings.json`, `playtime.json`, `mmc-pack.json`, `patches/`, `jarmods/`, `libraries/` | `.local/` (`settings.json`, `natives/`) | — |
-| `.minecraft/`, owned by the game | saves, mods, `config`, resource packs, `servers.dat`, `options.txt`, screenshots | `logs/`, `crash-reports/` and the caches the game and the mods write | — |
-| store root | — (`assets/` and `libraries/` are portable, large and rebuilt, so not worth roaming) | `java/`, bound to the operating system and the architecture | — |
+| the game directory, owned by the game | everything it writes except the non-roaming column; saves, mods, `config`, resource packs, `servers.dat`, `options.txt` and screenshots are examples | `logs/`, `crash-reports/` and the caches the game and the mods write | — |
+| store root | — | all of it: `java/` because it is bound to the operating system and the architecture, `assets/` and `libraries/` by choice — portable, but large and rebuilt | — |
 | cache root, state root | — | everything | — |
 
 Two limits on this split:
 
-- **The game owns the layout of `.minecraft/`.** A save has to sit in `.minecraft/saves`.
-  That part of the split is an exclusion list, not a directory. Only the files the launcher
-  owns are separated physically.
+- **The game owns the layout of its directory.** A save has to sit in `saves/` under it, and
+  the directory is `minecraft/` or `.minecraft/` (section 2). That part of the split is an
+  exclusion list, not a directory. Only the files the launcher owns are separated physically.
 - **For data, "usable elsewhere" is not enough. Replication has to be safe as well.** Three
   things make it different from copying a preference:
   - *Identity.* The uuid is the handle `groups.json` and `linkedInstances` name an instance
@@ -238,14 +252,17 @@ Playtime, at the two levels:
 - The launcher-wide total leaves `launcher-state.json` — the state root is machine-local — for
   `<data-root>/playtime.json`. It accumulates at `BaseInstance.cs:311`; Prism keeps it in a
   file of its own for the same reason (`Application.cpp:943`).
-- `Playtime.Migrated` is a one-shot migration flag (`InstanceList.cs:1118`) and stays in the
-  state file.
+- The one-shot flag that guards the total (`InstanceList.cs:1118`) travels with it. Left
+  behind in the state file, it would be unset on a machine that received the total by
+  synchronization, and the seed there would add the instance totals a second time.
+- Both `playtime.json` files carry `stateVersion` and go through the evolution gate the state
+  files use (`TypedJsonFileVersioning`).
 - Known and accepted: under file-level synchronization the playtime files are
   last-writer-wins. When both machines played, one machine's time is lost at the next sync. A
   mergeable record would make it lossless; it is not part of this design.
 
 The icons are a dependency of a roaming instance: `iconKey` in `instance.json` names a file
-of `icons/` in the data root.
+of the icons directory — `icons/` under the data root, unless `IconsDir` points elsewhere.
 
 ---
 
@@ -257,13 +274,13 @@ of `icons/` in the data root.
 └── groups.json
 
 <data-root>
-├── playtime.json                   launcher-wide playtime total (roamable data)
+├── playtime.json                   launcher-wide playtime total and its one-shot flag (roamable data)
 ├── .local/
 │   └── flint.json                  non-roaming launcher config
 ├── accounts.json (0600)            secrets
 ├── secrets.json (0600)             secrets
-├── icons/                          roamable data (D5)
-├── skins/                          roamable data (D6)
+├── icons/                          roamable data (D5); elsewhere when IconsDir says so
+├── skins/                          roamable data (D6); elsewhere when SkinsDir says so
 └── instances/
     ├── .tmp/                       staging, non-roaming
     └── <name>/
@@ -274,17 +291,18 @@ of `icons/` in the data root.
         ├── patches/
         ├── jarmods/
         ├── libraries/              instance-local libraries of a pack
-        ├── .minecraft/             owned by the game
+        ├── minecraft/              owned by the game; `.minecraft/` where an import left it
         └── .local/
             ├── settings.json       instance config, non-roaming
-            └── natives/            extracted at every launch
+            └── natives/            extracted before every launch, deleted after it
 
 <store-root>, <cache-root>, <state-root>    non-roaming
 ```
 
-The roamable set is `<config-root>/*`, `<data-root>/playtime.json`, `icons/`, `skins/`, and
-the instance directories without four exclusions: `.local`, `.tmp`, `.minecraft/logs`,
-`.minecraft/crash-reports`.
+The roamable set is `<config-root>/*`, `<data-root>/playtime.json`, the icons and skins
+directories, and `instances/` without `.tmp`. An instance directory roams without three
+exclusions: `.local`, and `logs` and `crash-reports` under the game directory, whichever of
+its two names it has.
 
 ### The format of these files
 
@@ -294,10 +312,11 @@ the instance directories without four exclusions: `.local`, `.tmp`, `.minecraft/
   what it persists.
 - **Indented, through a context of their own.** These files are small and a person edits
   them, so they are written one property per line. `FlintJsonContext` cannot do that without
-  indenting the API: it is the wire context. The record types a store persists are therefore
+  indenting the API: it is the wire context. The record types of the stores are therefore
   registered in a source-generated context of their own, which sets `WriteIndented = true` —
-  the types of section 6 and the store types that exist already (`launcher-state.json`,
-  `secrets.json`, the migration records). `groups.json` keeps its own `GroupJsonContext`;
+  the types of the files in this section and the store types that exist already
+  (`launcher-state.json`, `secrets.json`, the migration records). The download ledger is not
+  among them; it keeps its compact form. `groups.json` keeps its own `GroupJsonContext`;
   only its write mode changes. The new context lives in Core next to the records, as the
   other file-format contexts do, so the stores take their type infos from it instead of
   receiving them from the host. Nothing else differs from the wire context: the camelCase
@@ -316,7 +335,7 @@ the instance directories without four exclusions: `.local`, `.tmp`, `.minecraft/
 - The five roots and their injection (C1, E1, G1).
 - The secret store model and the place of `accounts.json` (C3, C4, D7).
 - The state root and `launcher-state.json` as the runtime-state file, without the playtime
-  total (S1, S5).
+  member (S1, S5).
 - The instance addressing chain (D2, D3) and the free directory name (D3).
 - The override gates (C7) and the gate folding of the `instance.cfg` import.
 - The component manifest: `mmc-pack.json` and `patches/` stay as C5 and D4 keep them.
@@ -343,34 +362,46 @@ reimplementing it:
 - **The rules.** A migrated value is ruled like any write: one that cannot be read is unset,
   one the rules refuse is not imported and is reported
   ([VALIDATION.md](../VALIDATION.md), section 6).
-- **Persistence.** The store's atomic save. No step writes two files, so there is no order
-  between files to keep.
+- **Persistence.** The store's atomic save. No step writes two files itself. The one order a
+  pass keeps is between stores; it is stated below the table.
 - **The change faces.** Listeners hear the migrated values as they hear any write.
 - **Re-runnability.** A legacy value never replaces a value that is set. In a raw layer the
   unset member is the signal; a playtime store, whose members cannot be absent, takes a
   legacy value only until its file exists, as the time trio does today
   (`LegacyInstanceConversion.cs:82`). A pass interrupted before it is sealed runs again and
-  changes nothing.
+  completes what the first run left.
 
 Two triggers, by whose data it is. **The launcher's own layout evolves automatically at
 start**: it is not a decision about foreign data, so it waits for none. **Prism and MultiMC
-data is imported on the user's decision**, through the migration endpoints, as today. A pass
-that completes is sealed by a record in `state/migration/` through `MigrationDecisionStore`;
-an instance directory that carries the new files is its own marker, as today.
+data is imported on the user's decision**, through the migration endpoints, as today.
+
+A completed launcher-level pass is sealed by a record in `state/migration/` through
+`MigrationDecisionStore`: source `flint-layering`, decision `imported`, mode `projected` — the
+values the `flint-config` record already uses (`FlintMigration.cs:96`). The instance half
+needs no record. Its marker is a format version in the descriptor: an instance directory
+whose `instance.json` carries none is a pre-layering source, and an instance Flint creates
+writes the descriptor at the current version. A new file beside the descriptor cannot be the
+marker, because a fresh instance has no `settings.json` until its first write.
 
 | Legacy source | Read as | Written through |
 |---|---|---|
 | `flint.json` of the pre-layering layout, one resolved file | key values; a member equal to its record default is read as unset | the launcher stores |
 | `instance.json` of the pre-layering layout | the descriptor data and the instance config of section 3 | the descriptor store and the instance settings object |
 | `instance-state.json` | the playtime trio | the instance playtime store |
-| `launcher-state.json`, `playtime.total` | the launcher-wide total | the data-root playtime store |
+| `launcher-state.json`, `playtime` | the launcher-wide total and its one-shot flag | the data-root playtime store |
 | Prism INI chain and `playtime.cfg` | as today | as today |
 | Prism `instance.cfg` | as today, gate folding included (C7) | as today |
 
-The old `flint.json` and the roamable launcher store share a path: the reader runs before
-that store's first save. The resolved-shape file cannot tell a choice from a materialized
-default, so its reader takes the safe side and reads a member at its record default as unset
-— otherwise a default that depends on the machine would arrive as a choice.
+Two stores share the path of their own legacy source: the roamable launcher store writes
+`flint.json`, the descriptor store writes `instance.json`. Each store saves on its own, so a
+pass keeps one order. The source is read into memory first, and the store that shares its
+path is saved after every other store that source feeds. Saved first, it would replace the
+source before the non-roaming launcher values or the instance config were written, and a pass
+interrupted there could not recover them.
+
+The resolved-shape `flint.json` cannot tell a choice from a materialized default, so its
+reader takes the safe side and reads a member at its record default as unset — otherwise a
+default that depends on the machine would arrive as a choice.
 
 What follows for the code around the files:
 
@@ -402,3 +433,6 @@ moving directories with the transfer layer (G2).
 - **Leftovers of the old layout** after their pass — an `instance-state.json` or a `natives/`
   at the old place: removed, or left in place like the INI chain. Nothing reads them either
   way.
+- **One name for the game directory.** Flint creates `minecraft/` and accepts `.minecraft/`
+  where an import left it, and the FTB installer writes into both (section 2). The write side
+  is free to settle on one name; whether it does is not decided.

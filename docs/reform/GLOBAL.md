@@ -1,7 +1,7 @@
 # 全局设计总纲（架构革新 · global）
 
 状态：**决议已定**（G1–G4，2026-10-02）；基建与装配序列为统一迁移批次的约束性输入。
-修订：2026-12-04 [LAYERING.md](LAYERING.md)：the file set TypedJsonFile covers and steps 4 and 6 of the assembly sequence follow its target layout and its migration section. The launcher-wide playtime total is `<data-root>/playtime.json` (syncable data); `flint.json` is split in two — the roamable types stay in the config root, the non-roaming ones go to `<data-root>/.local/`; and the evolution of the launcher's own format runs automatically at start, ahead of the INI projection. `TypedJsonFile<T>` and its record types follow section 6 of the same document: the store types leave `FlintJsonContext` for a serializer context of their own that writes indented, so the registration clause of the TypedJsonFile row is superseded.
+修订：2026-12-04 [LAYERING.md](LAYERING.md)：the file set TypedJsonFile covers and steps 4 and 6 of the assembly sequence follow its target layout and its migration section. The launcher-wide playtime total is `<data-root>/playtime.json` (syncable data); `flint.json` is split in two — the roamable types stay in the config root, the non-roaming ones go to `<data-root>/.local/`; and the evolution of the launcher's own format runs automatically at start, ahead of the INI projection. `TypedJsonFile<T>` and its record types follow section 6 of the same document: the store types leave `FlintJsonContext` for a serializer context of their own that writes indented, so the registration clause of the TypedJsonFile row is superseded. The groups file name is settled as `groups.json`. `playtime.json` at both levels goes through the same `stateVersion` evolution, so the pairing in section 3 reads it in place of `instance-state.json`.
 输入：[CONFIG.md](CONFIG.md) / [STATE.md](STATE.md) / [DATA.md](DATA.md) / [CACHE.md](CACHE.md) 四决议 + 2026-10-02 全局联动讨论。本文是统一迁移批次设计的总纲；四份聚类文档的决议原文不动。
 
 ---
@@ -72,4 +72,4 @@
 ## 4. 开放点（归统一迁移批次实施设计）
 
 - home 布局子目录名即 `X/{config,data,store,cache,state}`（本文明示）；`FLINT_HOME` env 名。
-- 各聚类文档既有开放点继续有效：base 表裁剪与 `/store/status` schema（CACHE §3）、groups 文件命名与 GroupFilePath 去留（DATA §3 / C8）、instance.cfg↔instance.json 双轨判定（C5/D4）、migration 记录 bytes 口径（STATE §4）。
+- 各聚类文档既有开放点继续有效：base 表裁剪与 `/store/status` schema（CACHE §3）、~~groups 文件命名~~ `groups.json`（[LAYERING.md](LAYERING.md)）与 GroupFilePath 去留（DATA §3 / C8）、instance.cfg↔~~instance.json~~ settings.json 双轨判定（C5/D4；the marker is settled — LAYERING.md section 8）、migration 记录 bytes 口径（STATE §4）。
