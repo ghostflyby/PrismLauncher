@@ -13,7 +13,7 @@
 - **凡是有固定结构化格式且我们要消费的，都使用数据类型和序列化**。游戏和加载器本身不容忍奇怪格式——"启发式读取"不是豁免。
 - **不透明子区域建模成字典**（动态键 → `Dictionary<string, T>`；真正的多态片段 → `JsonElement` + mapper）。
 - 测试有没有断言 **不是判据**。钉住内部行为的断言随迁移更新为新契约。
-- **What the launcher persists as a store is typed JSON**: a source-generated type info, and for the store files of [reform/LAYERING.md](reform/LAYERING.md) section 6 a serializer context of the store types' own — `StoreJsonContext`（`FlintLauncher.Core/StoreJsonContext.cs`）— that writes indented, without comments. The download ledger keeps its compact, byte-compatible form.
+- **launcher 作为存储持久化的内容一律是类型化 JSON**：走源生成的类型信息；[reform/LAYERING.md](reform/LAYERING.md) §6 的存储文件另有一个属于存储类型自己的序列化上下文——`StoreJsonContext`（`FlintLauncher.Core/StoreJsonContext.cs`）——缩进写出，不带注释。下载账本保持紧凑、字节兼容的形态。
 
 ## 2. 源生成器事实（已验证，勿再踩）
 
