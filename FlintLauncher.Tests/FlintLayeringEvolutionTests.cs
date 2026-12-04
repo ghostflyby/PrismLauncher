@@ -5,8 +5,9 @@
 // pre-layering resolved flint.json becomes the raw pair of explicit values at start; the
 // three reachable states each stay self-consistent (the upgrade first start, the split-era
 // resolved pair, the re-run over an already-raw pair), the local file is authoritative
-// over the roamable stale copies, the values the rules refuse are pruned and reported, and
-// the seal is what unblocks the INI projection.
+// over the roamable stale copies, the values the rules refuse are pruned and reported, a
+// config file that does not read keeps the pass pending, and the seal is what unblocks the
+// INI projection.
 
 using System.Text.Json;
 using FlintLauncher.Core;
@@ -132,6 +133,23 @@ public class FlintLayeringEvolutionTests : IDisposable
         // the sealed pass returns immediately — a second call never rewrites
         Assert.Empty(FlintLayeringEvolution.Run(store, decisions));
         Assert.Equal(roamableBytes, ConfigPath.ReadAllText());
+    }
+
+    [Fact]
+    public void Run_Leaves_A_Config_File_It_Cannot_Read_Alone_And_Stays_Pending()
+    {
+        // the bytes are there but read as nothing: the pass has no source for their values,
+        // and replacing the file would drop them — the seal must not close over it
+        const string broken = """{"launcher":{"instSortMode":""";
+        ConfigPath.WriteAllText(broken);
+        var store = NewStore();
+        var decisions = NewDecisions();
+
+        Assert.Throws<IOException>(() => FlintLayeringEvolution.Run(store, decisions));
+
+        Assert.Equal(broken, ConfigPath.ReadAllText());
+        Assert.Null(decisions.Read(FlintMigration.LayeringSourceName));
+        Assert.False(LocalConfigPath.ExistsFile());
     }
 
     // ------------------------------------------------------- the split-era transition

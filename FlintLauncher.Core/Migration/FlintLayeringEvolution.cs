@@ -3,6 +3,8 @@
 
 using FlintLauncher.Core.Config;
 using FlintLauncher.Core.Settings;
+using TruePath;
+using TruePath.SystemIo;
 
 namespace FlintLauncher.Core.Migration;
 
@@ -26,8 +28,12 @@ public static class FlintLayeringEvolution
     /// refuse drop back to the unset state and are reported (docs/VALIDATION.md section 6)
     /// — without the drop, the commit would refuse and the seal would never land. A failed
     /// pass leaves everything to the next start: the caller catches, the seal stays
-    /// unwritten, and the INI projection stays gated off. Returns the values that were
+    /// unwritten, and the INI projection stays gated off. A config file that exists but
+    /// does not read as a layer throws: the pass has no source for its values and must not
+    /// replace them, so the layout stays pending. Returns the values that were
     /// dropped.</summary>
+    /// <exception cref="IOException">A config file exists and does not read as a layer;
+    /// nothing was written and the seal stays unwritten.</exception>
     public static IReadOnlyList<RejectedLegacyValue> Run(FlintConfigStore config,
         MigrationDecisionStore? decisions)
     {
@@ -47,6 +53,8 @@ public static class FlintLayeringEvolution
         config.Update(
             _ =>
             {
+                ThrowWhenUnreadable(config.FilePath, config.RawRoamable());
+                ThrowWhenUnreadable(config.LocalFilePath, config.RawLocal());
                 (commit, rejected) = ComputeCommit(config.RawRoamable() ?? new FlintConfigFile(),
                     config.RawLocal() ?? new FlintConfigFile(), config);
                 return commit.Value.Roamable;
@@ -54,6 +62,19 @@ public static class FlintLayeringEvolution
             _ => commit!.Value.Local);
         FlintMigration.SealLayeringDecision(decisions);
         return rejected;
+    }
+
+    /// <summary>A file whose bytes are there but read as nothing — unreadable, or not the
+    /// JSON the record binds — is not a missing layer: the pass has no source for its
+    /// values, and replacing the file would drop them. The next start runs again; a corrupt
+    /// file is rewritten by the store's own next write, as it is without the pass.</summary>
+    /// <exception cref="IOException">The file exists and does not read as a layer.</exception>
+    private static void ThrowWhenUnreadable(AbsolutePath path, FlintConfigFile? payload)
+    {
+        if (payload is null && path.ExistsFile())
+        {
+            throw new IOException($"{path.Value} does not read as a config layer; the layout stays pending");
+        }
     }
 
     /// <summary>The evolution commit for one pair of raw payloads: the reader strips every

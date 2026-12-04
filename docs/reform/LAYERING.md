@@ -398,7 +398,9 @@ reimplementing it:
   legacy value only until its file exists — the conversion's seed gates on the store's
   file (`LegacyInstanceConversion.cs:98`), and so does the playtime store's own absorb of a
   pre-layering `instance-state.json` (`InstancePlaytimeFile.cs:79`). A pass interrupted
-  before it is sealed runs again and completes what the first run left.
+  before it is sealed runs again and completes what the first run left. A source file that
+  exists but does not read as its record leaves the pass pending too: the pass has nothing
+  to carry over from it, and it does not replace it.
 
 Two triggers, by whose data it is. **The launcher's own layout evolves automatically at
 start**: it is not a decision about foreign data, so it waits for none. **Prism and MultiMC

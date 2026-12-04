@@ -99,13 +99,15 @@ public sealed class InstanceDescriptorStore
             if (_stampOnFirstWrite)
             {
                 candidate = candidate with { FormatVersion = InstanceDescriptorFile.CurrentVersion };
-                _stampOnFirstWrite = false;
             }
 
             ThrowIfIntroducesViolations(candidate);
             PreservePreLayeringSource();
             Current = candidate;
             _file.Save(Current);
+            // spent by the write that landed: a refused or failed first write leaves the
+            // stamp for the write that creates the file
+            _stampOnFirstWrite = false;
         }
     }
 
