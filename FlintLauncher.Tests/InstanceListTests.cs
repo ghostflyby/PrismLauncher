@@ -296,6 +296,31 @@ public class InstanceListTests : IDisposable
     }
 
     [Fact]
+    public void Group_File_Writes_Indented_And_Reads_Back()
+    {
+        MakeInstanceDir("a", name: "A");
+        var state = TestLauncherState.Create();
+        var list = CreateList(state);
+        Assert.Equal(InstListError.NoError, list.LoadList());
+
+        var a = list.GetInstanceById("a");
+        Assert.NotNull(a);
+        list.SetInstanceGroup("a", "G");
+
+        // the write mode is one property per line — the definitions file is a person-edited
+        // config; only the shape changed, the content stays the group definitions
+        var text = File.ReadAllText(_groupFile);
+        Assert.Contains("\n  \"formatVersion\": 1,", text);
+        Assert.Contains("\n  \"groups\": {", text);
+        Assert.DoesNotContain("hidden", text);
+
+        // a fresh list over the same file reads it back
+        var reloaded = CreateList(state);
+        Assert.Equal(InstListError.NoError, reloaded.LoadList());
+        Assert.Equal("G", reloaded.GetInstanceGroup("a"));
+    }
+
+    [Fact]
     public void Instgroups_UngroupedHiddenKey_IsRoundTripped()
     {
         MakeInstanceDir("solo", name: "Solo");

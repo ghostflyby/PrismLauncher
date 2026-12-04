@@ -14,7 +14,6 @@ using FlintLauncher.Core.Launch;
 using FlintLauncher.Core.Launch.Steps;
 using FlintLauncher.Core.Net;
 using FlintLauncher.Core.State;
-using FlintLauncher.Web;
 using JdkFind;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -38,7 +37,7 @@ public class GlobalLaunchSettingsStub
         Directory.CreateDirectory(configDir);
         Store = new FlintConfigStore(
             new AbsolutePath(Path.Combine(configDir, "flint.json")),
-            FlintJsonContext.Default.FlintConfigFile, TestValidation.Validation,
+            StoreJsonContext.Default.FlintConfigFile, TestValidation.Validation,
             NullLoggerFactory.Instance.CreateLogger<FlintConfigStore>());
 
         StubSet("ShowGameTime", true);
@@ -92,14 +91,14 @@ public class GlobalLaunchSettingsStub
     /// is kept).</summary>
     public void StubLoadRaw(FlintConfigFile snapshot)
     {
-        new TypedJsonFile<FlintConfigFile>(Store.FilePath, FlintJsonContext.Default.FlintConfigFile).Save(snapshot);
+        new TypedJsonFile<FlintConfigFile>(Store.FilePath, StoreJsonContext.Default.FlintConfigFile).Save(snapshot);
         Store.Reload();
     }
 
     /// <summary>The typed instance environment over this store (the instance.json stack).</summary>
     public InstanceEnvironment Environment =>
-        new(Store.Monitor, FlintJsonContext.Default.InstanceConfigFile,
-            FlintJsonContext.Default.InstanceStateFile, TestValidation.Validation,
+        new(Store.Monitor, StoreJsonContext.Default.InstanceConfigFile,
+            StoreJsonContext.Default.InstanceStateFile, TestValidation.Validation,
             NullLoggerFactory.Instance);
 
     public static implicit operator InstanceEnvironment(
@@ -140,7 +139,7 @@ public sealed class LaunchFixture : IDisposable
         Http = NetPrimaryHandler.CreateClient();
         State = new LauncherStateStore(
             _paths.Paths.StateRoot / "launcher-state.json",
-            FlintJsonContext.Default.LauncherState);
+            StoreJsonContext.Default.LauncherState);
         MetaCache = HttpMetaCache.ForRoots(_paths.Paths, Http);
     }
 
@@ -241,8 +240,8 @@ public sealed class LaunchFixture : IDisposable
         var instance = new MinecraftInstance(
             new InstanceJsonSettingsObject(
                 new AbsolutePath(instanceRoot), new InstanceEnvironment(
-                    Global.Store.Monitor, FlintJsonContext.Default.InstanceConfigFile,
-                    FlintJsonContext.Default.InstanceStateFile, TestValidation.Validation,
+                    Global.Store.Monitor, StoreJsonContext.Default.InstanceConfigFile,
+                    StoreJsonContext.Default.InstanceStateFile, TestValidation.Validation,
                     NullLoggerFactory.Instance)),
             new AbsolutePath(instanceRoot),
             // the ctor-injected store root (InstanceList does the same in the host): the

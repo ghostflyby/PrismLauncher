@@ -9,10 +9,10 @@
 
 using System.Net;
 using System.Text.Json;
+using FlintLauncher.Core;
 using FlintLauncher.Core.Config;
 using FlintLauncher.Core.Migration;
 using FlintLauncher.Core.Validation;
-using FlintLauncher.Web;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -79,7 +79,7 @@ public class ConfigStoreValidationTests : IDisposable
         var factory = LoggerFactory.Create(builder => builder.AddProvider(sink));
         try
         {
-            var store = new FlintConfigStore(ConfigPath, FlintJsonContext.Default.FlintConfigFile,
+            var store = new FlintConfigStore(ConfigPath, StoreJsonContext.Default.FlintConfigFile,
                 TestValidation.Validation, factory.CreateLogger<FlintConfigStore>());
 
             // the violating value stays — loads keep, they never refuse
@@ -127,7 +127,7 @@ public class ConfigStoreValidationTests : IDisposable
         var factory = LoggerFactory.Create(builder => builder.AddProvider(sink));
         try
         {
-            var store = new FlintConfigStore(ConfigPath, FlintJsonContext.Default.FlintConfigFile,
+            var store = new FlintConfigStore(ConfigPath, StoreJsonContext.Default.FlintConfigFile,
                 TestValidation.Validation, factory.CreateLogger<FlintConfigStore>());
 
             // a write the violation is not part of goes through, and the inherited
@@ -212,10 +212,10 @@ public class ConfigStoreValidationTests : IDisposable
         var userDir = _dir / "user";
         userDir.CreateDirectory();
         (userDir / "flint.json").WriteAllText("""{"memory":{"minMemAlloc":4}}""");
-        var user = new FlintConfigStore(userDir / "flint.json", FlintJsonContext.Default.FlintConfigFile,
+        var user = new FlintConfigStore(userDir / "flint.json", StoreJsonContext.Default.FlintConfigFile,
             TestValidation.Validation, factory.CreateLogger<FlintConfigStore>());
-        var environment = new InstanceEnvironment(user.Monitor, FlintJsonContext.Default.InstanceConfigFile,
-            FlintJsonContext.Default.InstanceStateFile, TestValidation.Validation, factory);
+        var environment = new InstanceEnvironment(user.Monitor, StoreJsonContext.Default.InstanceConfigFile,
+            StoreJsonContext.Default.InstanceStateFile, TestValidation.Validation, factory);
 
         // the user layer kept its violation: an instance that sets no memory side decides no
         // pair of its own, and one that sets a side does not re-run the member rules over the
@@ -249,7 +249,8 @@ public class ConfigStoreValidationTests : IDisposable
             store.Update(current => current with { Identity = current.Identity with { Notes = "kept" } });
             Assert.Equal(4, store.Current.Launch.Memory.MinMemAlloc);
             Assert.Equal("kept", store.Current.Identity.Notes);
-            Assert.Contains("\"minMemAlloc\":4", (root / "instance.json").ReadAllText());
+            Assert.Equal(4, JsonDocument.Parse((root / "instance.json").ReadAllText()).RootElement
+                .GetProperty("launch").GetProperty("memory").GetProperty("minMemAlloc").GetInt32());
 
             // the repair write clears the inherited violation; the load warned once
             store.Update(current => current with
@@ -354,7 +355,7 @@ public class ConfigStoreValidationTests : IDisposable
     private (FlintConfigStore Store, ILoggerFactory Factory) NewStore(TestLogSink sink)
     {
         var factory = LoggerFactory.Create(builder => builder.AddProvider(sink));
-        var store = new FlintConfigStore(ConfigPath, FlintJsonContext.Default.FlintConfigFile,
+        var store = new FlintConfigStore(ConfigPath, StoreJsonContext.Default.FlintConfigFile,
             TestValidation.Validation, factory.CreateLogger<FlintConfigStore>());
         return (store, factory);
     }
@@ -363,8 +364,8 @@ public class ConfigStoreValidationTests : IDisposable
         AbsolutePath root)
     {
         var factory = LoggerFactory.Create(builder => builder.AddProvider(sink));
-        var environment = new InstanceEnvironment(null, FlintJsonContext.Default.InstanceConfigFile,
-            FlintJsonContext.Default.InstanceStateFile, TestValidation.Validation, factory);
+        var environment = new InstanceEnvironment(null, StoreJsonContext.Default.InstanceConfigFile,
+            StoreJsonContext.Default.InstanceStateFile, TestValidation.Validation, factory);
         return (new InstanceConfigStore(root, environment), factory);
     }
 

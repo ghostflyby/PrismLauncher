@@ -3,10 +3,10 @@
 //
 // Strongly-typed JSON file infrastructure: one instance per file, load-or-
 // default, atomic write, and a stateVersion evolution hook. Consumers (launcher-state.json,
-// migration/*.json, instance-state.json, later flint.json) pass the source-generated
-// JsonTypeInfo<T> from FlintJsonContext — reflection-based serialization never enters the
-// picture (Native AOT red line: a missing root registration is a runtime failure, not a
-// compile error).
+// migration/*.json, instance-state.json, flint.json, instance.json) pass the
+// source-generated JsonTypeInfo<T> from StoreJsonContext — reflection-based serialization
+// never enters the picture (Native AOT red line: a missing root registration is a runtime
+// failure, not a compile error).
 
 using System.Diagnostics.CodeAnalysis;
 using System.Security;

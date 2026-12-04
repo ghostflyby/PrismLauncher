@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 FlintLauncher Contributors
 //
 // The flint.json record domain full set: one record per
-// domain, all of them registered into FlintJsonContext (AOT red line — a missing root
+// domain, all of them registered into StoreJsonContext (AOT red line — a missing root
 // registration is a runtime failure, not a compile error).
 //
 // Layering shape: the DOMAIN members are non-null — a payload that omits a domain takes

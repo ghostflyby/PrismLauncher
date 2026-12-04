@@ -3,7 +3,7 @@
 //
 // TypedJsonFile<T> infrastructure tests: load-or-default, the record-merge
 // hook, atomic writes, and the stateVersion evolution gate. The sample record uses a
-// test-local source-generated context — production consumers pass FlintJsonContext's
+// test-local source-generated context — production consumers pass StoreJsonContext's
 // JsonTypeInfo the same way.
 
 using System.Text.Json.Serialization;

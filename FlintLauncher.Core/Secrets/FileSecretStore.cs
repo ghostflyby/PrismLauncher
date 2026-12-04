@@ -27,7 +27,7 @@ public interface ISecretStore
 }
 
 /// <summary>The on-disk payload of the transitional backend: one flat name → secret map.
-/// Registered in FlintJsonContext with the rest of the TypedJsonFile roots.</summary>
+/// Registered in StoreJsonContext with the rest of the TypedJsonFile roots.</summary>
 public sealed record SecretsFile
 {
     public const int CurrentVersion = 1;

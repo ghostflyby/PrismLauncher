@@ -13,10 +13,10 @@
 using System.Net;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using FlintLauncher.Core;
 using FlintLauncher.Core.Config;
 using FlintLauncher.Core.IO;
 using FlintLauncher.Core.Net;
-using FlintLauncher.Web;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -46,7 +46,7 @@ public class FlintConfigOptionsTests : IDisposable
     }
 
     private FlintConfigStore NewStore() =>
-        new(ConfigPath, FlintJsonContext.Default.FlintConfigFile, TestValidation.Validation,
+        new(ConfigPath, StoreJsonContext.Default.FlintConfigFile, TestValidation.Validation,
             NullLoggerFactory.Instance.CreateLogger<FlintConfigStore>());
 
     // ------------------------------------------------------------------ the monitor
@@ -287,7 +287,8 @@ public class FlintConfigOptionsTests : IDisposable
         Assert.NotNull(heard);
         Assert.Equal(120, heard.Launcher.RequestTimeout);
         Assert.Equal(120, store.Current.Launcher.RequestTimeout);
-        Assert.Contains("\"requestTimeout\":60", ConfigPath.ReadAllText());
+        Assert.Equal(60, JsonDocument.Parse(ConfigPath.ReadAllText()).RootElement
+            .GetProperty("launcher").GetProperty("requestTimeout").GetInt32());
     }
 
     // ----------------------------------------------------------------- the DI faces

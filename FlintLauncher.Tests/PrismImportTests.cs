@@ -4,9 +4,9 @@
 // Tests for the Prism→Flint import layer: transfer modes, idempotent resume, the planner
 // and the source detector, plus a full PrismImportTask run over a synthetic Prism layout.
 
+using FlintLauncher.Core;
 using FlintLauncher.Core.IO;
 using FlintLauncher.Core.Migration;
-using FlintLauncher.Web;
 using TruePath;
 using Xunit;
 using Xunit.Sdk;
@@ -392,7 +392,7 @@ public class PrismImportTaskTests : IDisposable
         await File.WriteAllTextAsync(Path.Combine(_root, "dst", "meta", "index.json"), "existing");
 
         var decisions = new MigrationDecisionStore(new AbsolutePath(Path.Combine(_root, "state", "migration")),
-            FlintJsonContext.Default.MigrationDecisionRecord);
+            StoreJsonContext.Default.MigrationDecisionRecord);
         // the task files under the ACTUAL source name — a polymc source must not be
         // recorded as "prism" (the old hardcode)
         var task = new PrismImportTask(new AbsolutePath(Path.Combine(_root, "src")),
@@ -464,7 +464,7 @@ public class PrismImportTaskTests : IDisposable
         await File.WriteAllTextAsync(Path.Combine(_root, "dst", "instances", "native", "instance.cfg"), "native");
 
         var decisions = new MigrationDecisionStore(new AbsolutePath(Path.Combine(_root, "state", "migration")),
-            FlintJsonContext.Default.MigrationDecisionRecord);
+            StoreJsonContext.Default.MigrationDecisionRecord);
         var task = new PrismImportTask(new AbsolutePath(Path.Combine(_root, "src")),
             new AbsolutePath(Path.Combine(_root, "dst")),
             ImportMode.CopyOnWrite, "prism", decisions);
@@ -491,7 +491,7 @@ public class PrismImportTaskTests : IDisposable
         await File.WriteAllTextAsync(Path.Combine(_root, "src", "prismlauncher.cfg"), "k=v");
 
         var decisions = new MigrationDecisionStore(new AbsolutePath(Path.Combine(_root, "state-move", "migration")),
-            FlintJsonContext.Default.MigrationDecisionRecord);
+            StoreJsonContext.Default.MigrationDecisionRecord);
         var task = new PrismImportTask(new AbsolutePath(Path.Combine(_root, "src")),
             new AbsolutePath(Path.Combine(_root, "dst")),
             ImportMode.Move, "prism", decisions);

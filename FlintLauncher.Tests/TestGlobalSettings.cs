@@ -8,16 +8,16 @@
 //
 // the instance layer reads this store as the user layer of its instance.json stack, so
 // the double converts implicitly to the InstanceEnvironment the instance ctors take (type
-// infos from the host's FlintJsonContext — tests reference Web for it).
+// infos from Core's StoreJsonContext).
 
 using System.Collections.Concurrent;
+using FlintLauncher.Core;
 using FlintLauncher.Core.Config;
 using FlintLauncher.Core.Instances;
 using FlintLauncher.Core.IO;
 using FlintLauncher.Core.Migration;
 using FlintLauncher.Core.State;
 using FlintLauncher.Core.Validation;
-using FlintLauncher.Web;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -78,7 +78,7 @@ internal sealed class TestGlobalSettings
 
     /// <summary>The instance-layer environment over this store (the typed stack).</summary>
     public InstanceEnvironment Environment => new(Store.Monitor,
-        FlintJsonContext.Default.InstanceConfigFile, FlintJsonContext.Default.InstanceStateFile,
+        StoreJsonContext.Default.InstanceConfigFile, StoreJsonContext.Default.InstanceStateFile,
         TestValidation.Validation, NullLoggerFactory.Instance);
 
     public static implicit operator InstanceEnvironment(TestGlobalSettings settings) => settings.Environment;
@@ -97,7 +97,7 @@ internal sealed class TestGlobalSettings
     /// <summary>A throwaway user-layer store (fresh flint.json at the record defaults).</summary>
     public static FlintConfigStore CreateStore() =>
         new(Temporary.SystemTempDirectory() / $"flint-user-{Guid.NewGuid():N}" / "flint.json",
-            FlintJsonContext.Default.FlintConfigFile, TestValidation.Validation,
+            StoreJsonContext.Default.FlintConfigFile, TestValidation.Validation,
             NullLoggerFactory.Instance.CreateLogger<FlintConfigStore>());
 }
 
@@ -124,7 +124,7 @@ internal static class TestValidation
 internal static class TestInstanceEnvironment
 {
     public static InstanceEnvironment Default(FlintConfigStore? user = null) => new(user?.Monitor,
-        FlintJsonContext.Default.InstanceConfigFile, FlintJsonContext.Default.InstanceStateFile,
+        StoreJsonContext.Default.InstanceConfigFile, StoreJsonContext.Default.InstanceStateFile,
         TestValidation.Validation, NullLoggerFactory.Instance);
 }
 
@@ -174,6 +174,6 @@ internal static class TestLauncherState
 
         Dirs.Add(dir);
         return new(new AbsolutePath(Path.Combine(dir, "launcher-state.json")),
-            FlintJsonContext.Default.LauncherState);
+            StoreJsonContext.Default.LauncherState);
     }
 }

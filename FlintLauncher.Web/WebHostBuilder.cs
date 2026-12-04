@@ -176,15 +176,15 @@ public static class WebHostBuilder
 
             // secrets: <data>/secrets.json (0600) — the secret trio (ProxyPass,
             // ModrinthToken, FlameKeyOverride) reads and writes here
-            secrets = new FileSecretStore(paths.SecretsFile, FlintJsonContext.Default.SecretsFile);
+            secrets = new FileSecretStore(paths.SecretsFile, StoreJsonContext.Default.SecretsFile);
 
             // state load: launcher-state.json (the migration projection writes state keys
             // into it when the user triggers it)
-            state = new LauncherStateStore(paths.LauncherStateFile, FlintJsonContext.Default.LauncherState);
+            state = new LauncherStateStore(paths.LauncherStateFile, StoreJsonContext.Default.LauncherState);
 
             // per-source migration decision records: <state>/migration/<source>.json
             migrationDecisions = new MigrationDecisionStore(
-                paths.MigrationDir, FlintJsonContext.Default.MigrationDecisionRecord);
+                paths.MigrationDir, StoreJsonContext.Default.MigrationDecisionRecord);
 
             // the standard base table, registered exactly once before any use; the ledger
             // Load() runs with the other assembly statements after Build — the persisted
@@ -226,7 +226,7 @@ public static class WebHostBuilder
         // that resolve FlintValidation and the loggers from sp — those exist only through
         // the container's options pipeline, so the singletons cannot be built before Build()
         builder.Services.AddSingleton(sp => new FlintConfigStore(paths.ConfigFile,
-            FlintJsonContext.Default.FlintConfigFile,
+            StoreJsonContext.Default.FlintConfigFile,
             sp.GetRequiredService<FlintValidation>(),
             sp.GetRequiredService<ILoggerFactory>().CreateLogger<FlintConfigStore>()));
         // the Options faces over the same store: the closed registrations win over the
@@ -251,8 +251,8 @@ public static class WebHostBuilder
                 [instanceDirs],
                 new InstanceEnvironment(
                     sp.GetRequiredService<IOptionsMonitor<FlintConfigFile>>(),
-                    FlintJsonContext.Default.InstanceConfigFile,
-                    FlintJsonContext.Default.InstanceStateFile,
+                    StoreJsonContext.Default.InstanceConfigFile,
+                    StoreJsonContext.Default.InstanceStateFile,
                     sp.GetRequiredService<FlintValidation>(),
                     sp.GetRequiredService<ILoggerFactory>()),
                 paths.GroupsFile,

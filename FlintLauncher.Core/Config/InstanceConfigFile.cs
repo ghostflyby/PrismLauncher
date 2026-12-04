@@ -20,7 +20,7 @@
 // handle; the INI import carries a Prism instance.cfg's uuid over VERBATIM so references
 // survive the format switch.
 //
-// All types are registered into FlintJsonContext (AOT red line: a missing root registration
+// All types are registered into StoreJsonContext (AOT red line: a missing root registration
 // is a runtime failure, not a compile error).
 
 using System.ComponentModel.DataAnnotations;

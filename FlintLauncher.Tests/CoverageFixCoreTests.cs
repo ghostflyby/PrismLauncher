@@ -9,6 +9,7 @@
 // DELETE /api/v1/meta-cache endpoint delegates to.
 
 using System.Security.Cryptography;
+using FlintLauncher.Core;
 using FlintLauncher.Core.Auth;
 using FlintLauncher.Core.Config;
 using FlintLauncher.Core.Launch;
@@ -18,7 +19,6 @@ using FlintLauncher.Core.Settings;
 using FlintLauncher.ExternalApi.Flame;
 using FlintLauncher.ExternalApi.Modrinth;
 using FlintLauncher.ExternalApi.Paste;
-using FlintLauncher.Web;
 using FlintLauncher.Web.Services;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -38,7 +38,7 @@ public class CoverageFixCoreTests
         var dir = Path.Combine(Path.GetTempPath(), $"flint-config-{Guid.NewGuid():N}");
         Directory.CreateDirectory(dir);
         return new FlintConfigStore(new AbsolutePath(Path.Combine(dir, "flint.json")),
-            FlintJsonContext.Default.FlintConfigFile, TestValidation.Validation,
+            StoreJsonContext.Default.FlintConfigFile, TestValidation.Validation,
             NullLoggerFactory.Instance.CreateLogger<FlintConfigStore>());
     }
 
@@ -113,7 +113,7 @@ public class CoverageFixCoreTests
         store.Set("LowMemWarning", false);
         Assert.False(Variant.AsBool(store.Get("LowMemWarning")));
         Assert.True(store.FilePath.ExistsFile());
-        var reloaded = new FlintConfigStore(store.FilePath, FlintJsonContext.Default.FlintConfigFile,
+        var reloaded = new FlintConfigStore(store.FilePath, StoreJsonContext.Default.FlintConfigFile,
             TestValidation.Validation, NullLoggerFactory.Instance.CreateLogger<FlintConfigStore>());
         Assert.NotNull(reloaded.Current.Memory.LowMemWarning);
         Assert.False(reloaded.Current.Memory.LowMemWarning.Value);
@@ -205,10 +205,10 @@ public class CoverageFixCoreTests
             var retry = new RetryHandler { InnerHandler = primary };
 
             var config = new FlintConfigStore(new AbsolutePath(Path.Combine(dataDir, "flint.json")),
-                FlintJsonContext.Default.FlintConfigFile, TestValidation.Validation,
+                StoreJsonContext.Default.FlintConfigFile, TestValidation.Validation,
                 NullLoggerFactory.Instance.CreateLogger<FlintConfigStore>());
             var secrets = new FileSecretStore(new AbsolutePath(Path.Combine(dataDir, "secrets.json")),
-                FlintJsonContext.Default.SecretsFile);
+                StoreJsonContext.Default.SecretsFile);
             config.Set("ProxyType", "HTTP");
             config.Set("ProxyAddr", "10.1.2.3");
             config.Set("ProxyPort", 8118);

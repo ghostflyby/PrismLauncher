@@ -3,13 +3,13 @@
 //
 // launcher-state.json store tests: load-or-default over the five-record schema,
 // atomic writes, corrupt-payload fallback, the path-keyed java probe map (the multi-JVM fix)
-// and the round-trip through the real FlintJsonContext registration (the AOT smoke: a root
+// and the round-trip through the real StoreJsonContext registration (the AOT smoke: a root
 // type missing from the context is a RUNTIME failure, not a compile error).
 
 using System.Text.Json;
+using FlintLauncher.Core;
 using FlintLauncher.Core.Instances;
 using FlintLauncher.Core.State;
-using FlintLauncher.Web;
 using JdkFind;
 using TruePath;
 using Xunit;
@@ -31,7 +31,7 @@ public class LauncherStateStoreTests : IDisposable
 
     private string StateFile => Path.Combine(_dir, "launcher-state.json");
 
-    private LauncherStateStore Store() => new(new AbsolutePath(StateFile), FlintJsonContext.Default.LauncherState);
+    private LauncherStateStore Store() => new(new AbsolutePath(StateFile), StoreJsonContext.Default.LauncherState);
 
     [Fact]
     public void Missing_File_Yields_The_Schema_Default()

@@ -6,9 +6,9 @@
 // pair, persistence through instance.json and the state-trio routing. The former
 // The C++ INISettingsObject surface is not ported (Flint never writes an INI).
 
+using FlintLauncher.Core;
 using FlintLauncher.Core.Config;
 using FlintLauncher.Core.Settings;
-using FlintLauncher.Web;
 using Microsoft.Extensions.Logging.Abstractions;
 using TruePath;
 using TruePath.SystemIo;
@@ -37,8 +37,8 @@ public class SettingsObjectTests : IDisposable
     private AbsolutePath JsonPath => _root / "instance.json";
 
     private InstanceJsonSettingsObject Settings(FlintConfigStore? user = null) =>
-        new(_root, new InstanceEnvironment(user?.Monitor, FlintJsonContext.Default.InstanceConfigFile,
-            FlintJsonContext.Default.InstanceStateFile, TestValidation.Validation,
+        new(_root, new InstanceEnvironment(user?.Monitor, StoreJsonContext.Default.InstanceConfigFile,
+            StoreJsonContext.Default.InstanceStateFile, TestValidation.Validation,
             NullLoggerFactory.Instance));
 
     /// <summary>A user layer with one non-default member (the fold's lower layer).</summary>

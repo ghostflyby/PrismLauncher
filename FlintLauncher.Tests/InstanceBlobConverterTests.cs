@@ -14,9 +14,9 @@
 
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using FlintLauncher.Core;
 using FlintLauncher.Core.Config;
 using FlintLauncher.Core.Instances;
-using FlintLauncher.Web;
 using Xunit;
 
 namespace FlintLauncher.Tests;
@@ -42,7 +42,7 @@ public class InstanceBlobConverterTests : IDisposable
 
     private static InstanceConfigFile Parse(string json)
     {
-        var config = JsonSerializer.Deserialize(json, FlintJsonContext.Default.InstanceConfigFile);
+        var config = JsonSerializer.Deserialize(json, StoreJsonContext.Default.InstanceConfigFile);
         Assert.NotNull(config);
         return config;
     }
@@ -119,7 +119,7 @@ public class InstanceBlobConverterTests : IDisposable
     public void Env_Write_Emits_The_Native_Object_And_Round_Trips()
     {
         var config = Parse(LegacyDoc("launch", "env", """{"A":"1"}"""));
-        var written = JsonSerializer.Serialize(config, FlintJsonContext.Default.InstanceConfigFile);
+        var written = JsonSerializer.Serialize(config, StoreJsonContext.Default.InstanceConfigFile);
 
         // the write shape is the native object, never the legacy string
         using var doc = JsonDocument.Parse(written);
@@ -232,7 +232,7 @@ public class InstanceBlobConverterTests : IDisposable
                 Shortcuts = [new ShortcutData("Game", RealFilePath())],
             },
         };
-        var written = JsonSerializer.Serialize(config, FlintJsonContext.Default.InstanceConfigFile);
+        var written = JsonSerializer.Serialize(config, StoreJsonContext.Default.InstanceConfigFile);
 
         using var doc = JsonDocument.Parse(written);
         var arr = doc.RootElement.GetProperty("identity").GetProperty("shortcuts");
@@ -287,7 +287,7 @@ public class InstanceBlobConverterTests : IDisposable
         {
             Misc = new InstanceMiscConfig { ModDownloadLoaders = ["forge"] },
         };
-        var written = JsonSerializer.Serialize(config, FlintJsonContext.Default.InstanceConfigFile);
+        var written = JsonSerializer.Serialize(config, StoreJsonContext.Default.InstanceConfigFile);
 
         using var doc = JsonDocument.Parse(written);
         var arr = doc.RootElement.GetProperty("misc").GetProperty("modDownloadLoaders");

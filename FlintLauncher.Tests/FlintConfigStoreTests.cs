@@ -17,7 +17,6 @@ using FlintLauncher.Core.Secrets;
 using FlintLauncher.Core.Settings;
 using FlintLauncher.Core.State;
 using FlintLauncher.ExternalApi.Paste;
-using FlintLauncher.Web;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using TruePath;
@@ -44,7 +43,7 @@ public class FlintConfigStoreTests : IDisposable
     }
 
     private FlintConfigStore NewStore() =>
-        new(ConfigPath, FlintJsonContext.Default.FlintConfigFile, TestValidation.Validation,
+        new(ConfigPath, StoreJsonContext.Default.FlintConfigFile, TestValidation.Validation,
             NullLoggerFactory.Instance.CreateLogger<FlintConfigStore>());
 
     // ------------------------------------------------------------------------ fold
@@ -83,10 +82,10 @@ public class FlintConfigStoreTests : IDisposable
         // overrides only MinMemAlloc.
         var user = JsonSerializer.Deserialize(
             """{"memory":{"minMemAlloc":1024},"java":{"javaPath":"/opt/jdk-21"}}""",
-            FlintJsonContext.Default.FlintConfigFile);
+            StoreJsonContext.Default.FlintConfigFile);
         var instance = JsonSerializer.Deserialize(
             """{"memory":{"minMemAlloc":2048}}""",
-            FlintJsonContext.Default.FlintConfigFile);
+            StoreJsonContext.Default.FlintConfigFile);
 
         Assert.NotNull(user);
         Assert.NotNull(instance);
@@ -174,9 +173,9 @@ public class FlintConfigStoreTests : IDisposable
     private (FileSecretStore Secrets, LauncherStateStore State) NewSideStores()
     {
         var secrets = new FileSecretStore(_dir / "secrets.json",
-            FlintJsonContext.Default.SecretsFile);
+            StoreJsonContext.Default.SecretsFile);
         var state = new LauncherStateStore(_dir / "launcher-state.json",
-            FlintJsonContext.Default.LauncherState);
+            StoreJsonContext.Default.LauncherState);
         return (secrets, state);
     }
 
