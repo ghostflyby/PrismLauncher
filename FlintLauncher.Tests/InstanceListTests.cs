@@ -7,9 +7,11 @@
 
 using System.Globalization;
 using System.Text.Json;
+using FlintLauncher.Core.Config;
 using FlintLauncher.Core.Instances;
 using FlintLauncher.Core.IO;
 using FlintLauncher.Core.State;
+using Microsoft.Extensions.Logging;
 using TruePath;
 using Xunit;
 
@@ -116,6 +118,71 @@ public class InstanceListTests : IDisposable
         Assert.Null(list.GetInstanceById("gone"));
         Assert.NotNull(list.GetInstanceById("stay"));
         Assert.NotNull(list.GetInstanceById("new1"));
+    }
+
+    [Fact]
+    public void LoadList_Moves_An_Old_GameRoot_Found_Under_A_Listed_Instance()
+    {
+        // the directory is at the current layout already — its descriptor is versioned, so
+        // no layout pass will touch it — and an old .minecraft/ turns up in it: discovery
+        // moves it (docs/reform/LAYERING.md section 8), and the instance resolves the one
+        // name from its first load
+        MakeInstanceDir("moved", name: "Moved");
+        var instanceDir = Path.Combine(_instancesDir, "moved");
+        Directory.CreateDirectory(Path.Combine(instanceDir, ".minecraft", "saves"));
+        File.WriteAllText(Path.Combine(instanceDir, ".minecraft", "options.txt"), "keepMe=1");
+
+        var list = CreateList();
+        Assert.Equal(InstListError.NoError, list.LoadList());
+
+        Assert.False(Directory.Exists(Path.Combine(instanceDir, ".minecraft")));
+        Assert.Equal("keepMe=1", File.ReadAllText(Path.Combine(instanceDir, "minecraft", "options.txt")));
+        Assert.True(Directory.Exists(Path.Combine(instanceDir, "minecraft", "saves")));
+        Assert.Equal(Path.Combine(instanceDir, "minecraft"), list.GetInstanceById("moved")!.GameRoot.Value);
+    }
+
+    [Fact]
+    public void LoadList_Keeps_An_Instance_On_The_Game_Root_Whose_Move_Did_Not_Land()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return; // posix chmod-based negative case
+        }
+
+        // the descriptor carries its uuid, so constructing the instance writes nothing
+        MakeInstanceDir("stuck", "OneSix", "Stuck", "uuid=0123456789abcdef0123456789abcdef");
+        var instanceDir = Path.Combine(_instancesDir, "stuck");
+        Directory.CreateDirectory(Path.Combine(instanceDir, ".minecraft"));
+        File.WriteAllText(Path.Combine(instanceDir, ".minecraft", "options.txt"), "keepMe=1");
+
+        // the directory takes no rename
+        var unixMode = File.GetUnixFileMode(instanceDir);
+        File.SetUnixFileMode(instanceDir, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+        var sink = new TestLogSink();
+        var factory = LoggerFactory.Create(builder => builder.AddProvider(sink));
+        try
+        {
+            var list = new InstanceList([MaterializedDirectory.Ensure(new AbsolutePath(_instancesDir))!],
+                new InstanceEnvironment(null, TestValidation.Validation, factory),
+                new AbsolutePath(_groupFile),
+                [new AbsolutePath(_instancesDir) / "instgroups.json"]);
+
+            // the failed move fails no load: the instance is listed on the old directory —
+            // its game stays reachable — and the move is reported
+            Assert.Equal(InstListError.NoError, list.LoadList());
+            var instance = list.GetInstanceById("stuck");
+            Assert.NotNull(instance);
+            Assert.Equal(Path.Combine(instanceDir, ".minecraft"), instance.GameRoot.Value);
+            Assert.True(sink.Has(LogLevel.Warning, typeof(InstanceList).FullName!, ".minecraft"));
+
+            // the old directory is untouched
+            Assert.Equal("keepMe=1", File.ReadAllText(Path.Combine(instanceDir, ".minecraft", "options.txt")));
+        }
+        finally
+        {
+            factory.Dispose();
+            File.SetUnixFileMode(instanceDir, unixMode);
+        }
     }
 
     [Fact]

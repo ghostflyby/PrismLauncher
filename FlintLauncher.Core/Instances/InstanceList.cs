@@ -80,9 +80,11 @@ using System.Text.Json;
 using FlintLauncher.Core.Config;
 using FlintLauncher.Core.IO;
 using FlintLauncher.Core.Launch;
+using FlintLauncher.Core.Migration;
 using FlintLauncher.Core.Net;
 using FlintLauncher.Core.Settings;
 using FlintLauncher.Core.State;
+using Microsoft.Extensions.Logging;
 using TruePath;
 using TruePath.SystemIo;
 
@@ -1027,6 +1029,22 @@ public class InstanceList : INotifyCollectionChanged, INotifyPropertyChanged, IR
         var environment = Environment;
 
         var instanceRoot = RootDirOf(id) / id;
+
+        // the game directory settles before the instance exists, whatever its descriptor's
+        // state: an old .minecraft/ found here is moved (docs/reform/LAYERING.md section 8).
+        // A move that does not land fails no load — it is reported, the instance keeps the
+        // old directory (MinecraftInstance.GameRoot), and the next construction retries
+        try
+        {
+            LegacyInstanceConversion.SettleGameDirectory(instanceRoot, environment.LoggerFactory);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            environment.LoggerFactory.CreateLogger<InstanceList>().LogWarning(e,
+                "{InstanceDir}: .minecraft could not be moved to minecraft; the instance keeps using it where it is and the move is retried at the next load",
+                instanceRoot.Value);
+        }
+
         // the typed layer stack over the instance's settings/descriptor/playtime files
         // (discovery only lists converted directories — the legacy conversion pass
         // materialized instance.json)

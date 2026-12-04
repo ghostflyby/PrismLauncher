@@ -2,9 +2,9 @@
 // SPDX-FileCopyrightText: 2026 FlintLauncher Contributors
 //
 // Tests for the BaseInstance/MinecraftInstance ports over the typed layer stack:
-// instance.json (settings+identity) and playtime.json (the runtime time trio) —
-// everything synthetic (temp dirs). The dual-track guarantee is exercised directly: a
-// Prism-format instance.cfg is READ-ONLY on load and only converts on the first write.
+// instance.json (the descriptor), settings.json / .local/settings.json and playtime.json
+// (the runtime time trio) — everything synthetic (temp dirs). A Prism-format instance.cfg
+// is conversion material only: the fixtures that need one run the conversion pass.
 
 using System.Text.Json;
 using FlintLauncher.Core.Config;
@@ -178,27 +178,37 @@ public class InstanceTests : IDisposable
     }
 
     [Fact]
-    public void GameRoot_Always_Resolves_Minecraft_And_A_Layout_Entry_Renames_A_Leftover_DotMinecraft()
+    public void GameRoot_Is_Minecraft_And_Stays_On_The_Game_Until_The_Old_Directory_Moves()
     {
         var instance = CreateInstance();
-        // nothing exists yet -> the planned minecraft/ layout
+        // nothing exists yet -> minecraft/ is where the game goes
         Assert.Equal(FileSystemPathCombine(_root, "minecraft"), instance.GameRoot.Value);
 
-        // a leftover .minecraft does not flip the resolution: the launcher resolves one
-        // name (docs/reform/LAYERING.md section 1), and the passes that take a directory
-        // into the layout — the conversion, the start evolution — rename it. Anchored here
-        // on the evolution: the directory moves, and the resolution stays minecraft/
+        // an old .minecraft/ whose move did not land still carries the game: the launcher
+        // resolves one name (docs/reform/LAYERING.md section 1), and until the move lands
+        // the game root stays on the game rather than on a vacant minecraft/
         Directory.CreateDirectory(Path.Combine(_root, ".minecraft"));
         File.WriteAllText(Path.Combine(_root, ".minecraft", "options.txt"), "keepMe=1");
+        Assert.Equal(FileSystemPathCombine(_root, ".minecraft"), instance.GameRoot.Value);
+
+        // a minecraft/ that is an empty shell is vacant too: it does not take the game away
+        Directory.CreateDirectory(Path.Combine(_root, "minecraft"));
+        Assert.Equal(FileSystemPathCombine(_root, ".minecraft"), instance.GameRoot.Value);
+
+        // a minecraft/ that holds anything is the game directory, an old copy notwithstanding
+        File.WriteAllText(Path.Combine(_root, "minecraft", "options.txt"), "fresh=1");
         Assert.Equal(FileSystemPathCombine(_root, "minecraft"), instance.GameRoot.Value);
 
-        // the constructed descriptor is already at the current version; restore the
-        // pre-layering shape the anchor evolves from
+        // the layout entries move the old directory — anchored here on the evolution, over
+        // an empty shell: the shell gives way, the game content lands under the one name,
+        // and the resolution follows. The constructed descriptor is already at the current
+        // version; restore the pre-layering shape the anchor evolves from
+        File.Delete(Path.Combine(_root, "minecraft", "options.txt"));
         File.WriteAllText(JsonPath, """{"identity":{"name":"Anchor"},"misc":{"instanceType":"OneSix"}}""");
         Assert.True(InstanceLayoutEvolution.EvolveOne(new AbsolutePath(_root), TestInstanceEnvironment.Default()));
 
         Assert.False(Directory.Exists(Path.Combine(_root, ".minecraft")));
-        Assert.True(File.Exists(Path.Combine(_root, "minecraft", "options.txt")));
+        Assert.Equal("keepMe=1", File.ReadAllText(Path.Combine(_root, "minecraft", "options.txt")));
         Assert.Equal(FileSystemPathCombine(_root, "minecraft"), instance.GameRoot.Value);
     }
 
