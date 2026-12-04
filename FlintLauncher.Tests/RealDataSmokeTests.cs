@@ -34,7 +34,7 @@ public class RealDataSmokeTests
         // for the shape assertions below
         var user = TestGlobalSettings.CreateStore();
         var environment = new InstanceEnvironment(user.Monitor,
-            StoreJsonContext.Default.InstanceConfigFile, StoreJsonContext.Default.InstanceStateFile,
+            StoreJsonContext.Default.InstanceConfigFile, StoreJsonContext.Default.InstancePlaytimeFile,
             TestValidation.Validation, NullLoggerFactory.Instance);
 
         var instancesDir = Path.Combine(DataDir, "instances");

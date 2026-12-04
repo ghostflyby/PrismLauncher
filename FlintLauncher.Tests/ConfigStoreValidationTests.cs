@@ -223,7 +223,7 @@ public class ConfigStoreValidationTests : IDisposable
             StoreJsonContext.Default.FlintConfigFile,
             TestValidation.Validation, factory.CreateLogger<FlintConfigStore>());
         var environment = new InstanceEnvironment(user.Monitor, StoreJsonContext.Default.InstanceConfigFile,
-            StoreJsonContext.Default.InstanceStateFile, TestValidation.Validation, factory);
+            StoreJsonContext.Default.InstancePlaytimeFile, TestValidation.Validation, factory);
 
         // the user layer kept its violation: an instance that sets no memory side decides no
         // pair of its own, and one that sets a side does not re-run the member rules over the
@@ -374,7 +374,7 @@ public class ConfigStoreValidationTests : IDisposable
     {
         var factory = LoggerFactory.Create(builder => builder.AddProvider(sink));
         var environment = new InstanceEnvironment(null, StoreJsonContext.Default.InstanceConfigFile,
-            StoreJsonContext.Default.InstanceStateFile, TestValidation.Validation, factory);
+            StoreJsonContext.Default.InstancePlaytimeFile, TestValidation.Validation, factory);
         return (new InstanceConfigStore(root, environment), factory);
     }
 

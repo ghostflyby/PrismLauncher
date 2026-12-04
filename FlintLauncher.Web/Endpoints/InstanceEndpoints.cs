@@ -359,7 +359,7 @@ public static class InstanceEndpoints
                 {
                     // the instance's own layer: the derived gate states, every
                     // instance-layer member that is set (with its EFFECTIVE value — the
-                    // fold over flint.json) and the runtime time trio (instance-state.json).
+                    // fold over flint.json) and the runtime time trio (playtime.json).
                     // Keys the instance layer never set are absent — they inherit.
                     foreach (var entry in InstanceConfigKeys.All
                                  .OrderBy(e => e.Key, StringComparer.Ordinal))
@@ -374,9 +374,9 @@ public static class InstanceEndpoints
                         }
                     }
 
-                    node["lastLaunchTime"] = typed.StateStore.Current.LastLaunchTime;
-                    node["lastTimePlayed"] = typed.StateStore.Current.LastTimePlayed;
-                    node["totalTimePlayed"] = typed.StateStore.Current.TotalTimePlayed;
+                    node["lastLaunchTime"] = typed.PlaytimeStore.Current.LastLaunchTime;
+                    node["lastTimePlayed"] = typed.PlaytimeStore.Current.LastTimePlayed;
+                    node["totalTimePlayed"] = typed.PlaytimeStore.Current.TotalTimePlayed;
                 }
 
                 var dict = new Dictionary<string, JsonElement>();

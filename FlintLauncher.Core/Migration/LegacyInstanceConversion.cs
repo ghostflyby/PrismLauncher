@@ -9,7 +9,7 @@ using TruePath.SystemIo;
 
 namespace FlintLauncher.Core.Migration;
 
-/// <summary>The eager instance.cfg → instance.json / instance-state.json conversion.</summary>
+/// <summary>The eager instance.cfg → instance.json / playtime.json conversion.</summary>
 public static class LegacyInstanceConversion
 {
     /// <summary>What the pass did: how many instance directories converted, how many failed
@@ -58,9 +58,9 @@ public static class LegacyInstanceConversion
 
     /// <summary>Convert one instance directory: instance.json materializes from the
     /// gate-folded cfg payload through the instance store (its write path is where the rules
-    /// reach persistence), the runtime time trio lands in instance-state.json, and the cfg
-    /// stays untouched. A value the rules refuse is not imported and lands in
-    /// <paramref name="rejected"/>. Returns false when the directory is not pending.</summary>
+    /// reach persistence), the runtime time trio lands in playtime.json through the playtime
+    /// store, and the cfg stays untouched. A value the rules refuse is not imported and lands
+    /// in <paramref name="rejected"/>. Returns false when the directory is not pending.</summary>
     public static bool ConvertOne(AbsolutePath instanceDir, InstanceEnvironment environment,
         ICollection<RejectedLegacyValue>? rejected = null)
     {
@@ -77,11 +77,13 @@ public static class LegacyInstanceConversion
 
         // the trio's seed lands FIRST: a failure after the config half would leave the
         // directory no longer pending, and the trio has no other seed — this order keeps the
-        // retry self-healing
-        var statePath = instanceDir / "instance-state.json";
-        if (!statePath.ExistsFile())
+        // retry self-healing. The seed rides the playtime store's ordinary write path (a
+        // migration never writes a store file itself) and takes the trio only while the
+        // store's file is still absent, so a retry never clobbers the seed it laid before.
+        var playtime = new InstancePlaytimeStore(instanceDir, environment);
+        if (!playtime.Exists)
         {
-            var state = new InstanceStateFile();
+            var state = new InstancePlaytimeFile();
             if (ReadTime(ini, "lastLaunchTime") is { } lastLaunchTime)
             {
                 state = state with { LastLaunchTime = lastLaunchTime };
@@ -97,7 +99,7 @@ public static class LegacyInstanceConversion
                 state = state with { TotalTimePlayed = totalTimePlayed };
             }
 
-            new TypedJsonFile<InstanceStateFile>(statePath, environment.StateInfo).Save(state);
+            playtime.Update(_ => state);
         }
 
         var store = new InstanceConfigStore(instanceDir, environment);

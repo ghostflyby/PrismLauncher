@@ -3,8 +3,8 @@
 //
 // The instance.json record domain — Identity / Launch / Managed / Export / Misc — the
 // same domain split as the core config. One file per instance directory next
-// to the untouched mmc-pack.json + patches/ (read-compat) and the machine-local
-// instance-state.json (the runtime time trio lives there, not here).
+// to the untouched mmc-pack.json + patches/ (read-compat) and playtime.json
+// (the runtime time trio lives there, not here).
 //
 // Layering shape: every MEMBER is NULLABLE — null means "not set at this layer,
 // inherit from the user layer (flint.json) below". The gate booleans of the old instance.cfg

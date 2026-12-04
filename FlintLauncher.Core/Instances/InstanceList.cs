@@ -180,7 +180,7 @@ public class InstanceList : INotifyCollectionChanged, INotifyPropertyChanged, IR
     }
 
     /// <summary>The typed instance-layer environment: the user-layer flint.json store
-    /// plus the instance.json / instance-state.json type infos. The C++ passed the global
+    /// plus the instance.json / playtime.json type infos. The C++ passed the global
     /// SettingsObject here; the typed stack replaced it.</summary>
     public InstanceEnvironment Environment { get; }
 

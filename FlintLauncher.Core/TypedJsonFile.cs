@@ -3,7 +3,7 @@
 //
 // Strongly-typed JSON file infrastructure: one instance per file, load-or-
 // default, atomic write, and a stateVersion evolution hook. Consumers (launcher-state.json,
-// migration/*.json, instance-state.json, flint.json, instance.json) pass the
+// migration/*.json, playtime.json, flint.json, instance.json) pass the
 // source-generated JsonTypeInfo<T> from StoreJsonContext — reflection-based serialization
 // never enters the picture (Native AOT red line: a missing root registration is a runtime
 // failure, not a compile error).
@@ -18,7 +18,7 @@ using TruePath.SystemIo;
 namespace FlintLauncher.Core;
 
 /// <summary>Marker for state records persisted with a <c>stateVersion</c> discriminator (
-/// launcher-state.json, instance-state.json). The property must be serialized so the
+/// launcher-state.json, playtime.json). The property must be serialized so the
 /// evolution gate can read the on-disk version.</summary>
 public interface IStateVersioned
 {
@@ -162,6 +162,24 @@ public static class TypedJsonFileVersioning
     {
         var latest = currentDefault();
         var loaded = file.LoadOrDefault(() => latest, mergeWithDefault);
-        return loaded.StateVersion == latest.StateVersion ? loaded : evolve(loaded.StateVersion, loaded);
+        return Gate(loaded, latest, evolve);
     }
+
+    /// <summary>The <see cref="LoadEvolved"/> gate for a caller that models an absent
+    /// payload as null (the playtime store's legacy absorb): null when the file is
+    /// missing/unreadable/corrupt — the caller keeps waiting instead of landing the
+    /// default — otherwise the payload after the same single gate.</summary>
+    public static TU? LoadEvolvedOrNull<TU>(this TypedJsonFile<TU> file, Func<TU> currentDefault,
+        Func<int, TU, TU> evolve)
+        where TU : class, IStateVersioned
+    {
+        var loaded = file.LoadOrNull();
+        return loaded is null ? null : Gate(loaded, currentDefault(), evolve);
+    }
+
+    // the one version comparison: equal versions pass, anything else (older schema, or a
+    // newer schema from a downgrade) belongs to the caller's migration function
+    private static TU Gate<TU>(TU loaded, TU latest, Func<int, TU, TU> evolve)
+        where TU : class, IStateVersioned =>
+        loaded.StateVersion == latest.StateVersion ? loaded : evolve(loaded.StateVersion, loaded);
 }

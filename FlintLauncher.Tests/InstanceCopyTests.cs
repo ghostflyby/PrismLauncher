@@ -6,8 +6,10 @@
 // upstream MainWindow::on_actionCopyInstance_triggered flow (dialog -> task -> staging).
 // the source here is Prism format (instance.cfg, read-only); the copy's metadata fixups
 // run through the typed adapter, so the staged folder commits as Flint format (instance.json
-// + instance-state.json) while the copied cfg stays untouched on disk.
+// + playtime.json) while the copied cfg stays untouched on disk.
 
+using System.Text.Json;
+using FlintLauncher.Core;
 using FlintLauncher.Core.Config;
 using FlintLauncher.Core.Instances;
 using FlintLauncher.Core.IO;
@@ -160,9 +162,9 @@ public class InstanceCopyTests : IDisposable
         Assert.Equal("Copied", list.GetInstanceGroup("Source Copy"));
 
         // keepPlaytime=true: the copied playtime survives (the source's read-only cfg seed
-        // was carried into the copy's instance-state.json)
-        var copyState = await File.ReadAllTextAsync(Path.Combine(copiedDir, "instance-state.json"));
-        Assert.Contains("1234", copyState);
+        // was carried into the copy's playtime.json)
+        var copyPlaytime = await File.ReadAllTextAsync(Path.Combine(copiedDir, "playtime.json"));
+        Assert.Contains("1234", copyPlaytime);
     }
 
     [Fact]
@@ -180,12 +182,18 @@ public class InstanceCopyTests : IDisposable
         // the copied cfg still carries the source's number (read-compat, never rewritten)…
         Assert.Contains("totalTimePlayed=1234",
             await File.ReadAllTextAsync(Path.Combine(copyDir, "instance.cfg")));
-        // …but the authoritative state file is zeroed
+        // …but the authoritative playtime.json is zeroed
         var copy = new MinecraftInstance(
             new InstanceJsonSettingsObject(new AbsolutePath(copyDir), _global.Environment),
             new AbsolutePath(copyDir));
         Assert.Equal(0, copy.TotalTimePlayed());
         Assert.Equal(0, copy.LastTimePlayed());
+        var stored = JsonSerializer.Deserialize(
+            await File.ReadAllTextAsync(Path.Combine(copyDir, "playtime.json")),
+            StoreJsonContext.Default.InstancePlaytimeFile);
+        Assert.NotNull(stored);
+        Assert.Equal(0, stored.TotalTimePlayed);
+        Assert.Equal(0, stored.LastTimePlayed);
     }
 
     [Fact]

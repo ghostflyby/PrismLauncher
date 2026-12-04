@@ -38,7 +38,7 @@ public class SettingsObjectTests : IDisposable
 
     private InstanceJsonSettingsObject Settings(FlintConfigStore? user = null) =>
         new(_root, new InstanceEnvironment(user?.Monitor, StoreJsonContext.Default.InstanceConfigFile,
-            StoreJsonContext.Default.InstanceStateFile, TestValidation.Validation,
+            StoreJsonContext.Default.InstancePlaytimeFile, TestValidation.Validation,
             NullLoggerFactory.Instance));
 
     /// <summary>A user layer with one non-default member (the fold's lower layer).</summary>
@@ -151,7 +151,7 @@ public class SettingsObjectTests : IDisposable
     }
 
     [Fact]
-    public void StateTrio_RoutesToInstanceStateFile()
+    public void StateTrio_RoutesToPlaytimeFile()
     {
         var settings = Settings();
         settings.RegisterSetting("lastLaunchTime", 0L);
@@ -163,11 +163,11 @@ public class SettingsObjectTests : IDisposable
         settings.Set("totalTimePlayed", 3600L);
         settings.Set("lastTimePlayed", 120L);
 
-        // the trio NEVER lands in instance.json — it is instance-state.json
+        // the trio NEVER lands in instance.json — it is playtime.json
         Assert.False(JsonPath.ExistsFile());
-        Assert.True((_root / "instance-state.json").ExistsFile());
+        Assert.True((_root / "playtime.json").ExistsFile());
 
-        // a fresh adapter reloads the trio from the state file
+        // a fresh adapter reloads the trio from the playtime file
         var reloaded = Settings();
         reloaded.RegisterSetting("lastLaunchTime", 0L);
         reloaded.RegisterSetting("lastTimePlayed", 0L);

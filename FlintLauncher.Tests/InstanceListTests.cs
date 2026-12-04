@@ -732,7 +732,7 @@ public class InstanceListTests : IDisposable
         Directory.CreateDirectory(played);
         File.WriteAllLines(Path.Combine(played, "instance.cfg"),
             ["InstanceType=OneSix", "name=P", "totalTimePlayed=3600"]);
-        // the trio reaches launcher-state through the conversion (instance-state.json's seed)
+        // the trio reaches launcher-state through the conversion (playtime.json's seed)
         TestLegacyConversion.Convert(new AbsolutePath(_instancesDir));
 
         // the migration hook is launcher-state.json's Playtime state (the former
@@ -747,6 +747,35 @@ public class InstanceListTests : IDisposable
         // second load does not accumulate again
         list.LoadList();
         Assert.Equal(3600, state.Current.Playtime.Total);
+    }
+
+    [Fact]
+    public void TotalPlayTime_Counts_The_Absorbed_Legacy_State_File()
+    {
+        // the pre-layering upgrade shape: the descriptor exists, the trio still sits in
+        // instance-state.json and playtime.json is absent — the playtime store absorbs the
+        // legacy trio when the list constructs the instance's adapter (LoadInstance), which
+        // happens BEFORE the launcher-wide total migrates at the tail of the load pass, so
+        // the total counts the absorbed real values and not zeros.
+        var played = Path.Combine(_instancesDir, "upgraded");
+        Directory.CreateDirectory(played);
+        File.WriteAllLines(Path.Combine(played, "instance.cfg"),
+            ["InstanceType=OneSix", "name=U", "uuid=0123456789abcdef0123456789abcdef"]);
+        TestLegacyConversion.ConvertOne(new AbsolutePath(played));
+        File.Delete(Path.Combine(played, "playtime.json"));
+        File.WriteAllText(Path.Combine(played, "instance-state.json"),
+            """{"stateVersion":1,"lastLaunchTime":1700000000000,"lastTimePlayed":120,"totalTimePlayed":3600}""");
+
+        var state = TestLauncherState.Create();
+        var list = CreateList(state);
+        Assert.Equal(InstListError.NoError, list.LoadList());
+
+        var inst = list.GetInstanceById("upgraded");
+        Assert.NotNull(inst);
+        Assert.Equal(3600, inst.TotalTimePlayed()); // absorbed, in the live adapter
+        Assert.Equal(3600, state.Current.Playtime.Total); // the total migrated from it
+        Assert.True(state.Current.Playtime.Migrated);
+        Assert.True(File.Exists(Path.Combine(played, "playtime.json"))); // absorb landed
     }
 
     // ---------------------------------------------------------------- staging/commit

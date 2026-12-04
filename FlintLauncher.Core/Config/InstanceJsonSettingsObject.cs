@@ -12,7 +12,7 @@
 //    directory is Flint format already — the manual migration converted any instance.cfg
 //    before discovery listed the instance).
 //  - The runtime time trio (lastLaunchTime/lastTimePlayed/totalTimePlayed) routes to
-//    instance-state.json, never to the config.
+//    playtime.json, never to the config.
 //  - The Override* gates are DERIVED: reading computes "any family member set"; writing
 //    false clears the family. The passthrough pair reads the user layer and drops
 //    instance-side writes.
@@ -33,8 +33,8 @@ public sealed class InstanceJsonSettingsObject(AbsolutePath instanceRoot, Instan
     /// <summary>The typed instance.json store (dual-track marker + write target).</summary>
     public InstanceConfigStore ConfigStore { get; } = new(instanceRoot, environment);
 
-    /// <summary>The typed instance-state.json store (the runtime time trio).</summary>
-    public InstanceStateStore StateStore { get; } = new(instanceRoot, environment.StateInfo);
+    /// <summary>The typed playtime.json store (the runtime time trio).</summary>
+    public InstancePlaytimeStore PlaytimeStore { get; } = new(instanceRoot, environment);
 
     /// <summary>The live user-layer read face (flint.json) when one is wired, for hosts that
     /// hand the same stack onward — null on bare fixtures.</summary>
@@ -49,18 +49,18 @@ public sealed class InstanceJsonSettingsObject(AbsolutePath instanceRoot, Instan
         switch (setting.Id)
         {
             case "lastLaunchTime":
-                StateStore.Update(s => s with { LastLaunchTime = Variant.AsLong(value) });
+                PlaytimeStore.Update(s => s with { LastLaunchTime = Variant.AsLong(value) });
                 break;
             case "lastTimePlayed":
-                StateStore.Update(s => s with { LastTimePlayed = Variant.AsLong(value) });
+                PlaytimeStore.Update(s => s with { LastTimePlayed = Variant.AsLong(value) });
                 break;
             case "totalTimePlayed":
-                StateStore.Update(s => s with { TotalTimePlayed = Variant.AsLong(value) });
+                PlaytimeStore.Update(s => s with { TotalTimePlayed = Variant.AsLong(value) });
                 break;
             default:
                 ConfigStore.Update(current => Apply(setting.Id, current, value));
                 // the trio's home lands beside the config on the first write of any kind
-                StateStore.EnsureMaterialized();
+                PlaytimeStore.EnsureMaterialized();
                 break;
         }
     }
@@ -75,7 +75,7 @@ public sealed class InstanceJsonSettingsObject(AbsolutePath instanceRoot, Instan
         }
 
         ConfigStore.Update(current => Apply(setting.Id, current, null));
-        StateStore.EnsureMaterialized();
+        PlaytimeStore.EnsureMaterialized();
     }
 
     /// <summary>One store commit for every config-backed write of the batch: the candidate
@@ -91,7 +91,7 @@ public sealed class InstanceJsonSettingsObject(AbsolutePath instanceRoot, Instan
         {
             ConfigStore.Update(current => layer.Aggregate(current,
                 (payload, write) => Apply(write.Setting.Id, payload, write.Value)));
-            StateStore.EnsureMaterialized();
+            PlaytimeStore.EnsureMaterialized();
         }
 
         foreach (var (setting, value) in batch.Where(static write => IsStateKey(write.Setting.Id)))
@@ -111,9 +111,9 @@ public sealed class InstanceJsonSettingsObject(AbsolutePath instanceRoot, Instan
         {
             return setting.Id switch
             {
-                "lastLaunchTime" => StateStore.Current.LastLaunchTime,
-                "lastTimePlayed" => StateStore.Current.LastTimePlayed,
-                _ => StateStore.Current.TotalTimePlayed,
+                "lastLaunchTime" => PlaytimeStore.Current.LastLaunchTime,
+                "lastTimePlayed" => PlaytimeStore.Current.LastTimePlayed,
+                _ => PlaytimeStore.Current.TotalTimePlayed,
             };
         }
 

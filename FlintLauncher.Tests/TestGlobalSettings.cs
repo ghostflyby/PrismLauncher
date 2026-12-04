@@ -78,7 +78,7 @@ internal sealed class TestGlobalSettings
 
     /// <summary>The instance-layer environment over this store (the typed stack).</summary>
     public InstanceEnvironment Environment => new(Store.Monitor,
-        StoreJsonContext.Default.InstanceConfigFile, StoreJsonContext.Default.InstanceStateFile,
+        StoreJsonContext.Default.InstanceConfigFile, StoreJsonContext.Default.InstancePlaytimeFile,
         TestValidation.Validation, NullLoggerFactory.Instance);
 
     public static implicit operator InstanceEnvironment(TestGlobalSettings settings) => settings.Environment;
@@ -127,7 +127,7 @@ internal static class TestValidation
 internal static class TestInstanceEnvironment
 {
     public static InstanceEnvironment Default(FlintConfigStore? user = null) => new(user?.Monitor,
-        StoreJsonContext.Default.InstanceConfigFile, StoreJsonContext.Default.InstanceStateFile,
+        StoreJsonContext.Default.InstanceConfigFile, StoreJsonContext.Default.InstancePlaytimeFile,
         TestValidation.Validation, NullLoggerFactory.Instance);
 }
 

@@ -16,7 +16,7 @@
 // drop gate=false values into inheritance.
 //
 // The runtime time trio (lastLaunchTime/lastTimePlayed/totalTimePlayed) is NOT here — it
-// lives in instance-state.json and is routed by the settings adapter directly.
+// lives in playtime.json and is routed by the settings adapter directly.
 //
 // The passthrough pair (ConsoleMaxLines/ConsoleOverflowStop) is deliberately global-only:
 // reads come from the user layer, instance-side writes are dropped (non-layered).

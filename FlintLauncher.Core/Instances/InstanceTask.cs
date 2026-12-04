@@ -63,7 +63,7 @@ public abstract class InstanceTask
     private string? _originalInstanceId;
 
     /// <summary>The typed instance-layer environment: user flint.json store + the
-    /// instance.json/instance-state.json type infos. Set through
+    /// instance.json/playtime.json type infos. Set through
     /// <see cref="SetParentEnvironment"/> (the InstanceStaging wrapper does it before the
     /// task runs); the creation tasks build their staged instances with it.</summary>
     protected InstanceEnvironment? Environment { get; private set; }

@@ -12,7 +12,7 @@ using JdkFind;
 namespace FlintLauncher.Core;
 
 /// <summary>The serializer context of the store records (flint.json, instance.json,
-/// instance-state.json, launcher-state.json, secrets.json, the migration decision records —
+/// playtime.json, launcher-state.json, secrets.json, the migration decision records —
 /// the typed-JSON stores of docs/reform/LAYERING.md section 6): one property per line,
 /// camelCase members, unset members omitted at write time. The naming policy and the
 /// converters are the wire context's, so the member names of files already written keep
@@ -69,6 +69,6 @@ namespace FlintLauncher.Core;
 [JsonSerializable(typeof(InstanceMiscConfig))]
 [JsonSerializable(typeof(InstanceConsoleConfig))]
 [JsonSerializable(typeof(InstanceGameTimeConfig))]
-// instance-state.json — TypedJsonFile root (the per-instance runtime time trio)
-[JsonSerializable(typeof(InstanceStateFile))]
+// playtime.json — TypedJsonFile root (the per-instance time trio)
+[JsonSerializable(typeof(InstancePlaytimeFile))]
 public sealed partial class StoreJsonContext : JsonSerializerContext;

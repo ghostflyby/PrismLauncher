@@ -252,7 +252,7 @@ public static class WebHostBuilder
                 new InstanceEnvironment(
                     sp.GetRequiredService<IOptionsMonitor<FlintConfigFile>>(),
                     StoreJsonContext.Default.InstanceConfigFile,
-                    StoreJsonContext.Default.InstanceStateFile,
+                    StoreJsonContext.Default.InstancePlaytimeFile,
                     sp.GetRequiredService<FlintValidation>(),
                     sp.GetRequiredService<ILoggerFactory>()),
                 paths.GroupsFile,

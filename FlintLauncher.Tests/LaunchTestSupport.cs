@@ -104,7 +104,7 @@ public class GlobalLaunchSettingsStub
     /// <summary>The typed instance environment over this store (the instance.json stack).</summary>
     public InstanceEnvironment Environment =>
         new(Store.Monitor, StoreJsonContext.Default.InstanceConfigFile,
-            StoreJsonContext.Default.InstanceStateFile, TestValidation.Validation,
+            StoreJsonContext.Default.InstancePlaytimeFile, TestValidation.Validation,
             NullLoggerFactory.Instance);
 
     public static implicit operator InstanceEnvironment(
@@ -247,7 +247,7 @@ public sealed class LaunchFixture : IDisposable
             new InstanceJsonSettingsObject(
                 new AbsolutePath(instanceRoot), new InstanceEnvironment(
                     Global.Store.Monitor, StoreJsonContext.Default.InstanceConfigFile,
-                    StoreJsonContext.Default.InstanceStateFile, TestValidation.Validation,
+                    StoreJsonContext.Default.InstancePlaytimeFile, TestValidation.Validation,
                     NullLoggerFactory.Instance)),
             new AbsolutePath(instanceRoot),
             // the ctor-injected store root (InstanceList does the same in the host): the

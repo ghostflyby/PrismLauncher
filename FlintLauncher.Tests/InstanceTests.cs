@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 FlintLauncher Contributors
 //
 // Tests for the BaseInstance/MinecraftInstance ports over the typed layer stack:
-// instance.json (settings+identity) and instance-state.json (the runtime time trio) —
+// instance.json (settings+identity) and playtime.json (the runtime time trio) —
 // everything synthetic (temp dirs). The dual-track guarantee is exercised directly: a
 // Prism-format instance.cfg is READ-ONLY on load and only converts on the first write.
 
@@ -36,7 +36,7 @@ public class InstanceTests : IDisposable
     }
 
     private string JsonPath => Path.Combine(_root, "instance.json");
-    private string StatePath => Path.Combine(_root, "instance-state.json");
+    private string PlaytimePath => Path.Combine(_root, "playtime.json");
 
     private InstanceJsonSettingsObject Settings() =>
         new(new AbsolutePath(_root), TestInstanceEnvironment.Default(_global.Store));
@@ -234,24 +234,24 @@ public class InstanceTests : IDisposable
     }
 
     [Fact]
-    public void Playtime_AccumulatesIntoInstanceStateFile()
+    public void Playtime_AccumulatesIntoPlaytimeFile()
     {
         var instance = CreateInstance();
         Assert.Equal(0, instance.TotalTimePlayed());
         // construction persisted the fresh identity (uuid) — which converts the whole
-        // instance, state side included (zeros)
+        // instance, trio side included (zeros)
 
         instance.SetMinecraftRunning(true);
         Assert.Equal(0, instance.TotalTimePlayed()); // reset base while running
         Assert.True(instance.LastLaunch() > 0);
-        Assert.True(File.Exists(StatePath)); // the launch stamped instance-state.json
+        Assert.True(File.Exists(PlaytimePath)); // the launch stamped playtime.json
 
         instance.SetMinecraftRunning(false);
-        // ~0 seconds elapsed, but the state file must carry the bookkeeping
+        // ~0 seconds elapsed, but the playtime file must carry the bookkeeping
         Assert.True(instance.TotalTimePlayed() >= 0);
         Assert.True(Variant.AsLong(instance.Settings.Get("lastTimePlayed")) >= 0);
 
-        // the trio survives a reload (instance-state.json, not instance.json)
+        // the trio survives a reload (playtime.json, not instance.json)
         var reloaded = new MinecraftInstance(Settings(), new AbsolutePath(_root));
         Assert.Equal(instance.TotalTimePlayed(), reloaded.TotalTimePlayed());
         Assert.Equal(instance.LastLaunch(), reloaded.LastLaunch());
@@ -264,7 +264,7 @@ public class InstanceTests : IDisposable
         var instance = CreateInstance();
         instance.SetMinecraftRunning(true);
         instance.SetMinecraftRunning(false);
-        // RecordGameTime=false: no bookkeeping at all (upstream returns early) — the state
+        // RecordGameTime=false: no bookkeeping at all (upstream returns early) — the playtime
         // file (materialized by the identity write) still carries zeros
         Assert.Equal(0, instance.LastLaunch());
         Assert.Equal(0, instance.TotalTimePlayed());
@@ -312,10 +312,10 @@ public class InstanceTests : IDisposable
         ]);
 
         // the migration pass materializes BOTH halves before the store reads anything (the
-        // trio's seed lands in instance-state.json, the gate-folded payload in instance.json)
+        // trio's seed lands in playtime.json, the gate-folded payload in instance.json)
         TestLegacyConversion.ConvertOne(new AbsolutePath(_root));
         Assert.True(File.Exists(JsonPath));
-        Assert.True(File.Exists(StatePath));
+        Assert.True(File.Exists(PlaytimePath));
 
         var instance = new MinecraftInstance(Settings(), new AbsolutePath(_root));
         // reads come from the converted layer (gate honored: gate=true keeps the value)
@@ -336,6 +336,38 @@ public class InstanceTests : IDisposable
         Assert.Equal("0123456789abcdef0123456789abcdef", reloaded.Uuid);
         Assert.Equal(2048, Variant.AsInt(reloaded.Settings.Get("MaxMemAlloc")));
         Assert.Equal(3600, reloaded.TotalTimePlayed());
+    }
+
+    [Fact]
+    public void Conversion_TrioSeed_Takes_Legacy_Values_Only_Until_Playtime_Exists()
+    {
+        // a pass interrupted after the trio's seed left playtime.json behind but no
+        // instance.json — the directory is still pending, so the retry runs the seed step
+        // again against a cfg whose trio values differ. Re-runnability (§8): the legacy
+        // value never replaces a value that is set, so the earlier seed survives and only
+        // the config half completes.
+        File.WriteAllLines(_cfgPath,
+        [
+            "[General]",
+            "name=Retry Inst",
+            "uuid=0123456789abcdef0123456789abcdef",
+            "InstanceType=OneSix",
+            "totalTimePlayed=3600",
+        ]);
+        File.WriteAllText(PlaytimePath,
+            """{"stateVersion":1,"lastLaunchTime":1700000000000,"lastTimePlayed":120,"totalTimePlayed":99}""");
+
+        Assert.True(TestLegacyConversion.ConvertOne(new AbsolutePath(_root)));
+        Assert.True(File.Exists(JsonPath)); // the interrupted config half completed
+
+        var instance = new MinecraftInstance(Settings(), new AbsolutePath(_root));
+        Assert.Equal("Retry Inst", instance.Name());
+        Assert.Equal(99, instance.TotalTimePlayed()); // the first seed, not the cfg's 3600
+        Assert.Equal(1700000000000, instance.LastLaunch());
+        Assert.Equal(120, Variant.AsLong(instance.Settings.Get("lastTimePlayed")));
+
+        // fully converted: a further pass is a no-op
+        Assert.False(TestLegacyConversion.ConvertOne(new AbsolutePath(_root)));
     }
 
     [Fact]
