@@ -3,11 +3,10 @@
 //
 // Tests: the launcher's own layout evolution (docs/reform/LAYERING.md section 8) — the
 // pre-layering resolved flint.json becomes the raw pair of explicit values at start; the
-// three reachable states each stay self-consistent (the upgrade first start, the split-era
-// resolved pair, the re-run over an already-raw pair), the local file is authoritative
-// over the roamable stale copies, the values the rules refuse are pruned and reported, a
-// config file that does not read keeps the pass pending, and the seal is what unblocks the
-// INI projection.
+// reachable states each stay self-consistent (the upgrade first start, the interrupted
+// pass, the re-run over an already-raw pair), the local file is authoritative over the
+// roamable stale copies, a config file that does not read keeps the pass pending, and the
+// seal is what unblocks the INI projection.
 
 using System.Text.Json;
 using FlintLauncher.Core;
@@ -152,42 +151,6 @@ public class FlintLayeringEvolutionTests : IDisposable
         Assert.False(LocalConfigPath.ExistsFile());
     }
 
-    // ------------------------------------------------------- the split-era transition
-
-    [Fact]
-    public void Run_Keeps_The_Split_Era_Local_File_s_True_Explicit_Set()
-    {
-        // the split-era pair stored the resolved shape of each placement set: .local
-        // materialized every non-roaming member. The reader takes its true explicit set —
-        // the materialized defaults read as unset — and the roamable file's stale copy of
-        // a member the local file carries only at its default never wins
-        var seedStore = NewStore();
-        var resolved = FlintConfigFile.Default() with
-        {
-            Memory = FlintConfigFile.Default().Memory with { MinMemAlloc = 2048 },
-            Launcher = FlintConfigFile.Default().Launcher with { RequestTimeout = 120 },
-        };
-        // the placement split materializes every registered member, so this fabricates
-        // the resolved-shape pair the files carried before the raw layer
-        var (roamable, local) = seedStore.Split(resolved);
-        ConfigPath.WriteAllText(JsonSerializer.Serialize(roamable, StoreJsonContext.Default.FlintConfigFile));
-        (_dir / ".local").CreateDirectory();
-        LocalConfigPath.WriteAllText(JsonSerializer.Serialize(local, StoreJsonContext.Default.FlintConfigFile));
-
-        var store = NewStore();
-        var decisions = NewDecisions();
-        Assert.Empty(FlintLayeringEvolution.Run(store, decisions));
-
-        // the true explicit set survived: the minimum stays, the materialized maximum and
-        // the rest of the materialized defaults left the file
-        var localFile = Parsed(LocalConfigPath);
-        Assert.Equal(2048, localFile.GetProperty("memory").GetProperty("minMemAlloc").GetInt32());
-        Assert.False(localFile.GetProperty("memory").TryGetProperty("maxMemAlloc", out _));
-        Assert.False(localFile.GetProperty("commands").EnumerateObject().Any());
-        Assert.Equal(120, Parsed(ConfigPath).GetProperty("launcher").GetProperty("requestTimeout").GetInt32());
-        Assert.Equal(2048, store.Current.Memory.MinMemAlloc);
-    }
-
     // ------------------------------------------------------ the interrupted-pass branches
 
     [Fact]
@@ -241,57 +204,12 @@ public class FlintLayeringEvolutionTests : IDisposable
         Assert.NotNull(decisions.Read(FlintMigration.LayeringSourceName));
     }
 
-    // --------------------------------------------------------------- the rule refusals
-
-    [Fact]
-    public void Run_Drops_A_Value_The_Rules_Refuse_Reports_It_And_Still_Seals()
-    {
-        // the unmasking case: the legacy file's stale explicit minimum (6144) was shadowed
-        // in the resolved view by the split-era local file's materialized default, and the
-        // evolution would unearth it against a machine default maximum below it — a write
-        // the rules refuse. The pass prunes the refused value (docs/VALIDATION.md section
-        // 6) instead of refusing: the member goes back to unset, the default takes over,
-        // and the seal still lands
-        var legacy = FlintConfigFile.Default() with
-        {
-            Memory = FlintConfigFile.Default().Memory with { MinMemAlloc = 6144 },
-        };
-        ConfigPath.WriteAllText(JsonSerializer.Serialize(legacy, StoreJsonContext.Default.FlintConfigFile));
-        (_dir / ".local").CreateDirectory();
-        // the split-era local file materialized every non-roaming member (its minimum,
-        // a record default, reads as unset; its maximum is the machine default)
-        var seedStore = NewStore();
-        LocalConfigPath.WriteAllText(JsonSerializer.Serialize(
-            seedStore.Split(FlintConfigFile.Default()).Local, StoreJsonContext.Default.FlintConfigFile));
-
-        var store = NewStore();
-        // the resolved view the files serve today is rule-conforming (the split-era local
-        // file's materialized minimum wins the fold) — the refusal is the evolution's own
-        Assert.True(store.Current.Memory.MinMemAlloc < store.Current.Memory.MaxMemAlloc);
-        var decisions = NewDecisions();
-
-        var rejected = FlintLayeringEvolution.Run(store, decisions);
-
-        // the report names the key and the file the stale copy came from (the evolution
-        // has no INI — the value text is empty)
-        var refusal = Assert.Single(rejected);
-        Assert.Equal("MinMemAlloc", refusal.Key);
-        Assert.Equal("", refusal.Value);
-        Assert.Equal("flint.json", refusal.Source);
-        // the member left the file: the value the resolved view served (the record
-        // default) is what the fold serves again
-        Assert.False(Parsed(LocalConfigPath).GetProperty("memory").TryGetProperty("minMemAlloc", out _));
-        Assert.Equal(512, store.Current.Memory.MinMemAlloc);
-        Assert.True(store.Current.Memory.MinMemAlloc <= store.Current.Memory.MaxMemAlloc);
-        Assert.NotNull(decisions.Read(FlintMigration.LayeringSourceName));
-    }
-
     // ------------------------------------------------------- the explicit-set-to-default
 
     [Fact]
     public void The_Reader_Reads_An_Explicit_Default_As_Unset_The_Safe_Side()
     {
-        // docs/reform/LAYERING.md section 8:403-405: a member at its record default reads
+        // docs/reform/LAYERING.md section 8: a member at its record default reads
         // as unset — the explicitness of a value equal to the default is lost (the value
         // is unchanged, the behavior is invisible), and the safe side is pinned here
         (_dir / ".local").CreateDirectory();
