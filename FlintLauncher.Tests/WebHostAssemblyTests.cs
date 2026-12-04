@@ -167,26 +167,32 @@ public class WebHostAssemblyTests
 
             // the host still starts: the evolution failure is a logged warning, never an
             // assembly failure — the pre-layering layout runs fine
-            using var app = WebHostBuilder.BuildWebApplication(
-                ["--home-dir", home, "--urls", "http://127.0.0.1:0"]);
-
-            using var logStream = new FileStream(Path.Combine(home, "state", "logs", "Flint-0.log"),
-                FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            using var logReader = new StreamReader(logStream);
-            Assert.Contains("did not evolve", logReader.ReadToEnd());
+            using (var app = WebHostBuilder.BuildWebApplication(
+                ["--home-dir", home, "--urls", "http://127.0.0.1:0"]))
+            using (var logStream = new FileStream(Path.Combine(home, "state", "logs", "Flint-0.log"),
+                FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            using (var logReader = new StreamReader(logStream))
+            {
+                Assert.Contains("did not evolve", logReader.ReadToEnd());
+            }
 
             // the layout is untouched and unsealed — the next start retries
             Assert.Equal("""{"memory":{"minMemAlloc":2048}}""",
                 File.ReadAllText(Path.Combine(home, "config", "flint.json")));
             Assert.False(File.Exists(Path.Combine(home, "state", "migration", "flint-layering.json")));
 
+            // the two runs do not overlap, and the host goes before the directory it
+            // watches: the config store watches .local/ recursively, and on Windows the
+            // name of a watched directory stays taken until the watcher's handle closes
             Directory.Delete(Path.Combine(home, "data", ".local", "flint.json"));
-            using var second = WebHostBuilder.BuildWebApplication(
-                ["--home-dir", home, "--urls", "http://127.0.0.1:0"]);
-            Assert.Equal(2048, JsonDocument.Parse(
-                    File.ReadAllText(Path.Combine(home, "data", ".local", "flint.json"))).RootElement
-                .GetProperty("memory").GetProperty("minMemAlloc").GetInt32());
-            Assert.True(File.Exists(Path.Combine(home, "state", "migration", "flint-layering.json")));
+            using (var second = WebHostBuilder.BuildWebApplication(
+                ["--home-dir", home, "--urls", "http://127.0.0.1:0"]))
+            {
+                Assert.Equal(2048, JsonDocument.Parse(
+                        File.ReadAllText(Path.Combine(home, "data", ".local", "flint.json"))).RootElement
+                    .GetProperty("memory").GetProperty("minMemAlloc").GetInt32());
+                Assert.True(File.Exists(Path.Combine(home, "state", "migration", "flint-layering.json")));
+            }
         }
         finally
         {
