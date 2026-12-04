@@ -1,7 +1,7 @@
 # Data 聚类设计（架构革新 · data）
 
 状态：**决议已定**（2026-10-02）。
-修订：2026-10-02 CACHE.md E2 将 java/ 改判 store（D9/§2 已同步）；§2 补 secrets.json（CONFIG.md C4 过渡位）。
+修订：2026-10-02 CACHE.md E2 将 java/ 改判 store（D9/§2 已同步）；§2 补 secrets.json（CONFIG.md C4 过渡位）。2026-12-04 [LAYERING.md](LAYERING.md) revises D4 and §2: `instance.json` is the data descriptor (identity, type, managed pack, linked instances, export); instance config lives in `settings.json` (roamable) and `.local/settings.json` (non-roaming); `instance-state.json` is replaced by the syncable `playtime.json`; the uuid is syncable data. §2 is updated to match. `accounts.json` and `secrets.json` are the secret class — neither roamable nor non-roaming data.
 事实输入：[FILE-LAYOUT-ANALYSIS.md](FILE-LAYOUT-ANALYSIS.md) + 2026-10-02 data 聚类审计（端点硬编码、死代码、寻址地基盘点）。
 
 ---
@@ -34,14 +34,19 @@
 
 ```
 <data-root>/
+├── playtime.json                   # LAYERING.md: launcher-wide playtime total (syncable data)
+├── .local/
+│   └── flint.json                  # LAYERING.md: non-roaming launcher config
 ├── accounts.json (0600)            # D7：不动
 ├── secrets.json (0600)             # C4：秘密过渡位（FileSecretStore；宿主同步 data 时应排除本文件与 accounts.json）
 ├── icons/                          # D5：IconPool 锚点（IconsDir 设置可改）
 ├── skins/                          # D6：本地皮肤库（SkinsDir 设置可改）
 └── instances/
     ├── <人类可读名>/                # D3：目录名=显示，改名自由
-    │   ├── instance.json           # D4：设置+元数据（可同步）
-    │   ├── instance-state.json     # D4：运行时数据（本机）
+    │   ├── instance.json           # LAYERING.md: data descriptor (identity, type, managed pack, linked instances, export)
+    │   ├── settings.json           # LAYERING.md: instance config, roamable
+    │   ├── playtime.json           # LAYERING.md: lastLaunchTime / lastTimePlayed / totalTimePlayed (syncable data)
+    │   ├── .local/                 # LAYERING.md: settings.json (non-roaming config), natives/
     │   ├── mmc-pack.json + patches/  # 不动
     │   └── .minecraft/             # 游戏自理
     └── .tmp/                       # staging，保留
@@ -49,6 +54,6 @@
 
 ## 3. 开放点（归统一迁移批次）
 
-- instance.cfg ↔ instance.json 双轨判定标记（CONFIG.md 开放点，与 C5 导入器合流）。
+- instance.cfg ↔ settings.json 双轨判定标记（CONFIG.md 开放点，与 C5 导入器合流）。
 - groups 独立文件的命名与 `GroupFilePath` override 去留（C8 残留）。
 - inode 索引的重建时机细节（仅 LoadList vs 目录事件）——首版随 LoadList，够用。

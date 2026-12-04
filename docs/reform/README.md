@@ -20,6 +20,7 @@ Hard fork（2026-09-30，上游同步收尾于 merge b89de9aa2）后，Flint 转
 | state | [STATE.md](STATE.md) | ✅ 决议已定（S1–S7，2026-10-02） |
 | data | [DATA.md](DATA.md) | ✅ 决议已定（D1–D9，2026-10-02） |
 | cache | [CACHE.md](CACHE.md) | ✅ 决议已定（E1–E9，2026-10-02；含 store 新类与账本归因） |
+| layering | [LAYERING.md](LAYERING.md) | decided (2026-12-04): the level and the roamability of a config type decide its store; data splits by roamability as well; the files are typed JSON |
 | 全局总纲 | [GLOBAL.md](GLOBAL.md) | ✅ 决议已定（G1–G4 + 基建 + 装配序列，2026-10-02） |
 | 统一迁移 | — | 待出**批次实施设计**（以 GLOBAL.md 为总纲；五根改造、record 全集、INI 导入器、迁移引擎双 profile、静态残余清理、真死清除、缺陷修复合并一批） |
 
@@ -31,6 +32,7 @@ Hard fork（2026-09-30，上游同步收尾于 merge b89de9aa2）后，Flint 转
 - [DATA.md](DATA.md) — data 聚类：决议 D1–D9、实例寻址链（inode→uuid→dirname）、实例文件拆分、IconPool、skins 本地库。
 - [CACHE.md](CACHE.md) — cache/store 聚类：决议 E1–E9、五根与 store 新类、账本/存储分离、分层完备性 API、缺陷归因。
 - [GLOBAL.md](GLOBAL.md) — 全局总纲：G1 根解析三层旗标（home）、G2 迁移引擎双 profile（flint-legacy 自迁移）、G3 API v1 原地破格、G4 跨根一致性所有者；TypedJsonFile 等基建与装配序列。统一迁移批次设计的总纲。
+- [LAYERING.md](LAYERING.md) — layering and roaming: the level (launcher, instance) and the roamability of a config type decide its store; non-roaming config sits with the data; data splits by roamability; the uuid and playtime are syncable; the target layout, the file format (typed JSON) and the migration of the launcher's own format.
 
 ## 关键背景事实（速查）
 
@@ -38,3 +40,4 @@ Hard fork（2026-09-30，上游同步收尾于 merge b89de9aa2）后，Flint 转
 - ~~实例目录名 = 实例 ID 是结构改动收益最高也风险最高的一项~~ → 已被 DATA.md D2/D3 取代：寻址链（inode→uuid→dirname）下目录名保持人类可读、改名自由，不做短 ID 目录。
 - 迁移层"目标存在→跳过"的合并语义天然支持旧布局→新布局的同类搬运；可双布局并存惰性搬迁。
 - 现状访问锚分散实例：flint.cfg 路径未进 FlintPaths、设置默认值双表已漂移、instgroups 无模型（散在 InstanceList 四个私有容器）。
+- `flint.json` stores the resolved shape, every member and the defaults included, so an unset member is not observable on disk; [LAYERING.md](LAYERING.md) replaces it with raw layers stored by level and roamability.

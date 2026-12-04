@@ -2,6 +2,7 @@
 
 状态：**决议已定**（2026-10-02）。实施细节（record 全集、层栈 API、导入器规格）随统一迁移批次出。
 事实输入：[FILE-LAYOUT-ANALYSIS.md](FILE-LAYOUT-ANALYSIS.md)（§1 现状清单、§5 Model 审计）+ 2026-10-02 两轮讨论。
+修订：2026-12-04 [LAYERING.md](LAYERING.md) supersedes the layer stack and the format direction of this document. The "机/同" column of §1 stops being an annotation and decides the store: a config type is stored by its level and its roamability, and non-roaming config sits with the data under `<data-root>/.local/`, not in the config root. Every store file is a raw layer (explicit values only), which replaces the resolved-shape `flint.json` of §2. C1–C5 and C8–C10 stand; the record domains of C6 and the fold of C7 are restated there, and its section 3 settles the record set of the first §3 point. In §1C the uuid and playtime row is superseded, and the "配置" row splits: name, notes, iconKey, shortcuts and the managed pack and export families are instance data (`instance.json`); the join, account, latest-version and data-pack keys are instance config (`settings.json`). The dual-track point of §3 now reads `instance.cfg` ↔ `settings.json`. The format of C5 is completed there, section 6: a serializer context of the store types' own that writes indented, and no JSONC.
 
 ---
 
@@ -72,7 +73,7 @@
 |---|---|---|---|
 | 配置 | name, notes, iconKey, shortcuts, JoinServerOnLaunch(+Address), JoinWorldOnLaunch, InstanceAccountId, UseAccountForInstance, AutomaticJava, CountGameTime, GlobalDataPacksEnabled, Profiler, linkedInstances, Export 族, ManagedPack 族, UseLatestMinecraftVersion(+Type) | 实例 | 同步 |
 | 配置 | GlobalDataPacksPath | 实例 | 本机（路径） |
-| 状态 | uuid, InstanceType, lastLaunchTime, lastTimePlayed, totalTimePlayed | 实例 | state（lastTimePlayed/totalTimePlayed 可随实例同步；uuid 不可） |
+| 状态 | uuid, InstanceType, lastLaunchTime, lastTimePlayed, totalTimePlayed | 实例 | ~~state（lastTimePlayed/totalTimePlayed 可随实例同步；uuid 不可）~~ → superseded by [LAYERING.md](LAYERING.md): the uuid and the playtime trio are syncable data (`instance.json`, `playtime.json`); `InstanceType` is data (`instance.json`) |
 | 组件 | mmc-pack.json + patches/*.json | 实例 | 同步（实例可复制性核心） |
 
 ### D. 实例层 Override gate 参与键（C7 映射对象）
