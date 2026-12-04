@@ -54,7 +54,7 @@ public class ConfigStoreValidationTests : IDisposable
             using var subscription = store.Monitor.OnChange(_ => commits++);
 
             store.Set("MinMemAlloc", 2048);
-            var persisted = ConfigPath.ReadAllText();
+            var persisted = LocalConfigPath.ReadAllText(); // the placement file the write landed in
             Assert.Equal(1, commits);
 
             var exception = Assert.Throws<ValidationFailedException>(() => store.Set("MinMemAlloc", 4));
@@ -62,7 +62,7 @@ public class ConfigStoreValidationTests : IDisposable
 
             // the snapshot, the file and the change faces keep their previous state
             Assert.Equal(2048, store.Current.Memory.MinMemAlloc);
-            Assert.Equal(persisted, ConfigPath.ReadAllText());
+            Assert.Equal(persisted, LocalConfigPath.ReadAllText());
             Assert.Equal(1, commits);
             Assert.Empty(Warnings(sink, typeof(FlintConfigStore).FullName!));
         }
@@ -393,7 +393,8 @@ public class SettingsWriteRefusalApiTests
         await using var host = await FlintApiHost.StartAsync();
         var store = host.Services.GetRequiredService<FlintConfigStore>();
         store.Set("ProxyPort", 8080);
-        var configPath = Path.Combine(host.HomeDir, "config", "flint.json");
+        // the proxy tuple is non-roaming: the write landed in the .local file
+        var configPath = Path.Combine(host.HomeDir, "data", ".local", "flint.json");
         var persisted = await File.ReadAllTextAsync(configPath);
 
         var put = await host.PutAsync("/api/v1/settings", new

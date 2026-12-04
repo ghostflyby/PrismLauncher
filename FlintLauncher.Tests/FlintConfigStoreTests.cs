@@ -103,18 +103,22 @@ public class FlintConfigStoreTests : IDisposable
     // ------------------------------------------------------------------------ store
 
     [Fact]
-    public void Store_Missing_File_Yields_Defaults_And_First_Write_Seals_The_File()
+    public void Store_Missing_File_Yields_Defaults_And_First_Write_Seals_The_Placement_File()
     {
         Assert.False(ConfigPath.ExistsFile());
+        Assert.False(LocalConfigPath.ExistsFile());
         var store = NewStore();
         Assert.Equal(512, store.Current.Memory.MinMemAlloc);
-        Assert.False(ConfigPath.ExistsFile()); // a load without writes creates nothing
+        Assert.False(LocalConfigPath.ExistsFile()); // a load without writes creates nothing
 
         store.Set("MinMemAlloc", 3072);
-        Assert.True(ConfigPath.ExistsFile());
+        Assert.True(LocalConfigPath.ExistsFile());
         Assert.Equal(3072, store.Current.Memory.MinMemAlloc);
+        // the raw layer: a file that does not exist is the all-unset state, so the other
+        // placement's file is not materialized by a write it carries nothing of
+        Assert.False(ConfigPath.ExistsFile());
 
-        // reload from disk: the resolved shape round-trips (Flint-only write side)
+        // reload from disk: the raw member round-trips (Flint-only write side)
         var reloaded = NewStore();
         Assert.Equal(3072, reloaded.Current.Memory.MinMemAlloc);
     }
@@ -168,10 +172,62 @@ public class FlintConfigStoreTests : IDisposable
         Assert.Equal("/usr/bin/java", Variant.AsString(store.Get("JavaPath")));
         store.Reset("JavaPath");
         Assert.Equal("", Variant.AsString(store.Get("JavaPath")));
-        Assert.True(ConfigPath.ExistsFile()); // every mutation persisted (the config files, not INI)
+        Assert.True(LocalConfigPath.ExistsFile()); // every mutation persisted (the config files, not INI)
     }
 
     // ------------------------------------------------------------------------ placement
+
+    [Fact]
+    public void Store_Raw_Bytes_Carry_Only_Explicit_Values()
+    {
+        // the raw layer (docs/reform/LAYERING.md section 1): the files carry the values
+        // that were set explicitly and nothing else — unset members are absent, and an
+        // explicit false / 0 / empty string / record-default value is recorded all the same
+        var store = NewStore();
+        store.Set(new Dictionary<string, object?>
+        {
+            ["RequestTimeout"] = 60,   // equals the record default — explicit all the same
+            ["ShowConsole"] = false,   // explicit false
+            ["PreLaunchCommand"] = "", // explicit empty string
+            ["ProxyPort"] = 0,         // explicit 0
+            ["MinMemAlloc"] = 1024,
+        });
+
+        var roamable = JsonDocument.Parse(ConfigPath.ReadAllText()).RootElement;
+        Assert.Equal(60, roamable.GetProperty("launcher").GetProperty("requestTimeout").GetInt32());
+        Assert.False(roamable.GetProperty("console").GetProperty("showConsole").GetBoolean());
+        Assert.False(roamable.GetProperty("launcher").TryGetProperty("numberOfConcurrentTasks", out _));
+        Assert.False(roamable.GetProperty("console").TryGetProperty("showConsoleOnError", out _));
+
+        var local = JsonDocument.Parse(LocalConfigPath.ReadAllText()).RootElement;
+        Assert.Equal("", local.GetProperty("commands").GetProperty("preLaunchCommand").GetString());
+        Assert.Equal(0, local.GetProperty("proxy").GetProperty("proxyPort").GetInt32());
+        Assert.Equal(1024, local.GetProperty("memory").GetProperty("minMemAlloc").GetInt32());
+        Assert.False(local.GetProperty("memory").TryGetProperty("maxMemAlloc", out _));
+
+        // the resolved view serves the values (an explicit default reads as its default —
+        // the safe side docs/reform/LAYERING.md section 8 pins for the file readers)
+        Assert.Equal(60, store.Current.Launcher.RequestTimeout);
+        Assert.False(store.Current.Console.ShowConsole);
+        Assert.Equal("", store.Current.Commands.PreLaunchCommand);
+        Assert.Equal(0, store.Current.Proxy.ProxyPort);
+    }
+
+    [Fact]
+    public void Reset_Clears_The_Member_From_Its_File()
+    {
+        var store = NewStore();
+        store.Set("MinMemAlloc", 3072);
+        Assert.Equal(3072, JsonDocument.Parse(LocalConfigPath.ReadAllText()).RootElement
+            .GetProperty("memory").GetProperty("minMemAlloc").GetInt32());
+
+        // Reset clears to the unset state: the member leaves the file and inherits the
+        // fold's default again
+        store.Reset("MinMemAlloc");
+        Assert.Equal(512, store.Current.Memory.MinMemAlloc);
+        Assert.False(JsonDocument.Parse(LocalConfigPath.ReadAllText()).RootElement
+            .GetProperty("memory").TryGetProperty("minMemAlloc", out _));
+    }
 
     [Fact]
     public void Store_Routes_Writes_By_Placement_Across_The_Two_Files()
@@ -323,6 +379,12 @@ public class FlintConfigStoreTests : IDisposable
             StoreJsonContext.Default.LauncherState);
         return (secrets, state);
     }
+
+    /// <summary>The decision records over the fixture's state root: the run files the
+    /// layout evolution's and the projection's one-shot seals there, and the projection
+    /// half is pending only behind the evolution's.</summary>
+    private MigrationDecisionStore NewDecisions() =>
+        new(_dir / "state" / "migration", StoreJsonContext.Default.MigrationDecisionRecord);
 
     private FlintPaths Paths
     {
@@ -488,7 +550,7 @@ public class FlintConfigStoreTests : IDisposable
     }
 
     [Fact]
-    public void Project_Leaves_Unreadable_Scalars_At_The_Inherited_Default()
+    public void Project_Leaves_Unreadable_Scalars_Unset()
     {
         var paths = Paths;
         paths.DataRoot.CreateDirectory();
@@ -497,12 +559,15 @@ public class FlintConfigStoreTests : IDisposable
         var ini = new IniFile();
         Assert.True(ini.LoadFile(paths.DataRoot / "flint.cfg"));
 
-        var projected = LegacyConfigProjection.Project(FlintConfigFile.Default(), ini);
+        // the blank seed (the fresh-install raw state): the merge signal is absence, so
+        // the projection fills the unset members
+        var projected = LegacyConfigProjection.Project(new FlintConfigFile(), ini);
 
-        // the unreadable scalars keep the defaults they were seeded with; the readable int
-        // landed
-        Assert.Equal(512, projected.Memory.MinMemAlloc);
-        Assert.Equal(8080, projected.Proxy.ProxyPort);
+        // under the absence merge an unreadable scalar stays UNSET (it inherits the
+        // default at the fold — it does not land, and it does not land as the coercion's
+        // 0); the readable int landed
+        Assert.Null(projected.Memory.MinMemAlloc);
+        Assert.Null(projected.Proxy.ProxyPort);
         Assert.Equal(90, projected.Launcher.RequestTimeout);
     }
 
@@ -758,11 +823,18 @@ public class FlintConfigStoreTests : IDisposable
         Assert.NotNull(FlintConfigImporter.Import(paths, store, secrets, state).ImportedIni);
         Assert.False(store.Current.Java.AutomaticJavaSwitch);
         Assert.False(store.Current.Java.AutomaticJavaDownload);
-        // the derived pair materialized into flint.json (the one-shot seal), from where the
-        // launch path's UserLayer reads it
+        // the derived pair materialized as EXPLICIT raw members of the roamable file (the
+        // launch path reads the resolved fold — with the pair unset it would fall back to
+        // the records' `?? true` and override the user's pinned JVM)
         var written = JsonDocument.Parse(ConfigPath.ReadAllText()).RootElement;
         Assert.False(written.GetProperty("java").GetProperty("automaticJavaSwitch").GetBoolean());
         Assert.False(written.GetProperty("java").GetProperty("automaticJavaDownload").GetBoolean());
+
+        // the derived pair is set in the raw layer: a re-run reads it set and re-derives
+        // nothing (idempotent)
+        var bytes = ConfigPath.ReadAllText();
+        Assert.NotNull(FlintConfigImporter.Import(paths, store, secrets, state).ImportedIni);
+        Assert.Equal(bytes, ConfigPath.ReadAllText());
     }
 
     [Fact]
@@ -815,11 +887,14 @@ public class FlintConfigStoreTests : IDisposable
         Assert.NotNull(FlintConfigImporter.Import(paths, store, secrets, state).ImportedIni);
 
         // the recognized keys still land, and the launcher java record carries no
-        // automaticJava member at all — not even materialized in the resolved file
+        // automaticJava member at all — the raw file carries only what the chain set, so
+        // the java domain does not even materialize (the resolved fold still serves the
+        // automatic-java pair's default true)
         Assert.Equal("zh_CN", store.Current.Language.Language);
         var written = JsonDocument.Parse(ConfigPath.ReadAllText()).RootElement;
         Assert.False(written.GetProperty("java").TryGetProperty("automaticJava", out _));
-        Assert.True(written.GetProperty("java").GetProperty("automaticJavaSwitch").GetBoolean());
+        Assert.False(written.GetProperty("java").TryGetProperty("automaticJavaSwitch", out _));
+        Assert.True(store.Current.Java.AutomaticJavaSwitch);
     }
 
     [Fact]
@@ -840,6 +915,78 @@ public class FlintConfigStoreTests : IDisposable
         (paths.DataRoot / "flint.cfg").WriteAllText("[General]\nLanguage=x\n");
         Assert.NotNull(FlintConfigImporter.Import(paths, store, secrets, state).ImportedIni);
         Assert.NotNull(FlintConfigImporter.Import(paths, store, secrets, state).ImportedIni);
+    }
+
+    [Fact]
+    public void Import_Lands_The_Ini_Values_As_Raw_Members_And_Is_Idempotent()
+    {
+        // the fresh-install seed is the all-unset record (the merge signal is the raw
+        // layer's absence), so every INI key lands as a raw member of its placement file —
+        // and nothing else materializes: the seed flip is what lets a fresh install take
+        // INI values at all under the absence merge
+        var paths = Paths;
+        paths.DataRoot.CreateDirectory();
+        (paths.DataRoot / "flint.cfg").WriteAllText("[General]\nRequestTimeout=90\nMinMemAlloc=3072\n");
+
+        var store = NewStore();
+        var (secrets, state) = NewSideStores();
+        Assert.NotNull(FlintConfigImporter.Import(paths, store, secrets, state).ImportedIni);
+
+        var roamable = JsonDocument.Parse(ConfigPath.ReadAllText()).RootElement;
+        Assert.Equal(90, roamable.GetProperty("launcher").GetProperty("requestTimeout").GetInt32());
+        Assert.False(roamable.GetProperty("launcher").TryGetProperty("numberOfConcurrentTasks", out _));
+        Assert.False(roamable.GetProperty("window").EnumerateObject().Any());
+        var local = JsonDocument.Parse(LocalConfigPath.ReadAllText()).RootElement;
+        Assert.Equal(3072, local.GetProperty("memory").GetProperty("minMemAlloc").GetInt32());
+        Assert.False(local.GetProperty("memory").TryGetProperty("maxMemAlloc", out _));
+
+        // a re-run over the now-set members merges on absence: no byte changes
+        var roamableBytes = ConfigPath.ReadAllText();
+        var localBytes = LocalConfigPath.ReadAllText();
+        Assert.NotNull(FlintConfigImporter.Import(paths, store, secrets, state).ImportedIni);
+        Assert.Equal(roamableBytes, ConfigPath.ReadAllText());
+        Assert.Equal(localBytes, LocalConfigPath.ReadAllText());
+    }
+
+    [Fact]
+    public void RunAll_Gates_The_Projection_Half_On_The_Evolution_s_Seal()
+    {
+        // an evolution half that failed (the local save throws — a directory occupies the
+        // file path) leaves no seal: the projection half is skipped entirely, flint-config
+        // is not sealed (the INI values would be buried behind it), and the chain file
+        // stays on disk for the next run's retry
+        var paths = Paths;
+        paths.DataRoot.CreateDirectory();
+        (paths.DataRoot / "prismlauncher.cfg").WriteAllText("[General]\nLanguage=zh_CN\n");
+        // the pre-layering roamable file carries an explicit non-roaming member, so the
+        // evolution really has a local value to save
+        ConfigPath.WriteAllText("""{"memory":{"minMemAlloc":2048}}""");
+        (_dir / ".local" / "flint.json").CreateDirectory();
+
+        var store = NewStore();
+        var decisions = NewDecisions();
+        var (secrets, state) = NewSideStores();
+        var run = FlintMigration.RunAll(paths, decisions, store, secrets, state, [],
+            TestInstanceEnvironment.Default(store));
+
+        Assert.Null(run.Config.ImportedIni);                          // the projection never ran
+        Assert.Null(run.Config.UnreadableIni);
+        Assert.Null(decisions.Read(FlintMigration.ConfigSourceName)); // flint-config not sealed
+        Assert.True((paths.DataRoot / "prismlauncher.cfg").ExistsFile());
+        // the candidate view agrees: no chain file is proposed while the seal is missing
+        Assert.Null(FlintMigration.Detect(paths, decisions, []).IniChainFile);
+
+        // unblock and re-run: the evolution completes (the stale roamable copy moves
+        // home), and the projection runs behind the seal
+        (_dir / ".local" / "flint.json").DeleteDirectoryRecursively();
+        var second = FlintMigration.RunAll(paths, decisions, store, secrets, state, [],
+            TestInstanceEnvironment.Default(store));
+        Assert.EndsWith("prismlauncher.cfg", second.Config.ImportedIni);
+        Assert.Equal("zh_CN", store.Current.Language.Language);
+        Assert.Equal(2048, store.Current.Memory.MinMemAlloc);
+        Assert.Equal(2048, JsonDocument.Parse(LocalConfigPath.ReadAllText()).RootElement
+            .GetProperty("memory").GetProperty("minMemAlloc").GetInt32());
+        Assert.NotNull(decisions.Read(FlintMigration.ConfigSourceName));
     }
 
     [Fact]
@@ -865,8 +1012,9 @@ public class FlintConfigStoreTests : IDisposable
         (instanceDir / "instance.cfg").WriteAllText("[General]\nname=Garbage Inst\n");
 
         var store = NewStore();
+        var decisions = NewDecisions();
         var (secrets, state) = NewSideStores();
-        var run = FlintMigration.RunAll(paths, null, store, secrets, state, [instancesRoot],
+        var run = FlintMigration.RunAll(paths, decisions, store, secrets, state, [instancesRoot],
             TestInstanceEnvironment.Default(store));
 
         // the config half committed over the garbage values (the projection left them
@@ -908,7 +1056,7 @@ public class FlintConfigStoreTests : IDisposable
 
         var store = NewStore();
         var (secrets, state) = NewSideStores();
-        var run = FlintMigration.RunAll(paths, null, store, secrets, state, [instancesRoot],
+        var run = FlintMigration.RunAll(paths, NewDecisions(), store, secrets, state, [instancesRoot],
             TestInstanceEnvironment.Default(store));
 
         // the config half completed and reports the three refused values by key
@@ -948,7 +1096,7 @@ public class FlintConfigStoreTests : IDisposable
             "[General]\nMinMemAlloc=6144\nMaxMemAlloc=2048\nLanguage=zh_CN\n");
         var store = NewStore();
         var (secrets, state) = NewSideStores();
-        var run = FlintMigration.RunAll(paths, null, store, secrets, state, [],
+        var run = FlintMigration.RunAll(paths, NewDecisions(), store, secrets, state, [],
             TestInstanceEnvironment.Default(store));
 
         var refused = Assert.Single(run.Config.Rejected);
@@ -1012,7 +1160,7 @@ public class SettingsSecretReroutingApiTests
         Assert.Equal("mr-token", groups.GetProperty("api").GetProperty("ModrinthToken").GetString());
         Assert.Equal("flame-key", groups.GetProperty("api").GetProperty("FlameKeyOverride").GetString());
 
-        // the secrets live ONLY in secrets.json — flint.json carries no secret fields
+        // the secrets live ONLY in secrets.json — the config files carry no secret fields
         var flintJson = File.Exists(configPath) ? await File.ReadAllTextAsync(configPath) : "";
         Assert.DoesNotContain("hunter2", flintJson);
         Assert.DoesNotContain("mr-token", flintJson);
@@ -1027,9 +1175,9 @@ public class SettingsSecretReroutingApiTests
         var localFlintJson = await File.ReadAllTextAsync(localConfigPath);
         Assert.Contains("proxyType", localFlintJson);
         Assert.Contains("proxyUser", localFlintJson);
-        // the roamable file's proxy section stayed empty (the tuple moved files)
-        Assert.False(JsonDocument.Parse(flintJson).RootElement.GetProperty("proxy")
-            .EnumerateObject().Any());
+        // the raw layer: the group carried no roamable key, so the roamable file was never
+        // materialized (a file that does not exist IS the all-unset state)
+        Assert.False(File.Exists(configPath));
 
         // clearing: an empty PUT deletes the stored secret and GET reports ""
         var clear = await host.PutAsync("/api/v1/settings", new

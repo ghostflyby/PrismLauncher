@@ -9,10 +9,18 @@ using FlintLauncher.Core.Settings;
 namespace FlintLauncher.Core.Migration;
 
 /// <summary>One row of the projection table: the INI key (primary spelling plus the C++
-/// synonym spellings) and the flint.json member it lands on when that member is absent.
+/// synonym spellings) and the flint.json member it lands on when that member is unset.
 /// The member name is its own column — the INI spellings and the record members diverge
 /// (UseNativeOpenAL vs UseNativeOpenAl, PastebinCustomAPIBase vs PastebinCustomApi).</summary>
-internal sealed record LegacyConfigKey(string Primary, string[] Aliases, string Domain, string Member);
+internal sealed record LegacyConfigKey(string Primary, string[] Aliases, string Domain, string Member)
+{
+    /// <summary>The launcher config file the member persists to, from the registry's
+    /// placement of the primary key (the single placement source; a row whose primary is
+    /// unregistered would be a table bug).</summary>
+    internal ConfigPlacement Placement =>
+        FlintConfigKeys.PlacementOf(Primary)
+        ?? throw new InvalidOperationException($"projection row '{Primary}' is not a registered settings key");
+}
 
 /// <summary>The legacy INI → flint.json projection.</summary>
 public static class LegacyConfigProjection
@@ -126,8 +134,9 @@ public static class LegacyConfigProjection
     ];
 
     /// <summary>Project the INI onto the raw payload: every row whose key the file carries
-    /// lands on its member WHEN that member is still at its record default. Returns the
-    /// projected payload (the same instance when nothing applied).</summary>
+    /// lands on its member WHEN that member is UNSET (null in the raw layer — the import
+    /// merges on absence, docs/reform/LAYERING.md section 8). Returns the projected
+    /// payload (the same instance when nothing applied).</summary>
     public static FlintConfigFile Project(FlintConfigFile raw, IniFile ini)
     {
         foreach (var key in RecordKeys)
@@ -137,9 +146,9 @@ public static class LegacyConfigProjection
                 continue;
             }
 
-            if (!AtDefault(raw, key.Domain, key.Member))
+            if (GetMember(raw, key.Domain, key.Member) is not null)
             {
-                continue; // the merge rule: a member the user customized wins over the INI
+                continue; // the merge rule: a member that is set wins over the INI
             }
 
             if (Coerce(value, DomainMemberType(key.Domain, key.Member)) is not { } coerced)
@@ -154,9 +163,20 @@ public static class LegacyConfigProjection
         return raw;
     }
 
-    // flint.json stores the RESOLVED shape (every member materialized), so "absent" is not
-    // observable — the closest faithful merge signal is "still at the record default": a
-    // member the user never customized takes the INI value, a customized one keeps it
+    /// <summary>Whether a payload's member is explicit — set (non-null in the raw layer)
+    /// and different from its record default (the EnvMap by content). This is the
+    /// resolved-shape reader of docs/reform/LAYERING.md section 8: a member of a
+    /// resolved-shape file that sits at its record default reads as unset, so a
+    /// machine-derived default never travels as a choice; the launcher-layout evolution's
+    /// reader runs every member of both files through it.</summary>
+    internal static bool IsExplicit(FlintConfigFile payload, string domain, string member)
+    {
+        var value = GetMember(payload, domain, member);
+        return value is not null && !AtDefault(payload, domain, member);
+    }
+
+    // the defaults behind the explicitness test: the record default table is the single
+    // source, and the EnvMap needs the content-equality special case
     private static readonly FlintConfigFile Defaults = FlintConfigFile.Default();
 
     private static bool AtDefault(FlintConfigFile raw, string domain, string member)

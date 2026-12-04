@@ -319,6 +319,30 @@ public static class WebHostBuilder
             // resolution runs the factories in the dependency order: config → dir settings
             // → instances (their environment rides the store's monitor) → icons/skins
             config = app.Services.GetRequiredService<FlintConfigStore>();
+
+            // the launcher's own layout evolves automatically at start
+            // (docs/reform/LAYERING.md section 8), before anything reads the config
+            // further: no watcher is attached yet (the writes raise no reload echo) and the
+            // settings subscription below is built afterwards (its first apply reads the
+            // evolved values). A failed pass is a warning, never an assembly failure — the
+            // pre-layering layout runs fine, the seal stays unwritten, the INI projection
+            // stays gated off, and the next start (or a user-triggered run) retries
+            var startupLog = loggerFactory.CreateLogger(LogCategories.Startup);
+            try
+            {
+                foreach (var value in FlintLayeringEvolution.Run(config, migrationDecisions))
+                {
+                    startupLog.LogWarning(
+                        "the legacy value '{Key}={Value}' of flint.json was not carried over the raw layer, its setting keeps its previous value: {Reason}",
+                        value.Key, value.Value, value.Reason);
+                }
+            }
+            catch (Exception e)
+            {
+                startupLog.LogWarning(e,
+                    "the launcher config layout did not evolve to the raw layer; the next start retries");
+            }
+
             app.Services.GetRequiredService<ConfiguredDirs>();
             var instances = app.Services.GetRequiredService<InstanceList>();
             icons = app.Services.GetRequiredService<IconPool>();

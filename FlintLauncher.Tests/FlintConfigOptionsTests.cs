@@ -63,7 +63,8 @@ public class FlintConfigOptionsTests : IDisposable
         Assert.Equal(120, store.Monitor.CurrentValue.Launcher.RequestTimeout);
         Assert.Same(store.Current, store.Monitor.CurrentValue);
 
-        store.Update(resolved => resolved with { Launcher = resolved.Launcher with { RequestTimeout = 30 } });
+        store.Update(roamable => roamable with { Launcher = roamable.Launcher with { RequestTimeout = 30 } },
+            local => local);
         Assert.Equal(30, store.Monitor.CurrentValue.Launcher.RequestTimeout);
         Assert.Same(store.Current, store.Monitor.CurrentValue);
     }

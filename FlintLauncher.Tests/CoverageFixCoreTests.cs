@@ -113,10 +113,10 @@ public class CoverageFixCoreTests
         Assert.Equal("", Variant.AsString(store.Get("PastebinCustomAPIBase")));
 
         // every registry key resolves (FlintConfigKeys) and the store round-trips a write
-        // into flint.json (the authoritative global source)
+        // into the file its placement owns (LowMemWarning is machine-bound memory)
         store.Set("LowMemWarning", false);
         Assert.False(Variant.AsBool(store.Get("LowMemWarning")));
-        Assert.True(store.FilePath.ExistsFile());
+        Assert.True(store.LocalFilePath.ExistsFile());
         var reloaded = new FlintConfigStore(store.FilePath, store.LocalFilePath,
             StoreJsonContext.Default.FlintConfigFile, TestValidation.Validation,
             NullLoggerFactory.Instance.CreateLogger<FlintConfigStore>());

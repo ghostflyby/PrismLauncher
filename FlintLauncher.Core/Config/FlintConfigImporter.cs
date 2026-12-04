@@ -46,8 +46,10 @@ public static class FlintConfigImporter
 
     /// <summary>Run the projection. Returns what happened: the projected INI path, the
     /// unreadable INI path, the values the rules refused, or <see cref="ImportResult.Idle"/>
-    /// when no chain file was found (a fresh install — flint.json is not written until a real
-    /// write or this migration).</summary>
+    /// when no chain file was found (a fresh install — the config files are not written
+    /// until a real value lands). The caller gates the pass on the launcher-layout
+    /// evolution's seal: the merge signal is the raw layer's absence, and a still-resolved
+    /// flint.json would read every materialized default as set.</summary>
     public static ImportResult Import(FlintPaths paths, FlintConfigStore config,
         ISecretStore secrets, LauncherStateStore state)
     {
@@ -68,37 +70,6 @@ public static class FlintConfigImporter
         var sawExplicitSwitch = LegacyConfigProjection.Find(ini, "AutomaticJavaSwitch", []) is not null;
         var sawExplicitDownload = LegacyConfigProjection.Find(ini, "AutomaticJavaDownload", []) is not null;
         var playtime = ReadPlaytimeFile(paths);
-
-        // the raw union of the two config files over the record defaults: the projection
-        // merges onto it — a fresh install (neither file on disk) seeds the record defaults
-        // (the at-default rule must see defaults, not a blank record, or it would fill
-        // nothing)
-        FlintConfigFile Projected(FlintConfigFile raw)
-        {
-            raw = LegacyConfigProjection.Project(raw, ini);
-
-            // re-derive the automatic-java defaults the way the C++ did (Application.cpp:768-770
-            // evaluates `JavaPath is empty` AFTER the INI loads and registers the pair with that
-            // per-key default): a cfg that pinned JavaPath while staying silent on the pair must
-            // NOT leave the typed records' unconditional true standing, or the auto-java
-            // machinery overrides the user's JVM on the next launch (AutoInstallJava.cs:52 /
-            // BaseInstance.cs:474). An explicit value (an INI key or a customized flint.json
-            // member — both read as non-default here) wins for itself.
-            if (!string.IsNullOrEmpty(raw.Java.JavaPath))
-            {
-                if (!sawExplicitSwitch && raw.Java.AutomaticJavaSwitch == true)
-                {
-                    raw = raw with { Java = raw.Java with { AutomaticJavaSwitch = false } };
-                }
-
-                if (!sawExplicitDownload && raw.Java.AutomaticJavaDownload == true)
-                {
-                    raw = raw with { Java = raw.Java with { AutomaticJavaDownload = false } };
-                }
-            }
-
-            return raw;
-        }
 
         // ---- the secret trio → the store, verbatim strings, under the PRIMARY name --------
         // a stored secret is newer intent — the INI never overwrites one
@@ -142,28 +113,70 @@ public static class FlintConfigImporter
             });
         }
 
-        // read-modify-write INSIDE one store commit: the raw union of the two files is read
-        // under the store's mutation lock, so a settings write landing mid-migration is
-        // already in the files the projection reads instead of being reverted by a
-        // wholesale replace. A projected value the rules refuse is dropped from the
-        // projection and reported — the rest still lands. The resolved fold lands as one
-        // commit even when nothing was recognized — materializing flint.json is this
+        // read-modify-write INSIDE one store commit: both raw payloads are read from the
+        // disk (the files are the source the pass recovers — an in-memory snapshot that a
+        // failed save left ahead of the files must not shadow them) and the dual raw
+        // candidates computed under the store's mutation lock, so a settings write landing
+        // mid-migration is already in the files the projection reads instead of being
+        // reverted by a wholesale replace. A projected value the rules refuse is dropped
+        // from the projection and reported — the rest still lands. The commit rides the
+        // store's ordinary write path (the placement split decides which file each value
+        // lands in) even when nothing was recognized — materializing the values is this
         // pass's own conclusion
         var rejected = new List<RejectedLegacyValue>();
-        config.Update(_ =>
-        {
-            // the pre-split flint.json is the legacy resolved file and carries every
-            // member; after the split the non-roaming members live in .local/flint.json,
-            // and a member set there must keep counting as customized — a legacy value
-            // never replaces a value that is set
-            var before = FlintConfigFold.Fold(config.RawRoamable(), config.RawLocal());
-            var (projected, refused) = LegacyImportPruning.UserLayer(
-                Projected(before), before, ini, iniPath.Value,
-                snapshot => config.Validate(snapshot).Failures);
-            rejected.AddRange(refused);
-            return FlintConfigFold.MergeOverDefault(projected);
-        });
+        ((FlintConfigFile Roamable, FlintConfigFile Local) Split,
+            IReadOnlyList<RejectedLegacyValue> Refused)? computed = null;
+        config.Update(
+            _ =>
+            {
+                computed = ComputeCommit(config.RawRoamable() ?? new FlintConfigFile(),
+                    config.RawLocal() ?? new FlintConfigFile(),
+                    ini, iniPath.Value, sawExplicitSwitch, sawExplicitDownload, config);
+                return computed!.Value.Split.Roamable;
+            },
+            _ => computed!.Value.Split.Local);
+        rejected.AddRange(computed!.Value.Refused);
         return new ImportResult(iniPath.Value, null, rejected);
+    }
+
+    /// <summary>The projection commit for one pair of raw payloads: the raw union (local
+    /// wins — a value set in either file beats the INI, docs/reform/LAYERING.md section 8;
+    /// a fresh install seeds the all-unset record, so an INI value lands on the raw member
+    /// that carries nothing) takes the INI values on the unset members, the automatic-java
+    /// pair re-derives over the raw semantics, the rules prune the candidate's resolved
+    /// union, and the store's split turns the pruned union into the dual raw candidate the
+    /// commit writes.</summary>
+    private static ((FlintConfigFile Roamable, FlintConfigFile Local) Split,
+        IReadOnlyList<RejectedLegacyValue> Refused) ComputeCommit(
+        FlintConfigFile roamableRaw, FlintConfigFile localRaw, IniFile ini, string source,
+        bool sawExplicitSwitch, bool sawExplicitDownload, FlintConfigStore config)
+    {
+        var before = FlintConfigFold.Merge(roamableRaw, localRaw);
+        var projected = LegacyConfigProjection.Project(before, ini);
+
+        // re-derive the automatic-java defaults the way the C++ did (Application.cpp:768-770
+        // evaluates `JavaPath is empty` AFTER the INI loads and registers the pair with that
+        // per-key default): a cfg that pinned JavaPath while staying silent on the pair must
+        // NOT leave the pair unset — the resolved union would fall back to the records'
+        // unconditional true and the auto-java machinery would override the user's pinned
+        // JVM on the next launch (BaseInstance consults the switch with `?? true`). An
+        // explicit false (an INI key or a set raw member) wins for itself.
+        if (!string.IsNullOrEmpty(projected.Java.JavaPath))
+        {
+            if (!sawExplicitSwitch && projected.Java.AutomaticJavaSwitch is null or true)
+            {
+                projected = projected with { Java = projected.Java with { AutomaticJavaSwitch = false } };
+            }
+
+            if (!sawExplicitDownload && projected.Java.AutomaticJavaDownload is null or true)
+            {
+                projected = projected with { Java = projected.Java with { AutomaticJavaDownload = false } };
+            }
+        }
+
+        var (pruned, refused) = LegacyImportPruning.UserLayer(
+            projected, before, ini, source, snapshot => config.Validate(snapshot).Failures);
+        return (config.Split(pruned), refused);
     }
 
     private static long? FindLong(IniFile ini, string key) =>
