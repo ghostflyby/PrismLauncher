@@ -34,6 +34,8 @@ public class FlintConfigOptionsTests : IDisposable
 
     private AbsolutePath ConfigPath => _dir / "flint.json";
 
+    private AbsolutePath LocalConfigPath => _dir / ".local" / "flint.json";
+
     public FlintConfigOptionsTests() => _dir.CreateDirectory();
 
     public void Dispose()
@@ -46,7 +48,7 @@ public class FlintConfigOptionsTests : IDisposable
     }
 
     private FlintConfigStore NewStore() =>
-        new(ConfigPath, StoreJsonContext.Default.FlintConfigFile, TestValidation.Validation,
+        new(ConfigPath, LocalConfigPath, StoreJsonContext.Default.FlintConfigFile, TestValidation.Validation,
             NullLoggerFactory.Instance.CreateLogger<FlintConfigStore>());
 
     // ------------------------------------------------------------------ the monitor
@@ -159,11 +161,13 @@ public class FlintConfigOptionsTests : IDisposable
         using var subscription = store.Monitor.OnChange(_ => commits++);
 
         // an editor rewrites a partial payload: the fold fills the rest from the defaults
-        ConfigPath.WriteAllText("""{"launcher":{"requestTimeout":120},"proxy":{"proxyPort":3128}}""");
+        // (a non-roaming member edited into the roamable file would be a stale copy — the
+        // non-roaming file wins that overlap)
+        ConfigPath.WriteAllText("""{"launcher":{"requestTimeout":120},"console":{"showConsole":true}}""");
         Assert.True(store.Reload());
         Assert.Equal(120, store.Monitor.CurrentValue.Launcher.RequestTimeout);
-        Assert.Equal(3128, store.Monitor.CurrentValue.Proxy.ProxyPort);
-        Assert.Equal("None", store.Monitor.CurrentValue.Proxy.ProxyType);
+        Assert.True(store.Monitor.CurrentValue.Console.ShowConsole);
+        Assert.Equal("Name", store.Monitor.CurrentValue.Launcher.InstSortMode);
         Assert.Equal(1, commits);
 
         // the same bytes again: nothing new on disk

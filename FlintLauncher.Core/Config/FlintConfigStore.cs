@@ -1,23 +1,27 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // SPDX-FileCopyrightText: 2026 FlintLauncher Contributors
 //
-// The flint.json store: one TypedJsonFile per config root, load-or-default with
-// the record-merge fold (absent members take the record property defaults), atomic writes,
-// and an immediate save on every mutation (the C++ INI settings object saved per Set; the
-// /settings PUT path relies on that). Writes validate the candidate against the
-// configuration rules before anything is touched (a write that introduces a violation is
-// refused with ValidationFailedException); loads and reloads keep a rule-breaking snapshot
-// and log one warning (docs/VALIDATION.md section 1).
+// The launcher config store: two TypedJsonFiles — the roamable flint.json in the config
+// root and the machine-bound .local/flint.json under the data root, split by the per-key
+// placement of FlintConfigKeys (docs/reform/LAYERING.md sections 1 and 3) —
+// load-or-default with the record-merge fold (absent members take the record property
+// defaults), atomic writes, and an immediate save on every mutation (the C++ INI settings
+// object saved per Set; the /settings PUT path relies on that). Writes validate the
+// candidate against the configuration rules before anything is touched (a write that
+// introduces a violation is refused with ValidationFailedException); loads and reloads
+// keep a rule-breaking snapshot and log one warning (docs/VALIDATION.md section 1).
 //
-// <see cref="Current"/> is the RESOLVED fold (defaults ← user layer; the typed instance
-// layer joins the stack as the instance layer). Storing the resolved shape keeps flint.json
-// materialized and round-trip stable — with-expressions only, no reflection (AOT).
+// <see cref="Current"/> is the RESOLVED fold over the two files (defaults ← roamable ←
+// local; local last, so a value the non-roaming file carries beats the stale copy the
+// pre-split flint.json still holds for the same key). Both files store the resolved shape
+// of their placement set for now — raw layers land with the launch evolution — keeping
+// them materialized and round-trip stable: with-expressions only, no reflection (AOT).
 //
 // The store is also the Options provider of the user layer: it is the IOptionsFactory
 // (every read face receives the resolved record itself — no configuration binder, no
 // Activator) and the IOptionsChangeTokenSource (a token spent on every replaced snapshot)
 // behind <see cref="Monitor"/>, the IOptionsMonitor consumers read through. Writes stay
-// here (Update/Set/Reset); <see cref="Reload"/> adopts an external edit of the file.
+// here (Update/Set/Reset); <see cref="Reload"/> adopts an external edit of either file.
 //
 // Not thread-safe across instances: the host keeps exactly one; mutations and reloads
 // serialize on the store lock, reads are an atomic reference swap away (the same shape as
@@ -40,25 +44,42 @@ namespace FlintLauncher.Core.Config;
 public sealed class FlintConfigStore : IOptionsFactory<FlintConfigFile>, IOptionsChangeTokenSource<FlintConfigFile>
 {
     private readonly Lock _lock = new();
-    private readonly TypedJsonFile<FlintConfigFile> _file;
+    private readonly TypedJsonFile<FlintConfigFile> _roamableFile;
+    private readonly TypedJsonFile<FlintConfigFile> _localFile;
     private readonly JsonTypeInfo<FlintConfigFile> _typeInfo;
     private readonly FlintValidation _validation;
     private readonly ILogger<FlintConfigStore> _logger;
     private CancellationTokenSource _changeSource = new();
-    private byte[]? _observedPayload;
 
-    /// <summary>Build (and load) the store for one flint.json. A missing file yields the
-    /// record defaults; the payload is folded over a fresh default before it becomes
-    /// <see cref="Current"/>. A loaded snapshot that breaks a rule is kept, and the load
-    /// logs one warning (docs/VALIDATION.md section 1: writes refuse, loads keep).</summary>
-    public FlintConfigStore(AbsolutePath filePath, JsonTypeInfo<FlintConfigFile> typeInfo,
-        FlintValidation validation, ILogger<FlintConfigStore> logger)
+    // the raw payloads as each file sits on disk (absent members null); null = the file
+    // is missing, unreadable or corrupt and contributes nothing to the fold
+    private FlintConfigFile? _roamablePayload;
+    private FlintConfigFile? _localPayload;
+
+    // per file: the last bytes known to be on disk — a save's own watcher echo and a
+    // corrupt file's evidence copy are suppressed at their file's fingerprint
+    private byte[]? _observedRoamablePayload;
+    private byte[]? _observedLocalPayload;
+
+    /// <summary>Build (and load) the store over two files: the roamable
+    /// <paramref name="roamablePath"/> (flint.json in the config root) and the non-roaming
+    /// <paramref name="localPath"/> (.local/flint.json under the data root). A missing
+    /// file contributes nothing; the payloads are folded over a fresh default before they
+    /// become <see cref="Current"/>. A loaded snapshot that breaks a rule is kept, and the
+    /// load logs one warning (docs/VALIDATION.md section 1: writes refuse, loads
+    /// keep).</summary>
+    public FlintConfigStore(AbsolutePath roamablePath, AbsolutePath localPath,
+        JsonTypeInfo<FlintConfigFile> typeInfo, FlintValidation validation,
+        ILogger<FlintConfigStore> logger)
     {
-        _file = new TypedJsonFile<FlintConfigFile>(filePath, typeInfo);
+        _roamableFile = new TypedJsonFile<FlintConfigFile>(roamablePath, typeInfo);
+        _localFile = new TypedJsonFile<FlintConfigFile>(localPath, typeInfo);
         _typeInfo = typeInfo;
         _validation = validation;
         _logger = logger;
-        var resolved = Load();
+        _roamablePayload = _roamableFile.LoadOrNull();
+        _localPayload = _localFile.LoadOrNull();
+        var resolved = Fold();
         WarnWhenViolating(resolved);
         Current = resolved;
         Monitor = new OptionsMonitor<FlintConfigFile>(this, [this], new OptionsCache<FlintConfigFile>());
@@ -76,12 +97,23 @@ public sealed class FlintConfigStore : IOptionsFactory<FlintConfigFile>, IOption
     /// must follow changes.</summary>
     public IOptionsMonitor<FlintConfigFile> Monitor { get; }
 
-    public AbsolutePath FilePath => _file.FilePath;
+    /// <summary>The roamable file's path (flint.json in the config root — the
+    /// authoritative global settings source and the legacy-source path); the non-roaming
+    /// sibling lives at <see cref="LocalFilePath"/>.</summary>
+    public AbsolutePath FilePath => _roamableFile.FilePath;
 
-    /// <summary>The raw on-disk payload, absent members null (no fold): what a migration
-    /// projects onto — everything else reads the resolved <see cref="Current"/>. A
-    /// missing/unreadable/corrupt file yields null (the caller seeds).</summary>
-    internal FlintConfigFile? RawPayload() => _file.LoadOrNull();
+    /// <summary>The non-roaming file's path (.local/flint.json under the data root).</summary>
+    public AbsolutePath LocalFilePath => _localFile.FilePath;
+
+    /// <summary>The raw on-disk payload of the roamable file, absent members null (no
+    /// fold): what a legacy-source read projects onto — everything else reads the resolved
+    /// <see cref="Current"/>. A missing/unreadable/corrupt file yields null (the caller
+    /// seeds). The non-roaming sibling is <see cref="RawLocal"/>.</summary>
+    internal FlintConfigFile? RawRoamable() => _roamableFile.LoadOrNull();
+
+    /// <summary>The raw on-disk payload of the non-roaming file, same contract as
+    /// <see cref="RawRoamable"/>.</summary>
+    internal FlintConfigFile? RawLocal() => _localFile.LoadOrNull();
 
     /// <summary>The fresh-install default (every domain record at its property defaults).</summary>
     public static FlintConfigFile CurrentDefault() => FlintConfigFile.Default();
@@ -95,13 +127,14 @@ public sealed class FlintConfigStore : IOptionsFactory<FlintConfigFile>, IOption
     internal ValidationOutcome Validate(FlintConfigFile snapshot) => _validation.Validate(snapshot);
 
     /// <summary>Apply <paramref name="mutate"/> to the resolved snapshot and persist
-    /// immediately (atomic temp+rename). A write that introduces a rule violation is
-    /// refused before anything is swapped or persisted: the exception carries the failures
-    /// the write introduces, and the snapshot, the file and the change faces keep their
-    /// previous state (docs/VALIDATION.md section 1). A violation the loaded snapshot
-    /// already carried stays advisory — the store stays writable, so the violation can
-    /// also be repaired through it. Serialized internally; the change faces hear the
-    /// replaced snapshot before this returns.</summary>
+    /// immediately (atomic temp+rename per file, the non-roaming file first and flint.json
+    /// last). A write that introduces a rule violation is refused before anything is
+    /// swapped or persisted: the exception carries the failures the write introduces, and
+    /// the snapshot, the files and the change faces keep their previous state
+    /// (docs/VALIDATION.md section 1). A violation the loaded snapshot already carried
+    /// stays advisory — the store stays writable, so the violation can also be repaired
+    /// through it. Serialized internally; the change faces hear the replaced snapshot
+    /// before this returns.</summary>
     /// <exception cref="ValidationFailedException">The write introduces a rule violation;
     /// nothing was written.</exception>
     public void Update(Func<FlintConfigFile, FlintConfigFile> mutate)
@@ -110,15 +143,19 @@ public sealed class FlintConfigStore : IOptionsFactory<FlintConfigFile>, IOption
         {
             var candidate = mutate(Current);
             ThrowIfIntroducesViolations(candidate);
+            var (roamable, local) = Split(candidate);
             Current = candidate;
+            _roamablePayload = roamable;
+            _localPayload = local;
             Exception? persistFailure = null;
             try
             {
-                _file.Save(Current);
-                // the payload just put on disk is the last bytes known to be there: the
-                // watcher echo of this save is suppressed at the fingerprint, and a later
-                // external restore of OLDER bytes still differs and is adopted
-                _observedPayload = JsonSerializer.SerializeToUtf8Bytes(Current, _typeInfo);
+                // local first, the roamable file last: flint.json shares its path with the
+                // legacy source (the pre-split resolved file), so a pass interrupted
+                // between the two saves stays recoverable — the stale roamable copies lose
+                // to the saved local values in the fold, the reverse order could drop them
+                SaveIfChanged(_localFile, local, ref _observedLocalPayload);
+                SaveIfChanged(_roamableFile, roamable, ref _observedRoamablePayload);
             }
             catch (Exception e)
             {
@@ -153,10 +190,11 @@ public sealed class FlintConfigStore : IOptionsFactory<FlintConfigFile>, IOption
         Update(resolved => entry.Apply(resolved, value));
     }
 
-    /// <summary>Typed write of several registry keys as ONE commit: one atomic save, one
-    /// change notification (the /settings PUT writes a whole group this way, so a listener
-    /// never applies a half-written proxy tuple). Every key resolves before anything is
-    /// applied — an unknown key refuses the whole write; an empty batch writes nothing.</summary>
+    /// <summary>Typed write of several registry keys as ONE commit: one atomic save per
+    /// touched file, one change notification (the /settings PUT writes a whole group this
+    /// way, so a listener never applies a half-written proxy tuple). Every key resolves
+    /// before anything is applied — an unknown key refuses the whole write; an empty batch
+    /// writes nothing.</summary>
     public void Set(IEnumerable<KeyValuePair<string, object?>> values)
     {
         var writes = values
@@ -177,40 +215,27 @@ public sealed class FlintConfigStore : IOptionsFactory<FlintConfigFile>, IOption
     /// <summary>Reset one key to its record default (the Setting.Reset path).</summary>
     public void Reset(string key) => Set(key, FlintConfigKeys.Default(key));
 
-    /// <summary>Adopts an external edit of the file: re-reads it and, when the resolved
-    /// content differs, replaces the snapshot and notifies. Returns whether it did. A
-    /// missing, unreadable, corrupt (the payload is kept as evidence, like a startup load)
-    /// or merely re-formatted file changes nothing and fires nothing. The raw payload is
-    /// fingerprinted first, so a persistently corrupt file is not re-read on the strength of
-    /// its own evidence copy — that copy is a change in the watched directory too — and our
-    /// own saves, which the watcher reports as well, resolve to the current snapshot.</summary>
+    /// <summary>Adopts an external edit of either file: re-reads each file whose bytes
+    /// changed (fingerprinted per file, so each save's own echo is suppressed at its own
+    /// fingerprint) and, when the resolved union differs, replaces the snapshot and
+    /// notifies once. Returns whether it did. A missing, unreadable or corrupt file keeps
+    /// its last payload; a corrupt one also re-fingerprints its bytes (the payload is kept
+    /// as evidence, like a startup load, and that copy is a change in the watched
+    /// directory too — the fingerprint keeps it from being re-read), and a merely
+    /// re-formatted file changes nothing and fires nothing. Our own saves, which the
+    /// watcher reports as well, resolve to the current snapshot.</summary>
     public bool Reload()
     {
         lock (_lock)
         {
-            byte[] payload;
-            try
-            {
-                payload = File.ReadAllBytes(FilePath.Value);
-            }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException
-                                          or SecurityException or NotSupportedException)
+            var changed = AdoptIfChanged(_roamableFile, ref _observedRoamablePayload, ref _roamablePayload);
+            changed |= AdoptIfChanged(_localFile, ref _observedLocalPayload, ref _localPayload);
+            if (!changed)
             {
                 return false;
             }
 
-            if (_observedPayload is { } seen && seen.AsSpan().SequenceEqual(payload))
-            {
-                return false;
-            }
-
-            _observedPayload = payload;
-            if (_file.LoadOrNull() is not { } loaded)
-            {
-                return false;
-            }
-
-            var resolved = FlintConfigFold.MergeOverDefault(loaded);
+            var resolved = Fold();
             if (SameContent(resolved, Current))
             {
                 return false;
@@ -225,20 +250,27 @@ public sealed class FlintConfigStore : IOptionsFactory<FlintConfigFile>, IOption
         }
     }
 
-    /// <summary>Opts the store into the watcher-driven live model: an external edit of the
-    /// file (an editor, a sync client) reloads through the space's serialized reconcile
-    /// instead of waiting for the next process start. The watched root is the file's
-    /// directory — the atomic save's temp files and the groups file raise there too, and
-    /// those raises resolve to the current snapshot.</summary>
+    /// <summary>Opts the store into the watcher-driven live model: an external edit of
+    /// either file (an editor, a sync client) reloads through the space's serialized
+    /// reconcile instead of waiting for the next process start. The watched roots are the
+    /// two files' directories — the atomic saves' temp files and the groups file raise
+    /// there too, and those raises resolve to the current snapshot. The .local directory
+    /// is created here (nothing writes it before the first mutation), so its tree holds
+    /// only flint.json — the watcher cost docs/reform/LAYERING.md section 1 allows.</summary>
     public void AttachWatcher(DirectorySpace space)
     {
-        var directory = FilePath.Parent
+        space.Register(Materialized(_roamableFile.FilePath), () => Reload());
+        space.Register(Materialized(_localFile.FilePath), () => Reload());
+    }
+
+    private static MaterializedDirectory Materialized(AbsolutePath file)
+    {
+        var directory = file.Parent
                         ?? throw new InvalidOperationException(
-                            $"config file '{FilePath.Value}' sits at the filesystem root");
-        var root = MaterializedDirectory.Ensure(directory)
-                   ?? throw new InvalidOperationException(
-                       $"cannot create the config directory '{directory.Value}'");
-        space.Register(root, () => Reload());
+                            $"config file '{file.Value}' sits at the filesystem root");
+        return MaterializedDirectory.Ensure(directory)
+               ?? throw new InvalidOperationException(
+                   $"cannot create the config directory '{directory.Value}'");
     }
 
     /// <summary>The change token of the current snapshot: fires once it is replaced (a
@@ -263,9 +295,94 @@ public sealed class FlintConfigStore : IOptionsFactory<FlintConfigFile>, IOption
         return Current;
     }
 
-    /// <summary>Load from disk (the merge + atomic-swap path the ctor runs).</summary>
-    private FlintConfigFile Load() =>
-        _file.LoadOrDefault(CurrentDefault, FlintConfigFold.MergeOverDefault);
+    /// <summary>The resolved union of the two payloads over the record defaults: roamable
+    /// below, local above. Local last is the transition contract — the pre-split flint.json
+    /// still carries the non-roaming members until the launch evolution moves them, and a
+    /// value the local file carries must beat that stale copy
+    /// (docs/reform/LAYERING.md section 8).</summary>
+    private FlintConfigFile Fold() => FlintConfigFold.Fold(_roamablePayload, _localPayload);
+
+    /// <summary>The placement split of a resolved snapshot: every registered key lands in
+    /// the payload of its placement through the registry's own Get→Apply loop — the single
+    /// mapping between keys and record members, so a key the loop misses would silently
+    /// drop from the files. The round-trip test over <see cref="FlintConfigKeys.All"/>
+    /// guards that loop; internal for it.</summary>
+    internal (FlintConfigFile Roamable, FlintConfigFile Local) Split(FlintConfigFile resolved)
+    {
+        FlintConfigFile roamable = new(), local = new();
+        foreach (var entry in FlintConfigKeys.All)
+        {
+            if (entry.Secret)
+            {
+                continue; // the secret trio is the ISecretStore's; the config carries none of it
+            }
+
+            var value = entry.Get(resolved);
+            if (entry.Placement == ConfigPlacement.Local)
+            {
+                local = entry.Apply(local, value);
+            }
+            else
+            {
+                roamable = entry.Apply(roamable, value);
+            }
+        }
+
+        return (roamable, local);
+    }
+
+    // One save per file, and only when the file would change: the payload is serialized
+    // (the resolved shape is the identity these files round-trip on) and compared against
+    // the last bytes known to be on disk, so a mutation that touches only the other
+    // placement leaves its file alone. The bytes just put on disk are the fingerprint the
+    // watcher echo of this save is suppressed at, and a later external restore of OLDER
+    // bytes still differs and is adopted. A failed save leaves the fingerprint untouched —
+    // it still describes the disk.
+    private void SaveIfChanged(TypedJsonFile<FlintConfigFile> file, FlintConfigFile payload,
+        ref byte[]? observed)
+    {
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(payload, _typeInfo);
+        if (observed is { } seen && seen.AsSpan().SequenceEqual(bytes))
+        {
+            return;
+        }
+
+        file.Save(payload);
+        observed = bytes;
+    }
+
+    // Adopt one file whose on-disk bytes changed: re-fingerprint, load, move the payload.
+    // False leaves everything as it was — unchanged bytes, or a file gone corrupt/unreadable
+    // (its last payload stands; its new bytes are still fingerprinted so the evidence copy's
+    // own raise does not re-read it).
+    private bool AdoptIfChanged(TypedJsonFile<FlintConfigFile> file, ref byte[]? observed,
+        ref FlintConfigFile? payload)
+    {
+        byte[] bytes;
+        try
+        {
+            bytes = File.ReadAllBytes(file.FilePath.Value);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException
+                                      or SecurityException or NotSupportedException)
+        {
+            return false;
+        }
+
+        if (observed is { } seen && seen.AsSpan().SequenceEqual(bytes))
+        {
+            return false;
+        }
+
+        observed = bytes;
+        if (file.LoadOrNull() is not { } loaded)
+        {
+            return false;
+        }
+
+        payload = loaded;
+        return true;
+    }
 
     /// <summary>The refusal check of every write: the candidate is validated against the
     /// rules, and the failures the current snapshot does not already carry are the write's
@@ -294,7 +411,7 @@ public sealed class FlintConfigStore : IOptionsFactory<FlintConfigFile>, IOption
         if (!outcome.Succeeded)
         {
             _logger.LogWarning(
-                "flint.json breaks {Count} configuration rule(s), the values stay: {Failures}",
+                "the launcher config breaks {Count} configuration rule(s), the values stay: {Failures}",
                 outcome.Failures.Count,
                 string.Join("; ", outcome.Failures.Select(static f => $"{f.Member}: {f.Message}")));
         }

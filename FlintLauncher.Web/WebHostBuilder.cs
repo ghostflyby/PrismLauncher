@@ -226,7 +226,7 @@ public static class WebHostBuilder
         // that resolve FlintValidation and the loggers from sp — those exist only through
         // the container's options pipeline, so the singletons cannot be built before Build()
         builder.Services.AddSingleton(sp => new FlintConfigStore(paths.ConfigFile,
-            StoreJsonContext.Default.FlintConfigFile,
+            paths.DataLocalConfigFile, StoreJsonContext.Default.FlintConfigFile,
             sp.GetRequiredService<FlintValidation>(),
             sp.GetRequiredService<ILoggerFactory>().CreateLogger<FlintConfigStore>()));
         // the Options faces over the same store: the closed registrations win over the

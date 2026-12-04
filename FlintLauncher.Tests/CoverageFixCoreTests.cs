@@ -38,6 +38,7 @@ public class CoverageFixCoreTests
         var dir = Path.Combine(Path.GetTempPath(), $"flint-config-{Guid.NewGuid():N}");
         Directory.CreateDirectory(dir);
         return new FlintConfigStore(new AbsolutePath(Path.Combine(dir, "flint.json")),
+            new AbsolutePath(Path.Combine(dir, ".local", "flint.json")),
             StoreJsonContext.Default.FlintConfigFile, TestValidation.Validation,
             NullLoggerFactory.Instance.CreateLogger<FlintConfigStore>());
     }
@@ -113,8 +114,9 @@ public class CoverageFixCoreTests
         store.Set("LowMemWarning", false);
         Assert.False(Variant.AsBool(store.Get("LowMemWarning")));
         Assert.True(store.FilePath.ExistsFile());
-        var reloaded = new FlintConfigStore(store.FilePath, StoreJsonContext.Default.FlintConfigFile,
-            TestValidation.Validation, NullLoggerFactory.Instance.CreateLogger<FlintConfigStore>());
+        var reloaded = new FlintConfigStore(store.FilePath, store.LocalFilePath,
+            StoreJsonContext.Default.FlintConfigFile, TestValidation.Validation,
+            NullLoggerFactory.Instance.CreateLogger<FlintConfigStore>());
         Assert.NotNull(reloaded.Current.Memory.LowMemWarning);
         Assert.False(reloaded.Current.Memory.LowMemWarning.Value);
     }
@@ -205,6 +207,7 @@ public class CoverageFixCoreTests
             var retry = new RetryHandler { InnerHandler = primary };
 
             var config = new FlintConfigStore(new AbsolutePath(Path.Combine(dataDir, "flint.json")),
+                new AbsolutePath(Path.Combine(dataDir, ".local", "flint.json")),
                 StoreJsonContext.Default.FlintConfigFile, TestValidation.Validation,
                 NullLoggerFactory.Instance.CreateLogger<FlintConfigStore>());
             var secrets = new FileSecretStore(new AbsolutePath(Path.Combine(dataDir, "secrets.json")),

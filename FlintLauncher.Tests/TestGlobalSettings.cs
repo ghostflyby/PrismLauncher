@@ -94,11 +94,14 @@ internal sealed class TestGlobalSettings
             new AbsolutePath(instancesDir) / ".test-groups.json",
             []);
 
-    /// <summary>A throwaway user-layer store (fresh flint.json at the record defaults).</summary>
-    public static FlintConfigStore CreateStore() =>
-        new(Temporary.SystemTempDirectory() / $"flint-user-{Guid.NewGuid():N}" / "flint.json",
+    /// <summary>A throwaway user-layer store (fresh flint.json pair at the record defaults).</summary>
+    public static FlintConfigStore CreateStore()
+    {
+        var dir = Temporary.SystemTempDirectory() / $"flint-user-{Guid.NewGuid():N}";
+        return new(dir / "flint.json", dir / ".local" / "flint.json",
             StoreJsonContext.Default.FlintConfigFile, TestValidation.Validation,
             NullLoggerFactory.Instance.CreateLogger<FlintConfigStore>());
+    }
 }
 
 /// <summary>The container-built validation face for fixtures that construct the typed

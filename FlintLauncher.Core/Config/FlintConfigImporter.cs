@@ -69,9 +69,10 @@ public static class FlintConfigImporter
         var sawExplicitDownload = LegacyConfigProjection.Find(ini, "AutomaticJavaDownload", []) is not null;
         var playtime = ReadPlaytimeFile(paths);
 
-        // the raw payload as it sits on disk (absent members null): the projection merges onto
-        // it — a missing file seeds the record defaults (the at-default rule must see defaults,
-        // not a blank record, or a fresh install would fill nothing)
+        // the raw union of the two config files over the record defaults: the projection
+        // merges onto it — a fresh install (neither file on disk) seeds the record defaults
+        // (the at-default rule must see defaults, not a blank record, or it would fill
+        // nothing)
         FlintConfigFile Projected(FlintConfigFile raw)
         {
             raw = LegacyConfigProjection.Project(raw, ini);
@@ -141,16 +142,21 @@ public static class FlintConfigImporter
             });
         }
 
-        // read-modify-write INSIDE one store commit: the raw payload is read under the store's
-        // mutation lock, so a settings write landing mid-migration is already in the file the
-        // projection reads instead of being reverted by a wholesale replace. A projected
-        // value the rules refuse is dropped from the projection and reported — the rest of
-        // the file still lands. The resolved fold lands as one commit even when nothing was
-        // recognized — materializing flint.json is this pass's own conclusion
+        // read-modify-write INSIDE one store commit: the raw union of the two files is read
+        // under the store's mutation lock, so a settings write landing mid-migration is
+        // already in the files the projection reads instead of being reverted by a
+        // wholesale replace. A projected value the rules refuse is dropped from the
+        // projection and reported — the rest still lands. The resolved fold lands as one
+        // commit even when nothing was recognized — materializing flint.json is this
+        // pass's own conclusion
         var rejected = new List<RejectedLegacyValue>();
         config.Update(_ =>
         {
-            var before = config.RawPayload() ?? FlintConfigFile.Default();
+            // the pre-split flint.json is the legacy resolved file and carries every
+            // member; after the split the non-roaming members live in .local/flint.json,
+            // and a member set there must keep counting as customized — a legacy value
+            // never replaces a value that is set
+            var before = FlintConfigFold.Fold(config.RawRoamable(), config.RawLocal());
             var (projected, refused) = LegacyImportPruning.UserLayer(
                 Projected(before), before, ini, iniPath.Value,
                 snapshot => config.Validate(snapshot).Failures);

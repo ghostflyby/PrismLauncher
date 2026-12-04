@@ -28,7 +28,8 @@ namespace FlintLauncher.Tests;
 /// StubSet is a typed store Set; the instance stack reads this store as its user layer.</summary>
 public class GlobalLaunchSettingsStub
 {
-    /// <summary>The fixture's typed user-layer store (flint.json under the fixture config root).</summary>
+    /// <summary>The fixture's typed user-layer store (the flint.json pair under the
+    /// fixture config root).</summary>
     public FlintConfigStore Store { get; }
 
     public GlobalLaunchSettingsStub()
@@ -37,6 +38,7 @@ public class GlobalLaunchSettingsStub
         Directory.CreateDirectory(configDir);
         Store = new FlintConfigStore(
             new AbsolutePath(Path.Combine(configDir, "flint.json")),
+            new AbsolutePath(Path.Combine(configDir, ".local", "flint.json")),
             StoreJsonContext.Default.FlintConfigFile, TestValidation.Validation,
             NullLoggerFactory.Instance.CreateLogger<FlintConfigStore>());
 
@@ -87,11 +89,15 @@ public class GlobalLaunchSettingsStub
     public void StubSet(string id, object? value) => Store.Set(id, value);
 
     /// <summary>Puts a snapshot the write path refuses in front of the store the way a
-    /// hand-edited file does: written to disk, then adopted by a reload (a loaded violation
-    /// is kept).</summary>
+    /// hand-edited file pair does: the store's own split lands each member in the file its
+    /// placement owns, then a reload adopts them (a loaded violation is kept). Writing only
+    /// the roamable file would leave the non-roaming members shadowed by the seeded
+    /// .local/flint.json.</summary>
     public void StubLoadRaw(FlintConfigFile snapshot)
     {
-        new TypedJsonFile<FlintConfigFile>(Store.FilePath, StoreJsonContext.Default.FlintConfigFile).Save(snapshot);
+        var (roamable, local) = Store.Split(snapshot);
+        new TypedJsonFile<FlintConfigFile>(Store.FilePath, StoreJsonContext.Default.FlintConfigFile).Save(roamable);
+        new TypedJsonFile<FlintConfigFile>(Store.LocalFilePath, StoreJsonContext.Default.FlintConfigFile).Save(local);
         Store.Reload();
     }
 

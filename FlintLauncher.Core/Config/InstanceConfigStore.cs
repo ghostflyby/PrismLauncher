@@ -100,7 +100,10 @@ public sealed class InstanceConfigStore
     }
 
     /// <summary>The live user layer over the record defaults — the host without a config
-    /// store resolves against the defaults alone.</summary>
+    /// store resolves against the defaults alone. CurrentValue is the store's RESOLVED
+    /// union of its two files, so this stays one read face however the launcher config is
+    /// split on disk, and the merge over the defaults is idempotent for an already
+    /// resolved record.</summary>
     private FlintConfigFile ResolvedUserLayer =>
         _userConfig?.CurrentValue is { } user ? FlintConfigFold.MergeOverDefault(user) : FlintConfigFile.Default();
 

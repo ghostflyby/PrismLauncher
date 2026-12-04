@@ -28,6 +28,8 @@ public class ConfigStoreValidationTests : IDisposable
 
     private AbsolutePath ConfigPath => _dir / "flint.json";
 
+    private AbsolutePath LocalConfigPath => _dir / ".local" / "flint.json";
+
     public ConfigStoreValidationTests() => _dir.CreateDirectory();
 
     public void Dispose()
@@ -79,7 +81,8 @@ public class ConfigStoreValidationTests : IDisposable
         var factory = LoggerFactory.Create(builder => builder.AddProvider(sink));
         try
         {
-            var store = new FlintConfigStore(ConfigPath, StoreJsonContext.Default.FlintConfigFile,
+            var store = new FlintConfigStore(ConfigPath, LocalConfigPath,
+                StoreJsonContext.Default.FlintConfigFile,
                 TestValidation.Validation, factory.CreateLogger<FlintConfigStore>());
 
             // the violating value stays — loads keep, they never refuse
@@ -103,9 +106,12 @@ public class ConfigStoreValidationTests : IDisposable
         {
             store.Set("RequestTimeout", 60);
 
-            ConfigPath.WriteAllText("""{"memory":{"minMemAlloc":4},"launcher":{"requestTimeout":120}}""");
+            // the violating member is a roamable one: a non-roaming member edited into the
+            // roamable file is a stale copy — the fold lets the non-roaming file win
+            ConfigPath.WriteAllText(
+                """{"launcher":{"numberOfConcurrentTasks":0,"requestTimeout":120}}""");
             Assert.True(store.Reload());
-            Assert.Equal(4, store.Current.Memory.MinMemAlloc);
+            Assert.Equal(0, store.Current.Launcher.NumberOfConcurrentTasks);
             Assert.Equal(120, store.Current.Launcher.RequestTimeout);
             Assert.Single(Warnings(sink, typeof(FlintConfigStore).FullName!));
 
@@ -127,7 +133,8 @@ public class ConfigStoreValidationTests : IDisposable
         var factory = LoggerFactory.Create(builder => builder.AddProvider(sink));
         try
         {
-            var store = new FlintConfigStore(ConfigPath, StoreJsonContext.Default.FlintConfigFile,
+            var store = new FlintConfigStore(ConfigPath, LocalConfigPath,
+                StoreJsonContext.Default.FlintConfigFile,
                 TestValidation.Validation, factory.CreateLogger<FlintConfigStore>());
 
             // a write the violation is not part of goes through, and the inherited
@@ -212,7 +219,8 @@ public class ConfigStoreValidationTests : IDisposable
         var userDir = _dir / "user";
         userDir.CreateDirectory();
         (userDir / "flint.json").WriteAllText("""{"memory":{"minMemAlloc":4}}""");
-        var user = new FlintConfigStore(userDir / "flint.json", StoreJsonContext.Default.FlintConfigFile,
+        var user = new FlintConfigStore(userDir / "flint.json", userDir / ".local" / "flint.json",
+            StoreJsonContext.Default.FlintConfigFile,
             TestValidation.Validation, factory.CreateLogger<FlintConfigStore>());
         var environment = new InstanceEnvironment(user.Monitor, StoreJsonContext.Default.InstanceConfigFile,
             StoreJsonContext.Default.InstanceStateFile, TestValidation.Validation, factory);
@@ -355,7 +363,8 @@ public class ConfigStoreValidationTests : IDisposable
     private (FlintConfigStore Store, ILoggerFactory Factory) NewStore(TestLogSink sink)
     {
         var factory = LoggerFactory.Create(builder => builder.AddProvider(sink));
-        var store = new FlintConfigStore(ConfigPath, StoreJsonContext.Default.FlintConfigFile,
+        var store = new FlintConfigStore(ConfigPath, LocalConfigPath,
+            StoreJsonContext.Default.FlintConfigFile,
             TestValidation.Validation, factory.CreateLogger<FlintConfigStore>());
         return (store, factory);
     }

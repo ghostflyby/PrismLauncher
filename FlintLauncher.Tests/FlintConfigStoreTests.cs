@@ -2,11 +2,12 @@
 // SPDX-FileCopyrightText: 2026 FlintLauncher Contributors
 //
 // Tests: the typed layer-stack fold (upper non-null wins, null
-// inherits, record property defaults single-source), the flint.json store (load-or-default,
-// atomic save, resolved-shape round-trip), the one-shot INI import pipeline (chain probing
+// inherits, record property defaults single-source), the launcher config store pair
+// (load-or-default, atomic save per file, resolved-shape round-trip, placement routing
+// over flint.json and .local/flint.json), the one-shot INI import pipeline (chain probing
 // with the MultiMC dual-name rider, the secret trio → the store, the state keys →
 // launcher-state.json, the rest → the record domains) and the wire rerouting (PUT/GET of
-// the secret trio through secrets.json, never flint.json).
+// the secret trio through secrets.json, never the config files).
 
 using System.Net;
 using System.Text.Json;
@@ -19,6 +20,7 @@ using FlintLauncher.Core.State;
 using FlintLauncher.ExternalApi.Paste;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using TruePath;
 using TruePath.SystemIo;
 using Xunit;
@@ -30,6 +32,8 @@ public class FlintConfigStoreTests : IDisposable
     private readonly AbsolutePath _dir = Temporary.SystemTempDirectory() / $"flint-config-{Guid.NewGuid():N}";
 
     private AbsolutePath ConfigPath => _dir / "flint.json";
+
+    private AbsolutePath LocalConfigPath => _dir / ".local" / "flint.json";
 
     public FlintConfigStoreTests() => _dir.CreateDirectory();
 
@@ -43,7 +47,7 @@ public class FlintConfigStoreTests : IDisposable
     }
 
     private FlintConfigStore NewStore() =>
-        new(ConfigPath, StoreJsonContext.Default.FlintConfigFile, TestValidation.Validation,
+        new(ConfigPath, LocalConfigPath, StoreJsonContext.Default.FlintConfigFile, TestValidation.Validation,
             NullLoggerFactory.Instance.CreateLogger<FlintConfigStore>());
 
     // ------------------------------------------------------------------------ fold
@@ -164,8 +168,149 @@ public class FlintConfigStoreTests : IDisposable
         Assert.Equal("/usr/bin/java", Variant.AsString(store.Get("JavaPath")));
         store.Reset("JavaPath");
         Assert.Equal("", Variant.AsString(store.Get("JavaPath")));
-        Assert.True(ConfigPath.ExistsFile()); // every mutation persisted (flint.json, not INI)
+        Assert.True(ConfigPath.ExistsFile()); // every mutation persisted (the config files, not INI)
     }
+
+    // ------------------------------------------------------------------------ placement
+
+    [Fact]
+    public void Store_Routes_Writes_By_Placement_Across_The_Two_Files()
+    {
+        Assert.Equal(ConfigPlacement.Local, FlintConfigKeys.PlacementOf("ProxyType"));
+        Assert.Equal(ConfigPlacement.Roamable, FlintConfigKeys.PlacementOf("NumberOfManualRetries"));
+
+        var store = NewStore();
+        store.Set("ProxyType", "HTTP");
+        store.Set("ProxyAddr", "proxy.corp");
+        store.Set("NumberOfManualRetries", 4);
+
+        // Get serves the resolved union: a value is visible no matter which file holds it
+        Assert.Equal("HTTP", Variant.AsString(store.Get("ProxyType")));
+        Assert.Equal("proxy.corp", Variant.AsString(store.Get("ProxyAddr")));
+        Assert.Equal(4, Variant.AsInt(store.Get("NumberOfManualRetries")));
+
+        // each file carries exactly its placement set (parsed shape, not byte offsets;
+        // the unset domains serialize as empty objects — WhenWritingNull drops their
+        // null members)
+        var local = JsonDocument.Parse(LocalConfigPath.ReadAllText()).RootElement;
+        var roamable = JsonDocument.Parse(ConfigPath.ReadAllText()).RootElement;
+        Assert.Equal("HTTP", local.GetProperty("proxy").GetProperty("proxyType").GetString());
+        Assert.Equal("proxy.corp", local.GetProperty("proxy").GetProperty("proxyAddr").GetString());
+        Assert.False(local.GetProperty("launcher").EnumerateObject().Any());
+        Assert.Equal(4, roamable.GetProperty("launcher").GetProperty("numberOfManualRetries").GetInt32());
+        Assert.False(roamable.GetProperty("proxy").EnumerateObject().Any());
+    }
+
+    [Fact]
+    public void Store_The_Local_File_Beats_A_Stale_Roamable_Copy_Of_The_Same_Key()
+    {
+        // the transition overlap: the pre-split flint.json still carries the non-roaming
+        // members; until the launch evolution moves them, a value the non-roaming file
+        // carries wins over the stale copy (the fold folds local last)
+        ConfigPath.WriteAllText("""{"proxy":{"proxyPort":1111},"launcher":{"requestTimeout":5}}""");
+        (_dir / ".local").CreateDirectory();
+        LocalConfigPath.WriteAllText("""{"proxy":{"proxyPort":2222}}""");
+        var store = NewStore();
+        Assert.Equal(2222, store.Current.Proxy.ProxyPort);
+        Assert.Equal(5, store.Current.Launcher.RequestTimeout);
+    }
+
+    [Fact]
+    public void Store_Batch_Across_Both_Files_Is_One_Commit_And_Notification()
+    {
+        var store = NewStore();
+        var commits = 0;
+        using var subscription = store.Monitor.OnChange(_ => commits++);
+
+        store.Set(new Dictionary<string, object?>
+        {
+            ["ProxyPort"] = 8118,    // non-roaming
+            ["RequestTimeout"] = 30, // roamable
+        });
+        Assert.Equal(1, commits);
+        Assert.Equal(8118, store.Current.Proxy.ProxyPort);
+        Assert.Equal(30, store.Current.Launcher.RequestTimeout);
+        Assert.True(LocalConfigPath.ExistsFile());
+        Assert.True(ConfigPath.ExistsFile());
+    }
+
+    [Fact]
+    public void Reload_Adopts_Each_Files_External_Edit_And_Suppresses_Each_Own_Save_Echo()
+    {
+        var store = NewStore();
+        store.Set("RequestTimeout", 60); // seals both files
+        var commits = 0;
+        using var subscription = store.Monitor.OnChange(_ => commits++);
+
+        // an external edit of the roamable file is adopted; the untouched local file keeps
+        // its payload (the resolved union folds both)
+        ConfigPath.WriteAllText("""{"launcher":{"requestTimeout":120}}""");
+        Assert.True(store.Reload());
+        Assert.Equal(120, store.Current.Launcher.RequestTimeout);
+        Assert.Equal(1, commits);
+
+        // the store's own save of the other file is one commit of its own (a mutation
+        // always notifies), but its echo through the watched directories is suppressed at
+        // each file's own fingerprint: no reload adopts it
+        store.Set("ProxyUser", "corpus");
+        Assert.Equal(2, commits);
+        Assert.False(store.Reload());
+        Assert.False(store.Reload());
+        Assert.Equal(2, commits);
+        Assert.Equal("corpus", store.Current.Proxy.ProxyUser);
+
+        // an external edit of the local file is adopted as well; the roamable edit survives
+        LocalConfigPath.WriteAllText("""{"proxy":{"proxyPort":3128}}""");
+        Assert.True(store.Reload());
+        Assert.Equal(3128, store.Current.Proxy.ProxyPort);
+        Assert.Equal(120, store.Current.Launcher.RequestTimeout);
+        Assert.Equal(3, commits);
+    }
+
+    [Fact]
+    public void Split_Round_Trips_Every_Registered_Key_Through_The_Union()
+    {
+        // the fold does not report a dropped or unknown member, so the net under the
+        // registry's Get→Apply loop is this round-trip: every non-secret key carries a
+        // value distinct from its default, and the split's union must be byte-identical
+        var store = NewStore();
+        var resolved = store.Current;
+        foreach (var entry in FlintConfigKeys.All)
+        {
+            if (!entry.Secret)
+            {
+                resolved = entry.Apply(resolved, DistinctFromDefault(entry.Default));
+            }
+        }
+
+        var (roamable, local) = store.Split(resolved);
+        var union = FlintConfigFold.Fold(roamable, local);
+        Assert.True(SameBytes(resolved, union),
+            "the placement split must carry every registered key's value across the two files");
+    }
+
+    /// <summary>A value of the key's kind that differs from the given default; the string
+    /// forms stay inside their OneOf rules.</summary>
+    private static object? DistinctFromDefault(object? d) => d switch
+    {
+        bool b => !b,
+        int i => i - 1,
+        string s => s switch
+        {
+            "Name" => "LastLaunch",
+            "AskEverytime" => "PhysicalDir",
+            "None" => "HTTP",
+            _ => $"{s}x",
+        },
+        EnvMap => new EnvMap { ["FLINT_TEST"] = "1" },
+        _ => d,
+    };
+
+    // record equality cannot serve here (EnvMap is a dictionary — reference equality),
+    // the serialized form is the identity the config files round-trip on anyway
+    private static bool SameBytes(FlintConfigFile left, FlintConfigFile right) =>
+        JsonSerializer.SerializeToUtf8Bytes(left, StoreJsonContext.Default.FlintConfigFile).AsSpan()
+            .SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(right, StoreJsonContext.Default.FlintConfigFile));
 
     // ------------------------------------------------------------------------ importer
 
@@ -852,8 +997,15 @@ public class SettingsSecretReroutingApiTests
         Assert.Contains("hunter2", secretsJson);
         Assert.Contains("mr-token", secretsJson);
         Assert.Contains("flame-key", secretsJson);
-        // the non-secret proxy keys are the typed stack's business (flint.json)
-        Assert.Contains("proxy", flintJson);
+        // the non-secret proxy keys are the typed stack's business, and the proxy is
+        // non-roaming: they land in .local/flint.json (docs/reform/LAYERING.md section 3)
+        var localConfigPath = Path.Combine(host.HomeDir, "data", ".local", "flint.json");
+        var localFlintJson = await File.ReadAllTextAsync(localConfigPath);
+        Assert.Contains("proxyType", localFlintJson);
+        Assert.Contains("proxyUser", localFlintJson);
+        // the roamable file's proxy section stayed empty (the tuple moved files)
+        Assert.False(JsonDocument.Parse(flintJson).RootElement.GetProperty("proxy")
+            .EnumerateObject().Any());
 
         // clearing: an empty PUT deletes the stored secret and GET reports ""
         var clear = await host.PutAsync("/api/v1/settings", new
