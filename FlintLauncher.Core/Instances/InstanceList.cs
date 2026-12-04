@@ -1035,7 +1035,7 @@ public class InstanceList : INotifyCollectionChanged, INotifyPropertyChanged, IR
         // inside the ctor, which the dispatch below decides)
         instanceSettings.RegisterSetting("InstanceType", "OneSix");
 
-        // the format discriminator: instance.json Misc.InstanceType (default OneSix) or the
+        // the format discriminator: instance.json InstanceType (default OneSix) or the
         // imported cfg value
         var instType = Variant.AsString(instanceSettings.Get("InstanceType"));
         BaseInstance inst;

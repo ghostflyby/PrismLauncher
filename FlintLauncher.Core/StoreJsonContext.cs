@@ -54,9 +54,11 @@ namespace FlintLauncher.Core;
 [JsonSerializable(typeof(ProxyConfig))]
 [JsonSerializable(typeof(ApiConfig))]
 [JsonSerializable(typeof(ToolsConfig))]
-// instance.json — TypedJsonFile root: the record domain full set. A missing root
-// here is a RUNTIME 500, not a compile error (AOT red line)
-[JsonSerializable(typeof(InstanceConfigFile))]
+// instance.json — TypedJsonFile roots: the descriptor record the store writes and the
+// pre-layering record the instance evolution reads, over the record domain full set. A
+// missing root here is a RUNTIME 500, not a compile error (AOT red line)
+[JsonSerializable(typeof(InstanceDescriptorFile))]
+[JsonSerializable(typeof(LegacyInstanceConfigFile))]
 [JsonSerializable(typeof(InstanceIdentityConfig))]
 [JsonSerializable(typeof(InstanceLaunchConfig))]
 [JsonSerializable(typeof(InstanceJavaConfig))]
@@ -67,6 +69,7 @@ namespace FlintLauncher.Core;
 [JsonSerializable(typeof(InstanceNativeLibConfig))]
 [JsonSerializable(typeof(InstanceManagedConfig))]
 [JsonSerializable(typeof(InstanceExportConfig))]
+[JsonSerializable(typeof(LegacyInstanceExportConfig))]
 [JsonSerializable(typeof(InstanceMiscConfig))]
 [JsonSerializable(typeof(InstanceConsoleConfig))]
 [JsonSerializable(typeof(InstanceGameTimeConfig))]

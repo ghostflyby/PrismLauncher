@@ -153,6 +153,16 @@ public class InstanceCopyTests : IDisposable
         // file set: descriptor + the converted settings + playtime
         Assert.True(File.Exists(Path.Combine(copiedDir, "instance.cfg")));
         Assert.True(File.Exists(Path.Combine(copiedDir, "instance.json")));
+
+        // the copy's descriptor is the source's, directory copy included — it carries the
+        // source's format version stamp (the conversion stamped the source when it
+        // materialized instance.json; an unstamped source would carry an unstamped copy,
+        // and the instance evolution owns that case)
+        var copiedDescriptor = JsonSerializer.Deserialize(
+            await File.ReadAllTextAsync(Path.Combine(copiedDir, "instance.json")),
+            StoreJsonContext.Default.InstanceDescriptorFile);
+        Assert.NotNull(copiedDescriptor);
+        Assert.Equal(1, copiedDescriptor.FormatVersion);
         var copiedSettings = JsonSerializer.Deserialize(
             await File.ReadAllTextAsync(Path.Combine(copiedDir, "settings.json")),
             StoreJsonContext.Default.InstanceSettingsFile);

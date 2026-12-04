@@ -960,12 +960,13 @@ public class InstanceListTests : IDisposable
         Assert.NotNull(link);
         // the imported dirname became the target's uuid (import conversion)
         Assert.Equal([baseInst.Uuid!], link.GetLinkedInstances());
-        // ...and the conversion persisted (the dual-track write landed the uuid form)
+        // ...and the conversion persisted (the dual-track write landed the uuid form, at the
+        // descriptor root — linkedInstances is instance data, not config)
         using (var doc = JsonDocument.Parse(
                    File.ReadAllText(Path.Combine(_instancesDir, "link", "instance.json"))))
         {
             Assert.Equal([baseInst.Uuid!], doc.RootElement
-                .GetProperty("misc").GetProperty("linkedInstances")
+                .GetProperty("linkedInstances")
                 .EnumerateArray().Select(v => v.GetString()).ToList());
         }
 

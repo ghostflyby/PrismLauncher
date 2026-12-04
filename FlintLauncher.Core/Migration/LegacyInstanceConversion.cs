@@ -4,6 +4,7 @@
 using FlintLauncher.Core.Config;
 using FlintLauncher.Core.Settings;
 using FlintLauncher.Core.Validation;
+using Microsoft.Extensions.Logging;
 using TruePath;
 using TruePath.SystemIo;
 
@@ -11,7 +12,8 @@ namespace FlintLauncher.Core.Migration;
 
 /// <summary>The eager instance.cfg → instance.json / settings.json / playtime.json
 /// conversion (the config members land in settings.json + .local/settings.json by their
-/// placement, docs/reform/LAYERING.md section 3).</summary>
+/// placement, docs/reform/LAYERING.md section 3). The game directory settles by a rename
+/// as the directory enters the layout — .minecraft/ becomes minecraft/ (section 8).</summary>
 public static class LegacyInstanceConversion
 {
     /// <summary>What the pass did: how many instance directories converted, how many failed
@@ -60,13 +62,15 @@ public static class LegacyInstanceConversion
 
     /// <summary>Convert one instance directory: instance.json materializes from the
     /// gate-folded cfg payload through the descriptor store (its write path is where the
-    /// rules reach persistence), the cfg's config members land in the settings files
-    /// through the settings store, the runtime time trio lands in playtime.json through the
-    /// playtime store, and the cfg stays untouched. The stores commit in the order every
-    /// instance pass keeps — playtime, settings, descriptor last (instance.json is the
-    /// discovery marker and the pre-layering layout's config carrier, docs/reform/
-    /// LAYERING.md section 8). A value the rules refuse is not imported and lands in
-    /// <paramref name="rejected" />. Returns false when the directory is not pending.</summary>
+    /// rules reach persistence) and is stamped with the current descriptor format version,
+    /// the cfg's config members land in the settings files through the settings store, the
+    /// runtime time trio lands in playtime.json through the playtime store, the game
+    /// directory settles by a rename (docs/reform/LAYERING.md section 8), and the cfg stays
+    /// untouched. The stores commit in the order every instance pass keeps — playtime,
+    /// settings, descriptor last (instance.json is the discovery marker and the
+    /// pre-layering layout's config carrier, docs/reform/LAYERING.md section 8). A value
+    /// the rules refuse is not imported and lands in <paramref name="rejected" />. Returns
+    /// false when the directory is not pending.</summary>
     public static bool ConvertOne(AbsolutePath instanceDir, InstanceEnvironment environment,
         ICollection<RejectedLegacyValue>? rejected = null)
     {
@@ -80,6 +84,10 @@ public static class LegacyInstanceConversion
         {
             return false;
         }
+
+        // the rename lands FIRST: a failure aborts the conversion before any store file is
+        // written, the directory stays pending, and the next pass retries it whole
+        SettleGameDirectory(instanceDir, environment.LoggerFactory);
 
         // the trio's seed lands FIRST: a failure after the config half would leave the
         // directory no longer pending, and the trio has no other seed — this order keeps the
@@ -123,8 +131,36 @@ public static class LegacyInstanceConversion
 
         var descriptor = new InstanceDescriptorStore(instanceDir, environment);
         descriptor.Update(_ => imported.Descriptor);
+        descriptor.StampCurrentVersion();
 
         return true;
+    }
+
+    /// <summary>The game directory settles by a rename, not by a store, as the directory
+    /// enters Flint's layout (docs/reform/LAYERING.md section 8): an instance that carries
+    /// only .minecraft/ gives it the name minecraft/. One that carries both stays as it is
+    /// — its minecraft/ IS the game directory — and the duplication is reported; the
+    /// .minecraft copy is left in place.</summary>
+    private static void SettleGameDirectory(AbsolutePath instanceDir, ILoggerFactory loggerFactory)
+    {
+        var dotMinecraft = instanceDir / ".minecraft";
+        if (!dotMinecraft.ExistsDirectory())
+        {
+            return;
+        }
+
+        var minecraft = instanceDir / "minecraft";
+        if (minecraft.ExistsDirectory())
+        {
+            // the category is this static class's name (a static type cannot be a type
+            // argument), so the report reads like the rest of the pass's logs
+            loggerFactory.CreateLogger(typeof(LegacyInstanceConversion).FullName!).LogWarning(
+                "{InstanceDir} carries both minecraft and .minecraft; minecraft stays the game directory and .minecraft is left in place",
+                instanceDir.Value);
+            return;
+        }
+
+        Directory.Move(dotMinecraft.Value, minecraft.Value);
     }
 
     private static bool IsPending(AbsolutePath dir) =>

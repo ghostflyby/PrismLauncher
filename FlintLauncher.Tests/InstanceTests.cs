@@ -6,9 +6,12 @@
 // everything synthetic (temp dirs). The dual-track guarantee is exercised directly: a
 // Prism-format instance.cfg is READ-ONLY on load and only converts on the first write.
 
+using System.Text.Json;
 using FlintLauncher.Core.Config;
 using FlintLauncher.Core.Instances;
+using FlintLauncher.Core.Migration;
 using FlintLauncher.Core.Settings;
+using Microsoft.Extensions.Logging;
 using TruePath;
 using Xunit;
 
@@ -313,10 +316,15 @@ public class InstanceTests : IDisposable
         ]);
 
         // the migration pass materializes BOTH halves before the store reads anything (the
-        // trio's seed lands in playtime.json, the gate-folded payload in instance.json)
+        // trio's seed lands in playtime.json, the gate-folded payload in instance.json —
+        // stamped at the current descriptor version, its write created the file)
         TestLegacyConversion.ConvertOne(new AbsolutePath(_root));
         Assert.True(File.Exists(JsonPath));
         Assert.True(File.Exists(PlaytimePath));
+        using (var doc = JsonDocument.Parse(File.ReadAllText(JsonPath)))
+        {
+            Assert.Equal(1, doc.RootElement.GetProperty("formatVersion").GetInt32());
+        }
 
         var instance = new MinecraftInstance(Settings(), new AbsolutePath(_root));
         // reads come from the converted layer (gate honored: gate=true keeps the value)
@@ -512,6 +520,52 @@ public class InstanceTests : IDisposable
         var instance = new MinecraftInstance(Settings(), new AbsolutePath(_root));
         Assert.False(Variant.AsBool(instance.Settings.Get("OverrideMemory")));
         Assert.Equal(4096, Variant.AsInt(instance.Settings.Get("MaxMemAlloc"))); // user layer
+    }
+
+    [Fact]
+    public void Conversion_Renames_A_Thin_DotMinecraft_GameRoot()
+    {
+        // the game directory settles by a rename, not by a store, as the directory enters
+        // Flint's layout (docs/reform/LAYERING.md section 8): only .minecraft exists, so it
+        // becomes minecraft — the game content moves with it
+        File.WriteAllLines(_cfgPath, ["[General]", "name=Rename Inst"]);
+        Directory.CreateDirectory(Path.Combine(_root, ".minecraft", "saves"));
+        File.WriteAllText(Path.Combine(_root, ".minecraft", "options.txt"), "keepMe=1\n");
+
+        Assert.True(TestLegacyConversion.ConvertOne(new AbsolutePath(_root)));
+
+        Assert.False(Directory.Exists(Path.Combine(_root, ".minecraft")));
+        Assert.True(File.Exists(Path.Combine(_root, "minecraft", "options.txt")));
+        Assert.True(Directory.Exists(Path.Combine(_root, "minecraft", "saves")));
+    }
+
+    [Fact]
+    public void Conversion_Keeps_A_Duplicated_GameRoot_And_Reports_It()
+    {
+        // both names present: minecraft is already the game directory, so nothing moves and
+        // the .minecraft copy is left in place — but the duplication is reported
+        File.WriteAllLines(_cfgPath, ["[General]", "name=Both Inst"]);
+        Directory.CreateDirectory(Path.Combine(_root, ".minecraft"));
+        File.WriteAllText(Path.Combine(_root, ".minecraft", "dot.txt"), "dot");
+        Directory.CreateDirectory(Path.Combine(_root, "minecraft"));
+        File.WriteAllText(Path.Combine(_root, "minecraft", "plain.txt"), "plain");
+
+        var sink = new TestLogSink();
+        var factory = LoggerFactory.Create(builder => builder.AddProvider(sink));
+        try
+        {
+            Assert.True(LegacyInstanceConversion.ConvertOne(new AbsolutePath(_root),
+                new InstanceEnvironment(null, TestValidation.Validation, factory)));
+
+            Assert.True(File.Exists(Path.Combine(_root, ".minecraft", "dot.txt")));
+            Assert.True(File.Exists(Path.Combine(_root, "minecraft", "plain.txt")));
+            Assert.True(sink.Has(LogLevel.Warning, typeof(LegacyInstanceConversion).FullName!, "minecraft"),
+                "the duplicated game directory must be reported");
+        }
+        finally
+        {
+            factory.Dispose();
+        }
     }
 
     [Fact]

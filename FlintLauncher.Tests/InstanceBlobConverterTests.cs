@@ -40,9 +40,9 @@ public class InstanceBlobConverterTests : IDisposable
 
     private string RealDirPath() => Path.Combine(_dir, "real-dir");
 
-    private static InstanceConfigFile Parse(string json)
+    private static InstanceDescriptorFile Parse(string json)
     {
-        var config = JsonSerializer.Deserialize(json, StoreJsonContext.Default.InstanceConfigFile);
+        var config = JsonSerializer.Deserialize(json, StoreJsonContext.Default.InstanceDescriptorFile);
         Assert.NotNull(config);
         return config;
     }
@@ -63,7 +63,7 @@ public class InstanceBlobConverterTests : IDisposable
         return settings.Launch.Env;
     }
 
-    private static List<ShortcutData> Shortcuts(InstanceConfigFile config)
+    private static List<ShortcutData> Shortcuts(InstanceDescriptorFile config)
     {
         Assert.NotNull(config.Identity);
         Assert.NotNull(config.Identity.Shortcuts);
@@ -234,14 +234,14 @@ public class InstanceBlobConverterTests : IDisposable
     public void Shortcuts_Write_Emits_The_Native_Array()
     {
         File.WriteAllText(RealFilePath(), "x");
-        var config = new InstanceConfigFile
+        var config = new InstanceDescriptorFile
         {
             Identity = new InstanceIdentityConfig
             {
                 Shortcuts = [new ShortcutData("Game", RealFilePath())],
             },
         };
-        var written = JsonSerializer.Serialize(config, StoreJsonContext.Default.InstanceConfigFile);
+        var written = JsonSerializer.Serialize(config, StoreJsonContext.Default.InstanceDescriptorFile);
 
         using var doc = JsonDocument.Parse(written);
         var arr = doc.RootElement.GetProperty("identity").GetProperty("shortcuts");

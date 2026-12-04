@@ -154,6 +154,9 @@ public class ConfigStoreValidationTests : IDisposable
     }
 
     // ---------------------------------------- the instance layer (from the environment)
+    // the member rules of the instance config bind to the settings record now — the
+    // descriptor record carries the data members only — so the instance faces below run
+    // over the settings store
 
     [Fact]
     public void Instance_Update_Refuses_A_Rule_Breaking_Value_And_Keeps_The_File()
@@ -161,49 +164,26 @@ public class ConfigStoreValidationTests : IDisposable
         var sink = new TestLogSink();
         var root = _dir / "inst";
         root.CreateDirectory();
-        var (store, factory) = NewInstanceStore(sink, root);
+        var (store, factory) = NewInstanceSettingsStore(sink, root);
         try
         {
-            store.Update(current => current with
+            store.Update(roamable => roamable, local => local with
             {
-                Launch = current.Launch with { Memory = new InstanceMemoryConfig { MinMemAlloc = 2048 } },
+                Launch = local.Launch with { Memory = new InstanceMemoryConfig { MinMemAlloc = 2048 } },
             });
-            var persisted = (root / "instance.json").ReadAllText();
+            var persisted = (root / ".local" / "settings.json").ReadAllText();
 
-            var exception = Assert.Throws<ValidationFailedException>(() => store.Update(current => current with
-            {
-                Launch = current.Launch with { Memory = new InstanceMemoryConfig { MinMemAlloc = 4 } },
-            }));
+            var exception = Assert.Throws<ValidationFailedException>(() => store.Update(
+                roamable => roamable,
+                local => local with
+                {
+                    Launch = local.Launch with { Memory = new InstanceMemoryConfig { MinMemAlloc = 4 } },
+                }));
             Assert.Equal(["launch.memory.minMemAlloc"], exception.Failures.Select(static f => f.Member));
 
             // the payload and the file keep their previous state
             Assert.Equal(2048, store.Current.Launch.Memory.MinMemAlloc);
-            Assert.Equal(persisted, (root / "instance.json").ReadAllText());
-        }
-        finally
-        {
-            factory.Dispose();
-        }
-    }
-
-    [Fact]
-    public void Instance_Loaded_Rule_Breaking_Payload_Is_Kept_And_Warns_Once()
-    {
-        var sink = new TestLogSink();
-        var root = _dir / "inst-loaded";
-        root.CreateDirectory();
-        (root / "instance.json").WriteAllText("""{"launch":{"memory":{"minMemAlloc":4}}}""");
-
-        var (store, factory) = NewInstanceStore(sink, root);
-        try
-        {
-            // the violating value stays — loads keep, they never refuse
-            Assert.Equal(4, store.Current.Launch.Memory.MinMemAlloc);
-
-            var warning = Assert.Single(Warnings(sink, typeof(InstanceDescriptorStore).FullName!));
-            Assert.Contains("launch.memory.minMemAlloc", warning.Message);
-            // the range failure is reported once: the pair rule does not re-run it
-            Assert.Contains("breaks 1 configuration rule(s)", warning.Message);
+            Assert.Equal(persisted, (root / ".local" / "settings.json").ReadAllText());
         }
         finally
         {
@@ -225,18 +205,13 @@ public class ConfigStoreValidationTests : IDisposable
         var environment = new InstanceEnvironment(user.Monitor, TestValidation.Validation, factory);
 
         // the user layer kept its violation: an instance that sets no memory side decides no
-        // pair of its own, and one that sets a side does not re-run the member rules over the
-        // inherited value — neither is reported
+        // pair of its own and is not reported for the user layer's value — the violation
+        // stays where it belongs (the user store warned once)
         var inheriting = _dir / "inst-user-violation";
         inheriting.CreateDirectory();
-        _ = new InstanceDescriptorStore(inheriting, environment);
+        _ = new InstanceSettingsStore(inheriting, environment);
 
-        var overriding = _dir / "inst-user-violation-override";
-        overriding.CreateDirectory();
-        (overriding / "instance.json").WriteAllText("""{"launch":{"memory":{"maxMemAlloc":2048}}}""");
-        _ = new InstanceDescriptorStore(overriding, environment);
-
-        Assert.Empty(Warnings(sink, typeof(InstanceDescriptorStore).FullName!));
+        Assert.Empty(Warnings(sink, typeof(InstanceSettingsStore).FullName!));
         Assert.Single(Warnings(sink, typeof(FlintConfigStore).FullName!));
     }
 
@@ -246,26 +221,28 @@ public class ConfigStoreValidationTests : IDisposable
         var sink = new TestLogSink();
         var root = _dir / "inst-inherited";
         root.CreateDirectory();
-        (root / "instance.json").WriteAllText("""{"launch":{"memory":{"minMemAlloc":4}}}""");
+        (root / ".local").CreateDirectory();
+        (root / ".local" / "settings.json").WriteAllText("""{"launch":{"memory":{"minMemAlloc":4}}}""");
 
-        var (store, factory) = NewInstanceStore(sink, root);
+        var (store, factory) = NewInstanceSettingsStore(sink, root);
         try
         {
             // a write the violation is not part of goes through, and the inherited
-            // violation stays in the payload (kept at the load, docs/VALIDATION.md section 1)
-            store.Update(current => current with { Identity = current.Identity with { Notes = "kept" } });
+            // violation stays in the payload and its file (kept at the load,
+            // docs/VALIDATION.md section 1)
+            store.Update(roamable => roamable with { QuitAfterGameStop = true }, local => local);
             Assert.Equal(4, store.Current.Launch.Memory.MinMemAlloc);
-            Assert.Equal("kept", store.Current.Identity.Notes);
-            Assert.Equal(4, JsonDocument.Parse((root / "instance.json").ReadAllText()).RootElement
-                .GetProperty("launch").GetProperty("memory").GetProperty("minMemAlloc").GetInt32());
+            Assert.Equal(true, store.Current.QuitAfterGameStop);
+            Assert.Equal(4, JsonDocument.Parse((root / ".local" / "settings.json").ReadAllText())
+                .RootElement.GetProperty("launch").GetProperty("memory").GetProperty("minMemAlloc").GetInt32());
 
             // the repair write clears the inherited violation; the load warned once
-            store.Update(current => current with
+            store.Update(roamable => roamable, local => local with
             {
-                Launch = current.Launch with { Memory = current.Launch.Memory with { MinMemAlloc = 512 } },
+                Launch = local.Launch with { Memory = local.Launch.Memory with { MinMemAlloc = 512 } },
             });
             Assert.Equal(512, store.Current.Launch.Memory.MinMemAlloc);
-            Assert.Single(Warnings(sink, typeof(InstanceDescriptorStore).FullName!));
+            Assert.Single(Warnings(sink, typeof(InstanceSettingsStore).FullName!));
         }
         finally
         {
@@ -360,12 +337,12 @@ public class ConfigStoreValidationTests : IDisposable
         return (store, factory);
     }
 
-    private (InstanceDescriptorStore Store, ILoggerFactory Factory) NewInstanceStore(TestLogSink sink,
+    private (InstanceSettingsStore Store, ILoggerFactory Factory) NewInstanceSettingsStore(TestLogSink sink,
         AbsolutePath root)
     {
         var factory = LoggerFactory.Create(builder => builder.AddProvider(sink));
         var environment = new InstanceEnvironment(null, TestValidation.Validation, factory);
-        return (new InstanceDescriptorStore(root, environment), factory);
+        return (new InstanceSettingsStore(root, environment), factory);
     }
 
     private static List<TestLogSink.Entry> Warnings(TestLogSink sink, string category) =>

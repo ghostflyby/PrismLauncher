@@ -72,10 +72,10 @@ public sealed record InstanceKeyEntry(
     string Key,
     string? GateKey,
     InstancePlacement Placement,
-    Func<FlintConfigFile, InstanceSettingsFile, InstanceConfigFile, object?> Get,
-    Func<InstanceSettingsFile, InstanceConfigFile, bool> IsSet,
+    Func<FlintConfigFile, InstanceSettingsFile, InstanceDescriptorFile, object?> Get,
+    Func<InstanceSettingsFile, InstanceDescriptorFile, bool> IsSet,
     Func<InstanceSettingsFile, object?, InstanceSettingsFile>? ApplySettings,
-    Func<InstanceConfigFile, object?, InstanceConfigFile>? ApplyDescriptor)
+    Func<InstanceDescriptorFile, object?, InstanceDescriptorFile>? ApplyDescriptor)
 {
     /// <summary>
     ///     The JSON shape a JSON-shaped key takes — an environment map, a list stored through
@@ -93,7 +93,7 @@ public sealed record InstanceKeyEntry(
         get
         {
             var settings = ApplySettings?.Invoke(InstanceSettingsFile.Default(), 0L) ?? InstanceSettingsFile.Default();
-            var descriptor = ApplyDescriptor?.Invoke(InstanceConfigFile.Default(), 0L) ?? InstanceConfigFile.Default();
+            var descriptor = ApplyDescriptor?.Invoke(InstanceDescriptorFile.Default(), 0L) ?? InstanceDescriptorFile.Default();
             return Get(FlintConfigFile.Default(), settings, descriptor);
         }
     }
@@ -147,7 +147,7 @@ public static class InstanceConfigKeys
     ///     apply closure lands in the settings files, the descriptor probe never fires.
     /// </summary>
     private static InstanceKeyEntry S(string key, InstancePlacement placement, string? gate,
-        Func<FlintConfigFile, InstanceSettingsFile, InstanceConfigFile, object?> get,
+        Func<FlintConfigFile, InstanceSettingsFile, InstanceDescriptorFile, object?> get,
         Func<InstanceSettingsFile, bool> isSet,
         Func<InstanceSettingsFile, object?, InstanceSettingsFile> apply) =>
         new(key, gate, placement, get, (settings, _) => isSet(settings), apply, null);
@@ -157,9 +157,9 @@ public static class InstanceConfigKeys
     ///     in instance.json, the settings probe never fires.
     /// </summary>
     private static InstanceKeyEntry D(string key,
-        Func<FlintConfigFile, InstanceSettingsFile, InstanceConfigFile, object?> get,
-        Func<InstanceConfigFile, bool> isSet,
-        Func<InstanceConfigFile, object?, InstanceConfigFile> apply) =>
+        Func<FlintConfigFile, InstanceSettingsFile, InstanceDescriptorFile, object?> get,
+        Func<InstanceDescriptorFile, bool> isSet,
+        Func<InstanceDescriptorFile, object?, InstanceDescriptorFile> apply) =>
         new(key, null, InstancePlacement.Descriptor, get, (_, descriptor) => isSet(descriptor), null, apply);
 
     /// <summary>
@@ -167,7 +167,7 @@ public static class InstanceConfigKeys
     ///     takes a write.
     /// </summary>
     private static InstanceKeyEntry P(string key,
-        Func<FlintConfigFile, InstanceSettingsFile, InstanceConfigFile, object?> get) =>
+        Func<FlintConfigFile, InstanceSettingsFile, InstanceDescriptorFile, object?> get) =>
         new(key, null, InstancePlacement.Passthrough, get, (_, _) => false, null, null);
 
     /// <summary>
@@ -764,12 +764,10 @@ public static class InstanceConfigKeys
                 (s, v) => s with { CountGameTime = BoolOf(v) }),
             // linkedInstances is instance data (docs/reform/LAYERING.md section 3), instance.json
             D("linkedInstances",
-                (_, _, i) => i.Misc.LinkedInstances,
-                i => i.Misc.LinkedInstances is not null,
-                (i, v) => i with
-                {
-                    Misc = i.Misc with { LinkedInstances = ToStringList(v) },
-                }) with { JsonShape = SettingsJsonShape.StringList },
+                (_, _, i) => i.LinkedInstances,
+                i => i.LinkedInstances is not null,
+                (i, v) => i with { LinkedInstances = ToStringList(v) })
+                with { JsonShape = SettingsJsonShape.StringList },
             S("GlobalDataPacksEnabled", InstancePlacement.Roamable, null,
                 (_, s, _) => s.GlobalDataPacksEnabled,
                 s => s.GlobalDataPacksEnabled is not null,
@@ -789,12 +787,9 @@ public static class InstanceConfigKeys
                 s => s.UseLatestMinecraftVersionType is not null,
                 (s, v) => s with { UseLatestMinecraftVersionType = StringOf(v) }),
             D("InstanceType",
-                (_, _, i) => i.Misc.InstanceType,
-                i => i.Misc.InstanceType is not null,
-                (i, v) => i with
-                {
-                    Misc = i.Misc with { InstanceType = StringOf(v) },
-                }),
+                (_, _, i) => i.InstanceType,
+                i => i.InstanceType is not null,
+                (i, v) => i with { InstanceType = StringOf(v) }),
 
             // ---- managed pack (the ManagedPack family) — provenance data, instance.json
             D("ManagedPack",

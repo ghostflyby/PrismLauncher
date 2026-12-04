@@ -139,7 +139,11 @@ public class InstanceImportTaskTests : IDisposable
         Assert.Contains("2048",
             await File.ReadAllTextAsync(Path.Combine(instanceDir, ".local", "settings.json")));
         Assert.DoesNotContain("Original Name", json);
-        Assert.True(File.Exists(Path.Combine(instanceDir, ".minecraft", "options.txt")));
+        // the game directory settled by a rename as the staging folder converted into
+        // Flint's layout (docs/reform/LAYERING.md section 8): the zip's .minecraft is now
+        // minecraft, and the game files moved with it
+        Assert.False(Directory.Exists(Path.Combine(instanceDir, ".minecraft")));
+        Assert.True(File.Exists(Path.Combine(instanceDir, "minecraft", "options.txt")));
         // the cfg itself rides along untouched
         Assert.Contains("custom-pack-icon",
             await File.ReadAllTextAsync(Path.Combine(instanceDir, "instance.cfg")));

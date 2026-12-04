@@ -111,10 +111,10 @@ public class InstanceSettingsStoreTests : IDisposable
 
         // the settings files carry none of the descriptor members, and instance.json
         // carries none of the config members
-        var json = JsonSerializer.Deserialize(
-            (_root / "instance.json").ReadAllText(), StoreJsonContext.Default.InstanceConfigFile)!;
+        var descriptorJson = (_root / "instance.json").ReadAllText();
+        var json = JsonSerializer.Deserialize(descriptorJson, StoreJsonContext.Default.InstanceDescriptorFile)!;
         Assert.Equal("Split", json.Identity.Name);
-        Assert.Null(json.Launch.Memory.MaxMemAlloc);
+        Assert.DoesNotContain("\"launch\"", descriptorJson);
         Assert.True(FileOf(settings.FilePath).GlobalDataPacksEnabled);
     }
 
@@ -171,7 +171,7 @@ public class InstanceSettingsStoreTests : IDisposable
             },
         });
         Assert.True(Variant.AsBool(InstanceConfigKeys.Resolve("OverrideJavaLocation")!.Get(
-            FlintConfigFile.Default(), store.Current, InstanceConfigFile.Default())));
+            FlintConfigFile.Default(), store.Current, InstanceDescriptorFile.Default())));
 
         // the gates write through the registry's own clear, one commit per family
         store.Update(roamable => roamable, local =>

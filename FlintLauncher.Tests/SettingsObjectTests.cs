@@ -235,6 +235,29 @@ public class SettingsObjectTests : IDisposable
         Assert.Equal(cfgBefore, (_root / "instance.cfg").ReadAllText());
     }
 
+    [Fact]
+    public void A_Fresh_Instance_s_First_Write_Stamps_The_Descriptor_And_Lands_No_Settings_File()
+    {
+        // a fresh instance has no settings.json until its first config write (docs/reform/
+        // LAYERING.md section 8): creation only lands the descriptor — stamped with the
+        // current format version by the descriptor store's first write
+        var settings = Settings();
+        settings.RegisterSetting("name", "Unnamed Instance");
+        settings.RegisterSetting("notes", "");
+
+        settings.Set("name", "Fresh Inst");
+
+        Assert.True(JsonPath.ExistsFile());
+        using (var doc = JsonDocument.Parse(JsonPath.ReadAllText()))
+        {
+            Assert.Equal(1, doc.RootElement.GetProperty("formatVersion").GetInt32());
+            Assert.Equal("Fresh Inst", doc.RootElement.GetProperty("identity").GetProperty("name").GetString());
+        }
+
+        Assert.False(SettingsPath.ExistsFile());
+        Assert.False(LocalSettingsPath.ExistsFile());
+    }
+
     /// <summary>The settings file parsed at the store's own record (the files are indented
     /// typed JSON — the assertions here stay at parse level).</summary>
     private static InstanceSettingsFile SettingsFileOf(AbsolutePath path) =>

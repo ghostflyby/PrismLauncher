@@ -47,7 +47,7 @@ public static class InstanceIniImporter
     public static InstanceIniImport Import(AbsolutePath iniPath)
     {
         var ini = new IniFile();
-        return ini.LoadFile(iniPath) ? Import(ini) : new InstanceIniImport(new InstanceSettingsFile(), new InstanceConfigFile());
+        return ini.LoadFile(iniPath) ? Import(ini) : new InstanceIniImport(new InstanceSettingsFile(), new InstanceDescriptorFile());
     }
 
     /// <summary>The same import over an already-parsed file (the conversion pass parses once
@@ -55,7 +55,7 @@ public static class InstanceIniImporter
     public static InstanceIniImport Import(IniFile ini)
     {
         var settings = new InstanceSettingsFile();
-        var descriptor = new InstanceConfigFile();
+        var descriptor = new InstanceDescriptorFile();
 
         // pass 1: collect the gate values — from the Override* keys ONLY, scanning the whole
         // file (INI keys are unique, so a full scan has no first/last ambiguity; the key
@@ -120,4 +120,4 @@ public static class InstanceIniImporter
 
 /// <summary>The imported instance layer, already sorted into the two store candidates by
 /// the registry's placement (docs/reform/LAYERING.md section 3).</summary>
-public sealed record InstanceIniImport(InstanceSettingsFile Settings, InstanceConfigFile Descriptor);
+public sealed record InstanceIniImport(InstanceSettingsFile Settings, InstanceDescriptorFile Descriptor);

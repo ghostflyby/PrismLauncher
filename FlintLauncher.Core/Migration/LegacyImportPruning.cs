@@ -131,7 +131,7 @@ internal static class LegacyImportPruning
                 }
 
                 var named = failure.Member[(failure.Member.LastIndexOf('.') + 1)..];
-                var set = keys.Where(candidate => candidate.IsSet(layer, InstanceConfigFile.Default()))
+                var set = keys.Where(candidate => candidate.IsSet(layer, InstanceDescriptorFile.Default()))
                     .OrderBy(candidate => string.Equals(candidate.Key, named, StringComparison.OrdinalIgnoreCase) ? 0 : 1)
                     .ToArray();
                 var owner = set.FirstOrDefault(candidate => !Fails(candidate.ApplySettings!(layer, null), failure.Member));

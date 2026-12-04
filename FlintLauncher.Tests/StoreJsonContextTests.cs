@@ -35,19 +35,28 @@ public class StoreJsonContextTests : IDisposable
     [Fact]
     public void Store_Records_Write_Indented_And_Unset_Members_Stay_Out_Of_The_File()
     {
-        // a fresh instance.json: every domain record materializes, every scalar is unset
-        var written = JsonSerializer.Serialize(new InstanceConfigFile(),
-            StoreJsonContext.Default.InstanceConfigFile);
+        // a fresh instance.json descriptor: every domain record materializes, every scalar
+        // is unset — and no version stamp yet (an unstamped payload is the pre-layering shape)
+        var written = JsonSerializer.Serialize(new InstanceDescriptorFile(),
+            StoreJsonContext.Default.InstanceDescriptorFile);
 
-        // one property per line: the root members at one indent level, the launch
-        // families one level deeper (the "\n" anchor matches the "\r\n" form too)
+        // one property per line: the root members at one indent level (the "\n" anchor
+        // matches the "\r\n" form too)
         Assert.Contains("\n  \"identity\": {},", written);
-        Assert.Contains("\n    \"java\": {},", written);
+        Assert.Contains("\n  \"managed\": {},", written);
 
         // unset (null) members are absent — neither the JSON null token nor the member
         Assert.DoesNotContain("null", written);
         Assert.DoesNotContain("uuid", written);
-        Assert.DoesNotContain("\"env\"", written);
+        Assert.DoesNotContain("formatVersion", written);
+        // the config domains are the settings files' members now, not the descriptor's
+        Assert.DoesNotContain("\"launch\"", written);
+
+        // the settings record carries them, one level deeper: the launch families
+        var settings = JsonSerializer.Serialize(new InstanceSettingsFile(),
+            StoreJsonContext.Default.InstanceSettingsFile);
+        Assert.Contains("\n  \"launch\": {", settings);
+        Assert.Contains("\n    \"java\": {},", settings);
     }
 
     [Fact]
@@ -83,17 +92,14 @@ public class StoreJsonContextTests : IDisposable
     {
         // the pre-context write shape carried every unset scalar as an explicit JSON null;
         // absence and null are the same bound state, so those files load unchanged
-        var instance = JsonSerializer.Deserialize(
-            """{"identity":{"uuid":null,"name":"Kept","shortcuts":null},"launch":{"memory":{"minMemAlloc":null,"maxMemAlloc":2048}},"misc":{"modDownloadLoaders":null}}""",
-            StoreJsonContext.Default.InstanceConfigFile);
+        var descriptor = JsonSerializer.Deserialize(
+            """{"identity":{"uuid":null,"name":"Kept","shortcuts":null}}""",
+            StoreJsonContext.Default.InstanceDescriptorFile);
 
-        Assert.NotNull(instance);
-        Assert.Null(instance.Identity.Uuid);
-        Assert.Equal("Kept", instance.Identity.Name);
-        Assert.Null(instance.Identity.Shortcuts);
-        Assert.Null(instance.Launch.Memory.MinMemAlloc);
-        Assert.Equal(2048, instance.Launch.Memory.MaxMemAlloc);
-        Assert.Null(instance.Misc.ModDownloadLoaders);
+        Assert.NotNull(descriptor);
+        Assert.Null(descriptor.Identity.Uuid);
+        Assert.Equal("Kept", descriptor.Identity.Name);
+        Assert.Null(descriptor.Identity.Shortcuts);
 
         var state = JsonSerializer.Deserialize(
             """{"stateVersion":1,"lastOfflinePlayerName":null}""",
@@ -102,6 +108,31 @@ public class StoreJsonContextTests : IDisposable
         Assert.NotNull(state);
         Assert.Equal(1, state.StateVersion);
         Assert.Null(state.LastOfflinePlayerName);
+    }
+
+    [Fact]
+    public void The_PreLayering_Instance_Reader_Binds_The_Legacy_File_Whole()
+    {
+        // the pre-layering instance.json — descriptor data and instance config in one file.
+        // The legacy reader carries every member of that shape (docs/reform/LAYERING.md
+        // section 8): it is the ground the instance evolution reads a pre-layering source
+        // with, so a member it loses here is a member no migration can carry over.
+        var legacy = JsonSerializer.Deserialize(
+            """{"identity":{"uuid":"0123456789abcdef0123456789abcdef","name":"Old Shape"},"launch":{"memory":{"minMemAlloc":null,"maxMemAlloc":2048}},"managed":{"isManagedPack":true,"type":"modrinth"},"export":{"name":"Pack","profiler":"jprofiler"},"misc":{"modDownloadLoaders":null,"instanceType":"OneSix","linkedInstances":["dir-one"]}}""",
+            StoreJsonContext.Default.LegacyInstanceConfigFile);
+
+        Assert.NotNull(legacy);
+        Assert.Equal("0123456789abcdef0123456789abcdef", legacy.Identity.Uuid);
+        Assert.Equal("Old Shape", legacy.Identity.Name);
+        Assert.Null(legacy.Launch.Memory.MinMemAlloc);
+        Assert.Equal(2048, legacy.Launch.Memory.MaxMemAlloc);
+        Assert.True(legacy.Managed.IsManagedPack);
+        Assert.Equal("modrinth", legacy.Managed.Type);
+        Assert.Equal("Pack", legacy.Export.Name);
+        Assert.Equal("jprofiler", legacy.Export.Profiler);
+        Assert.Null(legacy.Misc.ModDownloadLoaders);
+        Assert.Equal("OneSix", legacy.Misc.InstanceType);
+        Assert.Equal(["dir-one"], legacy.Misc.LinkedInstances);
     }
 
     [Fact]

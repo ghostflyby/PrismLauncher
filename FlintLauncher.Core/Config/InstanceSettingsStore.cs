@@ -141,7 +141,7 @@ public sealed class InstanceSettingsStore
     internal (InstanceSettingsFile Roamable, InstanceSettingsFile Local) Split(InstanceSettingsFile resolved)
     {
         InstanceSettingsFile roamable = new(), local = new();
-        var bare = InstanceConfigFile.Default(); // the descriptor probe never fires here
+        var bare = InstanceDescriptorFile.Default(); // the descriptor probe never fires here
         foreach (var entry in InstanceConfigKeys.All)
         {
             if (entry.Placement is not (InstancePlacement.Roamable or InstancePlacement.Local) ||
