@@ -165,11 +165,26 @@ public sealed class InstanceSettingsStore
         return (roamable, local);
     }
 
+    /// <summary>The raw payload of the roamable file as the next write's mutator receives
+    /// it (absent members null; null when the file is missing, unreadable or corrupt and
+    /// the write sees the blank record). The machine-bound sibling is <see cref="RawLocal"/>.
+    /// Internal for the instance evolution's import prune, which rules the candidate the
+    /// write will land over these payloads.</summary>
+    internal InstanceSettingsFile? RawRoamable() => _roamablePayload;
+
+    /// <summary>The raw payload of the machine-bound file, same contract as
+    /// <see cref="RawRoamable"/>.</summary>
+    internal InstanceSettingsFile? RawLocal() => _localPayload;
+
     /// <summary>The resolved union of the two raw payloads: roamable below, the
     /// machine-bound file above — the same transition contract the launcher store keeps.</summary>
     private InstanceSettingsFile Fold() => Fold(_roamablePayload, _localPayload);
 
-    private static InstanceSettingsFile Fold(InstanceSettingsFile? roamable, InstanceSettingsFile? local)
+    /// <summary>The merge a write's candidate is ruled over: the resolved union of two raw
+    /// payloads, exactly as <see cref="Update" /> folds the mutators' results. Internal for
+    /// the instance evolution's import prune, which rules the candidate the write will land
+    /// (the files' payloads with the legacy fill) through the same merge.</summary>
+    internal static InstanceSettingsFile Fold(InstanceSettingsFile? roamable, InstanceSettingsFile? local)
     {
         var resolved = new InstanceSettingsFile();
         foreach (var layer in new[] { roamable, local })

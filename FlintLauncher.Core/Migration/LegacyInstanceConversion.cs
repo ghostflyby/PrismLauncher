@@ -130,8 +130,10 @@ public static class LegacyInstanceConversion
         settings.Update(_ => roamable, _ => local);
 
         var descriptor = new InstanceDescriptorStore(instanceDir, environment);
+        // the cfg-only directory has no instance.json yet, so this materializing write
+        // stamps the current descriptor version on its own (stamp-on-first-write) — an
+        // explicit stamp after it would only re-save the identical bytes
         descriptor.Update(_ => imported.Descriptor);
-        descriptor.StampCurrentVersion();
 
         return true;
     }

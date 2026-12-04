@@ -83,8 +83,10 @@ the home directory (`FlintConfigFile.cs:405`) — travels as if it were a choice
 - `instance.json` is the data descriptor: `Identity`, `Managed`, `Export`, the root-level
   `InstanceType` and `LinkedInstances`, and the `FormatVersion` stamp
   (`InstanceDescriptorFile.cs:47`). A descriptor whose bytes carry no version is a
-  pre-layering source (`InstanceDescriptorFile.cs:77`), and the pre-layering reader record
-  survives beside the descriptor (`InstanceDescriptorFile.cs:84`).
+  pre-layering source (`InstanceDescriptorFile.cs:77`): a write over one preserves the
+  bytes beside it as `instance.json.pre-layering` (`InstanceDescriptorStore.cs:45`), and
+  the evolution reads the pre-layering record (`InstanceDescriptorFile.cs:84`) from that
+  copy when the live file is already the slim shape, from the file itself otherwise.
 - Instance config lives in `settings.json` and `.local/settings.json`
   (`InstanceSettingsStore.cs:32`). The instance settings object routes every write by
   placement — a descriptor key persists to `instance.json`, a roamable or local key to its
@@ -105,8 +107,8 @@ the home directory (`FlintConfigFile.cs:405`) — travels as if it were a choice
   (`HttpMetaCache.cs:82`).
 - The game directory has one name, `minecraft/` (`MinecraftInstance.cs:315`). The FTB
   installer writes that name (`FtbPackInstallTask.cs:305`), and an instance that enters
-  Flint's layout gives `.minecraft/` that name (`LegacyInstanceConversion.cs:147`), as does
-  the start evolution, which shares the same rename (`InstanceLayoutEvolution.cs:130`).
+  Flint's layout gives `.minecraft/` that name (`LegacyInstanceConversion.cs:149`), as does
+  the start evolution, which shares the same rename (`InstanceLayoutEvolution.cs:147`).
 - The launcher owns more files in an instance root than the config: `natives/` under the
   instance's `.local/`, extracted before every launch (`ExtractNatives.cs:42`) and deleted
   after it (`ExtractNatives.cs:60`), and the instance-local `libraries/`
@@ -117,7 +119,7 @@ the home directory (`FlintConfigFile.cs:405`) — travels as if it were a choice
 - The imports take the ordinary write path. The INI projection hands its dual raw
   candidates to `config.Update` (`FlintConfigImporter.cs:129`); the instance conversion
   commits through the three stores in the migration order — the trio first, the settings
-  files next, the descriptor last (`LegacyInstanceConversion.cs:97`, `:130`, `:133`) — and
+  files next, the descriptor last (`LegacyInstanceConversion.cs:97`, `:130`, `:136`) — and
   seeds the trio through the playtime store's own write (`LegacyInstanceConversion.cs:116`).
 
 ---
@@ -306,6 +308,7 @@ of the icons directory — `icons/` under the data root, unless `IconsDir` point
     ├── .tmp/                       staging, non-roaming
     └── <name>/
         ├── instance.json           data: identity, type, managed pack, linked instances, export
+        ├── instance.json.pre-layering   a preserved pre-layering source (section 8)
         ├── settings.json           instance config, roamable
         ├── playtime.json           data: lastLaunchTime, lastTimePlayed, totalTimePlayed
         ├── mmc-pack.json
@@ -339,10 +342,14 @@ total (section 9).
   (`launcher-state.json`, `secrets.json`, the migration records). The download ledger is not
   among them; it keeps its compact form. `groups.json` keeps its own `GroupJsonContext`;
   only its write mode changes. The new context lives in Core next to the records, as the
-  other file-format contexts do, so the stores take their type infos from it instead of
-  receiving them from the host. Nothing else differs from the wire context: the camelCase
-  naming policy and the converters stay, or the member names of files already written stop
-  matching. The context follows the two rules for contexts
+  other file-format contexts do, so the instance stores take their type infos from it
+  directly; the launcher config store predates it and keeps receiving its type info from
+  the host — the value the host passes is this context's. The camelCase naming policy and
+  the converters stay, or the member names of files already written stop matching. One
+  option differs besides the indenting, and it is the raw layer at the byte level: the
+  context sets `DefaultIgnoreCondition.WhenWritingNull`, so an unset member is absent from
+  the bytes (section 1) — the wire context has no ignore condition and writes explicit
+  nulls. The context follows the two rules for contexts
   ([JSON-MIGRATION.md](../JSON-MIGRATION.md), section 2.1): namespace-level, one declaration
   per file.
 - **No JSONC.** Comments and trailing commas are refused. A file that carries a comment is
@@ -404,7 +411,13 @@ values the `flint-config` record already uses (`FlintMigration.cs:118`). The ins
 needs no record. Its marker is a format version in the descriptor: an instance directory
 whose `instance.json` carries none is a pre-layering source, and an instance Flint creates
 writes the descriptor at the current version. A new file beside the descriptor cannot be the
-marker, because a fresh instance has no `settings.json` until its first write.
+marker, because a fresh instance has no `settings.json` until its first write. One file does
+appear beside the descriptor without being a marker: an ordinary write over a pre-layering
+descriptor copies it beside itself as `instance.json.pre-layering` before it rewrites the
+slim shape — the evidence convention of the `.corrupt` copies, since the slim record binds
+none of the pre-layering members — and the instance evolution reads the legacy configuration
+from that copy when it reaches the directory after such a write, from the descriptor itself
+otherwise. Read-and-migrate never deletes the copy.
 
 | Legacy source | Read as | Written through |
 |---|---|---|
@@ -464,10 +477,16 @@ carries both is left alone — its `minecraft/` is already the game directory �
 - **A roaming bundle produced by Flint.** The contract is the file set of section 6. Whether
   Flint also exports and imports it as one unit is not decided.
 - **How the `/settings` views report where a value comes from.** The wire shape itself is
-  settled: the groups keep their v1 key sets, GET reads the resolved union across the files
-  (the instance side across its three stores), and a PUT routes each key through the
-  registry to the store of its placement. What the views do not say is which layer a
+  settled: GET reads the resolved union across the files (the instance side across its
+  three stores), and a PUT routes each key through the registry to the store of its
+  placement. The groups keep their v1 key sets with the one retirement the placement
+  forces: `AutomaticJava` left the launcher Java group — it is an instance key (section 3)
+  — so a launcher Java PUT that carries it is refused as an unknown setting, and the key
+  serves from the instance settings endpoints. What the views do not say is which layer a
   served value came from.
 - **Leftovers of the old layout** after their pass — an `instance-state.json`, a `natives/`
-  at the old place, the INI chain behind its projection: left in place, and nothing reads
-  them. Whether a pass may remove them one day is not decided.
+  at the old place, the INI chain behind its projection, and the `instance.json.pre-layering`
+  evidence copy beside a rewritten descriptor: left in place. Only the `instance-state.json`
+  of these is still read — the playtime store absorbs it for as long as `playtime.json` is
+  absent (section 8), so deleting `playtime.json` revives the trio from it; the rest
+  nothing reads. Whether a pass may remove them one day is not decided.

@@ -68,10 +68,11 @@ public sealed class InstanceDescriptorStore
     internal ValidationOutcome Validate(InstanceDescriptorFile layer) => _validation.Validate(layer);
 
     /// <summary>Stamp the payload with the current descriptor format version and persist —
-    /// the explicit stamp of a migration that turns a pre-layering descriptor into a
-    /// current one (the instance evolution's closing write; the conversion stamps its
-    /// materialized descriptor the same way, and a fresh instance's first write stamps
-    /// through <see cref="Update" /> on its own).</summary>
+    /// the explicit form of the stamp the write path also lands on its own: a store
+    /// constructed over a missing instance.json stamps the file its first
+    /// <see cref="Update" /> creates (a fresh instance's descriptor, a conversion's
+    /// materialized one), and the instance evolution stamps an existing pre-layering
+    /// descriptor by setting the version in its closing <see cref="Update" />.</summary>
     public void StampCurrentVersion()
     {
         Update(descriptor => descriptor with { FormatVersion = InstanceDescriptorFile.CurrentVersion });

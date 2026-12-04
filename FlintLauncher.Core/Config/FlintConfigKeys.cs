@@ -3,9 +3,10 @@
 //
 // The single settings-key registry: every global settings key maps
 // to its record domain member exactly once — GET/PUT /settings (the wire groups reference
-// this table, the old Web Groups value-table retired), the instance-side adapter view
-// (FlintConfigSettings — the override/passthrough pairs pull Setting objects from it),
-// and the INI importer (one pass sorts keys through the same Apply functions).
+// this table, the old Web Groups value-table retired), the launcher config store (Get,
+// Set and Split resolve and apply through it), and the INI importer (one pass sorts keys
+// through the same Apply functions). The instance side has its own registry over the same
+// shape (InstanceConfigKeys).
 //
 // Each key also names its placement: the roamable flint.json in the config root or the
 // machine-bound .local/flint.json under the data root (docs/reform/LAYERING.md section 3;

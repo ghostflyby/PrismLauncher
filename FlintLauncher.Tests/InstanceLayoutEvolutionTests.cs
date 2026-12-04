@@ -305,6 +305,37 @@ public class InstanceLayoutEvolutionTests : IDisposable
         Assert.Equal(InstanceDescriptorFile.CurrentVersion, DescriptorOf(dir).FormatVersion);
     }
 
+    [Fact]
+    public void Evolve_Prunes_A_Legacy_Value_That_Only_Combines_With_A_Carried_Value_Into_A_Violation()
+    {
+        // the legacy pair is conforming on its own — the rule over the bare layer passes
+        // it — but it breaks the pair against the file's own maximum. The prune must rule
+        // the candidate the write will land (the file payloads with the legacy fill), not
+        // the bare layer: a combination violation is the legacy value's to leave, and a
+        // pass that lets the write refuse instead fails this directory on every start
+        var dir = Dir("combined");
+        dir.CreateDirectory();
+        (dir / ".local").CreateDirectory();
+        (dir / ".local" / "settings.json").WriteAllText(
+            """{"launch":{"memory":{"maxMemAlloc":1024}}}""");
+        (dir / "instance.json").WriteAllText(
+            """{"identity":{"name":"Combined"},"launch":{"memory":{"minMemAlloc":6144,"maxMemAlloc":8192}},"misc":{"instanceType":"OneSix"}}""");
+
+        var result = InstanceLayoutEvolution.Evolve([_instancesDir], TestInstanceEnvironment.Default());
+
+        Assert.Equal(1, result.Converted);
+        var refusal = Assert.Single(result.Rejected);
+        Assert.Equal("MinMemAlloc", refusal.Key);
+        Assert.Equal(dir.Value, refusal.Source);
+
+        // the file's own maximum kept its place, the legacy minimum did not land, and the
+        // directory still closed — the stamp is not hostage to the combination
+        var written = FileOf(dir / ".local" / "settings.json", StoreJsonContext.Default.InstanceSettingsFile);
+        Assert.Equal(1024, written.Launch.Memory.MaxMemAlloc);
+        Assert.Null(written.Launch.Memory.MinMemAlloc);
+        Assert.Equal(InstanceDescriptorFile.CurrentVersion, DescriptorOf(dir).FormatVersion);
+    }
+
     // --------------------------------------------------------------- the source of truth
 
     [Fact]
@@ -359,6 +390,35 @@ public class InstanceLayoutEvolutionTests : IDisposable
 
         var pending = InstanceLayoutEvolution.EnumeratePending([_instancesDir]);
         Assert.Equal("legacy", Assert.Single(pending).FileName);
+    }
+
+    // ------------------------------------------------- the unreadable legacy source
+
+    [Fact]
+    public void Evolve_Leaves_A_Directory_Pending_When_Its_Legacy_Source_Does_Not_Parse()
+    {
+        // the slim descriptor read tolerates the launch members, but a type error inside
+        // them breaks the legacy read — the config they carry would land nowhere, so the
+        // pass must not stamp the directory closed over them: it fails, the directory
+        // stays pending for a repaired source, and the bytes keep their .corrupt evidence
+        var dir = Dir("unparsed");
+        dir.CreateDirectory();
+        (dir / "instance.json").WriteAllText(
+            """{"identity":{"name":"Unparsed"},"launch":{"memory":{"minMemAlloc":"not-a-number"}}}""");
+
+        var result = InstanceLayoutEvolution.Evolve([_instancesDir], TestInstanceEnvironment.Default());
+
+        Assert.Equal(0, result.Converted);
+        Assert.Equal(1, result.Failed);
+        Assert.True((dir / "instance.json.corrupt").ExistsFile());
+
+        // the directory stays pending: the descriptor is still unversioned and no config
+        // file was created over config the pass could not read
+        Assert.Null(DescriptorOf(dir).FormatVersion);
+        Assert.Equal("unparsed",
+            Assert.Single(InstanceLayoutEvolution.EnumeratePending([_instancesDir])).FileName);
+        Assert.False((dir / "settings.json").ExistsFile());
+        Assert.False((dir / ".local" / "settings.json").ExistsFile());
     }
 
     // --------------------------------------------------------- the per-directory isolation

@@ -6,8 +6,9 @@
 // a missing instance.json stamps the file its first write creates (a fresh instance's
 // descriptor, a staging conversion's), and a store over an existing file never stamps
 // implicitly, so an ordinary identity write cannot mislabel a pre-layering directory as
-// migrated. Only the instance evolution stamps an existing descriptor, through
-// StampCurrentVersion. A write over a pre-layering file preserves its source beside it
+// migrated. Only the instance evolution stamps an existing descriptor — its closing write
+// sets the version through Update, of which StampCurrentVersion is the explicit form. A
+// write over a pre-layering file preserves its source beside it
 // (instance.json.pre-layering): the slim record binds none of the pre-layering members,
 // and they must survive until the evolution carries them over.
 
