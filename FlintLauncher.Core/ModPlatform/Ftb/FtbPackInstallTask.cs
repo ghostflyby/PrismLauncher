@@ -226,7 +226,7 @@ public sealed class FtbPackInstallTask(
     private async Task CreateInstance(CancellationToken cancellationToken)
     {
         EmitStatus("Creating the instance...");
-        // the staged instance is Flint format from birth (typed instance.json adapter)
+        // the staged instance is Flint format from birth (typed settings adapter)
         var instance = new MinecraftInstance(
             new InstanceJsonSettingsObject(StagingPath, Environment ?? throw new InvalidOperationException(
                 "InstanceTask requires SetParentEnvironment before execution.")),

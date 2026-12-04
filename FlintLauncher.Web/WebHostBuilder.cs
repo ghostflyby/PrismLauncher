@@ -242,8 +242,8 @@ public static class WebHostBuilder
         builder.Services.AddSingleton(metaCache);
         // instance discovery over <data>/instances; the typed environment carries the user
         // flint.json layer, the validation engine and the loggers the instance-side stores
-        // take, and discovered instances also carry the cache, the state store and the
-        // launch-pipeline stamp
+        // take (their type infos come from Core's StoreJsonContext), and discovered
+        // instances also carry the cache, the state store and the launch-pipeline stamp
         builder.Services.AddSingleton(sp =>
         {
             var instanceDirs = MaterializedDirectory.Ensure(paths.InstancesDir)!;
@@ -251,8 +251,6 @@ public static class WebHostBuilder
                 [instanceDirs],
                 new InstanceEnvironment(
                     sp.GetRequiredService<IOptionsMonitor<FlintConfigFile>>(),
-                    StoreJsonContext.Default.InstanceConfigFile,
-                    StoreJsonContext.Default.InstancePlaytimeFile,
                     sp.GetRequiredService<FlintValidation>(),
                     sp.GetRequiredService<ILoggerFactory>()),
                 paths.GroupsFile,

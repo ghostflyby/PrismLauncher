@@ -94,24 +94,25 @@ internal static class LegacyImportPruning
         !Equals(LegacyConfigProjection.GetMember(projected, row.Domain, row.Member),
             LegacyConfigProjection.GetMember(before, row.Domain, row.Member));
 
-    /// <summary>Prune an imported instance layer against the failures of an empty layer.
+    /// <summary>Prune an imported settings layer against the failures of an empty layer.
     /// The layer has no pre-import values to fall back on, so the keys it sets go back to
     /// inheriting one at a time — the member the rule named first — until one clears the
     /// failure; when no single key clears it, the keys of the named member's gate family
     /// that the layer carries go back together. A failure nothing clears is left in place —
     /// the store's write then refuses the layer, and the directory is reported as a failed
-    /// conversion.</summary>
-    public static (InstanceConfigFile Layer, IReadOnlyList<RejectedLegacyValue> Rejected) InstanceLayer(
-        InstanceConfigFile layer, IniFile ini, string source,
-        Func<InstanceConfigFile, IEnumerable<ValidationFailure>> validate)
+    /// conversion. The descriptor keys are not pruned: none of them carries a rule.</summary>
+    public static (InstanceSettingsFile Layer, IReadOnlyList<RejectedLegacyValue> Rejected) SettingsLayer(
+        InstanceSettingsFile layer, IniFile ini, string source,
+        Func<InstanceSettingsFile, IEnumerable<ValidationFailure>> validate)
     {
         var rejected = new List<RejectedLegacyValue>();
-        var kept = validate(InstanceConfigFile.Default()).ToHashSet();
+        var kept = validate(InstanceSettingsFile.Default()).ToHashSet();
         var keys = InstanceConfigKeys.All
+            .Where(candidate => candidate.Placement is InstancePlacement.Roamable or InstancePlacement.Local)
             .Where(candidate => !InstanceConfigKeys.GateIniSpellings.ContainsKey(candidate.Key))
             .ToArray();
 
-        bool Fails(InstanceConfigFile candidate, string member) =>
+        bool Fails(InstanceSettingsFile candidate, string member) =>
             validate(candidate).Any(failure =>
                 failure.Member.Equals(member, StringComparison.OrdinalIgnoreCase) && !kept.Contains(failure));
 
@@ -130,13 +131,13 @@ internal static class LegacyImportPruning
                 }
 
                 var named = failure.Member[(failure.Member.LastIndexOf('.') + 1)..];
-                var set = keys.Where(candidate => candidate.IsSet(layer))
+                var set = keys.Where(candidate => candidate.IsSet(layer, InstanceConfigFile.Default()))
                     .OrderBy(candidate => string.Equals(candidate.Key, named, StringComparison.OrdinalIgnoreCase) ? 0 : 1)
                     .ToArray();
-                var owner = set.FirstOrDefault(candidate => !Fails(candidate.Apply(layer, null), failure.Member));
+                var owner = set.FirstOrDefault(candidate => !Fails(candidate.ApplySettings!(layer, null), failure.Member));
                 foreach (var key in owner is not null ? [owner] : FamilyOf(set, named))
                 {
-                    layer = key.Apply(layer, null);
+                    layer = key.ApplySettings!(layer, null);
                     rejected.Add(new RejectedLegacyValue(source, key.Key, TextOf(ini, key.Key), failure.Message));
                     dropped = true;
                 }

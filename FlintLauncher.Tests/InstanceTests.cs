@@ -127,7 +127,8 @@ public class InstanceTests : IDisposable
         Assert.Equal(8192, Variant.AsInt(instance.Settings.Get("MaxMemAlloc")));
         // the derived gate: a set family member IS the override
         Assert.True(Variant.AsBool(instance.Settings.Get("OverrideMemory")));
-        Assert.Contains("8192", File.ReadAllText(JsonPath));
+        // the override persists in the settings file of its placement (memory is local)
+        Assert.Contains("8192", File.ReadAllText(Path.Combine(_root, ".local", "settings.json")));
 
         // gate-write false clears the family back to inheritance
         instance.Settings.Set("OverrideMemory", false);
@@ -482,15 +483,17 @@ public class InstanceTests : IDisposable
 
         Assert.True(TestLegacyConversion.ConvertOne(new AbsolutePath(_root)));
 
-        // the converted instance.json: the garbage pair is absent (null — inherit; under
+        // the converted layers: the garbage pair is absent (null — inherit; under
         // the old AsInt coercion MinMemAlloc would read 0, a value the instance rules
-        // refuse at every later store write), the readable members landed
-        var store = new InstanceConfigStore(new AbsolutePath(_root), TestInstanceEnvironment.Default());
-        Assert.Equal("Garbage Inst", store.Current.Identity.Name);
-        Assert.Null(store.Current.Launch.Memory.MinMemAlloc);
-        Assert.Equal(2048, store.Current.Launch.Memory.MaxMemAlloc);
-        Assert.Null(store.Current.Launch.Window.MinecraftWinWidth);
-        Assert.Equal(480, store.Current.Launch.Window.MinecraftWinHeight);
+        // refuse at every later store write), the readable members landed in the
+        // settings files, the identity in instance.json
+        var descriptor = new InstanceDescriptorStore(new AbsolutePath(_root), TestInstanceEnvironment.Default());
+        Assert.Equal("Garbage Inst", descriptor.Current.Identity.Name);
+        var settings = new InstanceSettingsStore(new AbsolutePath(_root), TestInstanceEnvironment.Default());
+        Assert.Null(settings.Current.Launch.Memory.MinMemAlloc);
+        Assert.Equal(2048, settings.Current.Launch.Memory.MaxMemAlloc);
+        Assert.Null(settings.Current.Launch.Window.MinecraftWinWidth);
+        Assert.Equal(480, settings.Current.Launch.Window.MinecraftWinHeight);
     }
 
     [Fact]

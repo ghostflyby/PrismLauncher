@@ -6,15 +6,19 @@
 // to the untouched mmc-pack.json + patches/ (read-compat) and playtime.json
 // (the runtime time trio lives there, not here).
 //
-// Layering shape: every MEMBER is NULLABLE — null means "not set at this layer,
-// inherit from the user layer (flint.json) below". The gate booleans of the old instance.cfg
-// (OverrideMemory & co) DEGENERATE to "is any member of the domain non-null";
-// the reader is <see cref="InstanceConfigKeys"/>, which resolves each key as
-// instance-layer ?? user-layer and derives the gates. There are no property defaults on
-// layered members on purpose: the user layer (flint.json's record defaults) is the single
-// default source. Instance-ONLY keys (Identity, JoinServer*, Export, …) have no lower layer;
-// their defaults stay where the C++ RegisterSetting calls had them — the Setting
-// registrations in BaseInstance/MinecraftInstance (Setting.Get falls back to them).
+// Layering shape: this is the DESCRIPTOR record — the data members of an instance
+// (identity, type, managed pack, linked instances, export metadata; docs/reform/
+// LAYERING.md sections 3 and 4). Its config members (the Launch families and the Misc
+// scalars the settings record now carries) are pre-layering leftovers: a pre-layering
+// instance.json still loads, but nothing reads those members from it anymore — the
+// settings stack reads settings.json / .local/settings.json through
+// <see cref="InstanceSettingsStore" />, whose record reuses the Launch/Console/GameTime
+// domain records unchanged. The slimming pass retires them from here. The gate booleans
+// of the old instance.cfg (OverrideMemory & co) degenerate to "any member of the family
+// non-null at the instance layer" and are stored in no file; the reader is
+// <see cref="InstanceConfigKeys" />. Every layered member stays NULLABLE (null = not
+// set), and no layered member carries a property default: the user layer's record
+// defaults are the single default source.
 //
 // uuid belongs to Identity (identity is not state) and is the addressing chain's persistent
 // handle; the INI import carries a Prism instance.cfg's uuid over VERBATIM so references
@@ -30,8 +34,9 @@ using Microsoft.Extensions.Validation;
 
 namespace FlintLauncher.Core.Config;
 
-/// <summary>The instance.json root. One object with a camelCase member per domain;
-/// absent scalar members inherit from the user layer or the registered defaults.</summary>
+/// <summary>The instance.json root — the instance data descriptor. One object with a
+/// camelCase member per domain; the config members it still carries are pre-layering
+/// leftovers (see the file header).</summary>
 [ValidatableType]
 public sealed record InstanceConfigFile
 {
@@ -61,8 +66,10 @@ public sealed record InstanceIdentityConfig
     public List<ShortcutData>? Shortcuts { get; init; }
 }
 
-/// <summary>The layered launch settings (the override families): java / memory / window /
-/// commands / env / performance / nativeLib.</summary>
+/// <summary>The launch settings (the override families): java / memory / window /
+/// commands / env / performance / nativeLib. The settings record reuses this record
+/// unchanged — these are the settings files' members now; the descriptor record keeps the
+/// domain only as pre-layering read weight.</summary>
 public sealed record InstanceLaunchConfig
 {
     public InstanceJavaConfig Java { get; init; } = new();
@@ -159,8 +166,9 @@ public sealed record InstanceManagedConfig
     public string? Url { get; init; }
 }
 
-/// <summary>Modpack-export metadata (the Export family) plus the selected profiler — all
-/// instance-only keys (no global layer).</summary>
+/// <summary>Modpack-export metadata (the Export family) — instance data. The selected
+/// profiler rode here until the settings split moved it to the settings record
+/// (<see cref="InstanceSettingsFile.Profiler" />).</summary>
 public sealed record InstanceExportConfig
 {
     public string? Name { get; init; }
@@ -175,10 +183,10 @@ public sealed record InstanceExportConfig
     public string? Profiler { get; init; }
 }
 
-/// <summary>Everything instance-layer that is neither Identity nor one of the Launch
-/// families: the console/game-time override families, the miscellaneous gate pair
-/// (CloseAfterLaunch/QuitAfterGameStop), OnlineFixes (OverrideLegacySettings), the mod
-/// loader list (OverrideModDownloadLoaders) and the instance-only keys.</summary>
+/// <summary>The pre-layering Misc domain: the config half (console/game-time families,
+/// the miscellaneous scalars) moved to <see cref="InstanceSettingsFile" /> — the members
+/// below stay for the pre-layering reads until the slimming pass; the descriptor half
+/// (InstanceType, LinkedInstances) is the record's own data.</summary>
 public sealed record InstanceMiscConfig
 {
     // ---- layered override families (null member = inherit)

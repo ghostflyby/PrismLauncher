@@ -6,7 +6,7 @@
 // upstream MainWindow::on_actionCopyInstance_triggered flow (dialog -> task -> staging).
 // the source here is Prism format (instance.cfg, read-only); the copy's metadata fixups
 // run through the typed adapter, so the staged folder commits as Flint format (instance.json
-// + playtime.json) while the copied cfg stays untouched on disk.
+// + settings.json + playtime.json) while the copied cfg stays untouched on disk.
 
 using System.Text.Json;
 using FlintLauncher.Core;
@@ -39,6 +39,8 @@ public class InstanceCopyTests : IDisposable
             "InstanceType=OneSix",
             "name=Source",
             "totalTimePlayed=1234",
+            "OverrideWindow=true",
+            "MinecraftWinWidth=1280",
         ]);
         // the migration pass a Prism-format source goes through before the list sees it
         TestLegacyConversion.Convert(new AbsolutePath(_instancesDir));
@@ -147,9 +149,15 @@ public class InstanceCopyTests : IDisposable
         Assert.True(File.Exists(Path.Combine(copiedDir, "minecraft", "saves", "World One", "level.dat")));
         Assert.True(File.Exists(Path.Combine(copiedDir, "minecraft", "mods", "somemod.jar")));
         Assert.True(File.Exists(Path.Combine(copiedDir, "minecraft", "options.txt")));
-        // the copied source cfg rides along untouched; the copy's OWN layer is instance.json
+        // the copied source cfg rides along untouched; the copy's OWN layer is the Flint
+        // file set: descriptor + the converted settings + playtime
         Assert.True(File.Exists(Path.Combine(copiedDir, "instance.cfg")));
         Assert.True(File.Exists(Path.Combine(copiedDir, "instance.json")));
+        var copiedSettings = JsonSerializer.Deserialize(
+            await File.ReadAllTextAsync(Path.Combine(copiedDir, "settings.json")),
+            StoreJsonContext.Default.InstanceSettingsFile);
+        Assert.NotNull(copiedSettings);
+        Assert.Equal(1280, copiedSettings.Launch.Window.MinecraftWinWidth);
 
         // reload from disk through the list: id = folder name, new uuid, new name/icon
         list.LoadList();

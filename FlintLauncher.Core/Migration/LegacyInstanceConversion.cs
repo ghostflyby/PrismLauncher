@@ -9,7 +9,9 @@ using TruePath.SystemIo;
 
 namespace FlintLauncher.Core.Migration;
 
-/// <summary>The eager instance.cfg → instance.json / playtime.json conversion.</summary>
+/// <summary>The eager instance.cfg → instance.json / settings.json / playtime.json
+/// conversion (the config members land in settings.json + .local/settings.json by their
+/// placement, docs/reform/LAYERING.md section 3).</summary>
 public static class LegacyInstanceConversion
 {
     /// <summary>What the pass did: how many instance directories converted, how many failed
@@ -57,10 +59,14 @@ public static class LegacyInstanceConversion
     }
 
     /// <summary>Convert one instance directory: instance.json materializes from the
-    /// gate-folded cfg payload through the instance store (its write path is where the rules
-    /// reach persistence), the runtime time trio lands in playtime.json through the playtime
-    /// store, and the cfg stays untouched. A value the rules refuse is not imported and lands
-    /// in <paramref name="rejected"/>. Returns false when the directory is not pending.</summary>
+    /// gate-folded cfg payload through the descriptor store (its write path is where the
+    /// rules reach persistence), the cfg's config members land in the settings files
+    /// through the settings store, the runtime time trio lands in playtime.json through the
+    /// playtime store, and the cfg stays untouched. The stores commit in the order every
+    /// instance pass keeps — playtime, settings, descriptor last (instance.json is the
+    /// discovery marker and the pre-layering layout's config carrier, docs/reform/
+    /// LAYERING.md section 8). A value the rules refuse is not imported and lands in
+    /// <paramref name="rejected" />. Returns false when the directory is not pending.</summary>
     public static bool ConvertOne(AbsolutePath instanceDir, InstanceEnvironment environment,
         ICollection<RejectedLegacyValue>? rejected = null)
     {
@@ -102,16 +108,21 @@ public static class LegacyInstanceConversion
             playtime.Update(_ => state);
         }
 
-        var store = new InstanceConfigStore(instanceDir, environment);
-        var (layer, refused) = LegacyImportPruning.InstanceLayer(
-            InstanceIniImporter.Import(ini), ini, instanceDir.Value,
-            candidate => store.Validate(candidate).Failures);
+        var settings = new InstanceSettingsStore(instanceDir, environment);
+        var imported = InstanceIniImporter.Import(ini);
+        var (layer, refused) = LegacyImportPruning.SettingsLayer(
+            imported.Settings, ini, instanceDir.Value,
+            candidate => settings.Validate(candidate).Failures);
         foreach (var value in refused)
         {
             rejected?.Add(value);
         }
 
-        store.Update(_ => layer);
+        var (roamable, local) = settings.Split(layer);
+        settings.Update(_ => roamable, _ => local);
+
+        var descriptor = new InstanceDescriptorStore(instanceDir, environment);
+        descriptor.Update(_ => imported.Descriptor);
 
         return true;
     }

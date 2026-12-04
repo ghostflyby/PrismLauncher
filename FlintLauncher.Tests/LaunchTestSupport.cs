@@ -101,11 +101,9 @@ public class GlobalLaunchSettingsStub
         Store.Reload();
     }
 
-    /// <summary>The typed instance environment over this store (the instance.json stack).</summary>
+    /// <summary>The typed instance environment over this store (the instance settings stack).</summary>
     public InstanceEnvironment Environment =>
-        new(Store.Monitor, StoreJsonContext.Default.InstanceConfigFile,
-            StoreJsonContext.Default.InstancePlaytimeFile, TestValidation.Validation,
-            NullLoggerFactory.Instance);
+        new(Store.Monitor, TestValidation.Validation, NullLoggerFactory.Instance);
 
     public static implicit operator InstanceEnvironment(
         GlobalLaunchSettingsStub stub) => stub.Environment;
@@ -242,12 +240,11 @@ public sealed class LaunchFixture : IDisposable
         }
 
         // the typed instance layer: the adapter over the fixture root folds the
-        // fixture's user-layer store (Global) with the instance's own instance.json
+        // fixture's user-layer store (Global) with the instance's own settings/descriptor
         var instance = new MinecraftInstance(
             new InstanceJsonSettingsObject(
                 new AbsolutePath(instanceRoot), new InstanceEnvironment(
-                    Global.Store.Monitor, StoreJsonContext.Default.InstanceConfigFile,
-                    StoreJsonContext.Default.InstancePlaytimeFile, TestValidation.Validation,
+                    Global.Store.Monitor, TestValidation.Validation,
                     NullLoggerFactory.Instance)),
             new AbsolutePath(instanceRoot),
             // the ctor-injected store root (InstanceList does the same in the host): the

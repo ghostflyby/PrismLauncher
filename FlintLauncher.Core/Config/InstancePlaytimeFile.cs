@@ -45,7 +45,7 @@ public sealed class InstancePlaytimeStore
     {
         FilePath = instanceRoot / "playtime.json";
         _legacyPath = instanceRoot / "instance-state.json";
-        _typeInfo = environment.StateInfo;
+        _typeInfo = StoreJsonContext.Default.InstancePlaytimeFile;
         _logger = environment.LoggerFactory.CreateLogger<InstancePlaytimeStore>();
         _file = new TypedJsonFile<InstancePlaytimeFile>(FilePath, _typeInfo);
         Current = FilePath.ExistsFile() ? Load() : CurrentDefault();

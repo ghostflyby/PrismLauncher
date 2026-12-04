@@ -179,9 +179,9 @@ public class InstanceList : INotifyCollectionChanged, INotifyPropertyChanged, IR
             canPersist: () => _instancesProbed);
     }
 
-    /// <summary>The typed instance-layer environment: the user-layer flint.json store
-    /// plus the instance.json / playtime.json type infos. The C++ passed the global
-    /// SettingsObject here; the typed stack replaced it.</summary>
+    /// <summary>The typed instance-layer environment: the user-layer flint.json store, the
+    /// validation engine and the logger factory the instance-side stores take. The C++
+    /// passed the global SettingsObject here; the typed stack replaced it.</summary>
     public InstanceEnvironment Environment { get; }
 
     /// <summary>Injected metadata cache — stamped onto discovered instances (library and
@@ -1027,8 +1027,9 @@ public class InstanceList : INotifyCollectionChanged, INotifyPropertyChanged, IR
         var environment = Environment;
 
         var instanceRoot = RootDirOf(id) / id;
-        // the typed layer stack over instance.json (discovery only lists converted
-        // directories — the legacy conversion pass materialized the file)
+        // the typed layer stack over the instance's settings/descriptor/playtime files
+        // (discovery only lists converted directories — the legacy conversion pass
+        // materialized instance.json)
         var instanceSettings = new InstanceJsonSettingsObject(instanceRoot, environment);
         // register the discriminator before dispatch (BaseInstance would only register it
         // inside the ctor, which the dispatch below decides)
@@ -1184,8 +1185,8 @@ public class InstanceList : INotifyCollectionChanged, INotifyPropertyChanged, IR
             }
 
             child.StagingPath = stagingPath;
-            // the typed instance environment (user flint.json store + instance.json
-            // type infos) replaces the former parent SettingsObject handle
+            // the typed instance environment (user flint.json store + the validation/log
+            // faces) replaces the former parent SettingsObject handle
             child.SetParentEnvironment(parent.Environment);
 
             var committed = false;

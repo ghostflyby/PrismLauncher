@@ -167,7 +167,7 @@ public class FlameImportTests : IDisposable
         var pack = FlamePackBuilder.Create(recommendedRam: 1024);
 
         using var doc = JsonDocument.Parse(await File.ReadAllTextAsync(
-            Path.Combine(await CreateThroughTheTask(pack, "staging-ram"), "instance.json")));
+            Path.Combine(await CreateThroughTheTask(pack, "staging-ram"), ".local", "settings.json")));
         var memory = doc.RootElement.GetProperty("launch").GetProperty("memory");
         Assert.Equal(1024, memory.GetProperty("maxMemAlloc").GetInt32());
         Assert.True(!memory.TryGetProperty("minMemAlloc", out var minimum) || minimum.ValueKind == JsonValueKind.Null);
@@ -215,7 +215,14 @@ public class FlameImportTests : IDisposable
         static bool Set(JsonElement memory, string member) =>
             memory.TryGetProperty(member, out var value) && value.ValueKind != JsonValueKind.Null;
 
-        using var doc = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(staging, "instance.json")));
+        // the memory placement is the .local settings file; its absence is the all-unset state
+        var localSettings = Path.Combine(staging, ".local", "settings.json");
+        if (!File.Exists(localSettings))
+        {
+            return;
+        }
+
+        using var doc = JsonDocument.Parse(await File.ReadAllTextAsync(localSettings));
         var overrides = doc.RootElement.TryGetProperty("launch", out var launch) &&
                         launch.TryGetProperty("memory", out var memory) &&
                         (Set(memory, "minMemAlloc") || Set(memory, "maxMemAlloc"));

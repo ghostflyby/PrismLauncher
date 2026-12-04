@@ -200,7 +200,7 @@ public class ConfigStoreValidationTests : IDisposable
             // the violating value stays — loads keep, they never refuse
             Assert.Equal(4, store.Current.Launch.Memory.MinMemAlloc);
 
-            var warning = Assert.Single(Warnings(sink, typeof(InstanceConfigStore).FullName!));
+            var warning = Assert.Single(Warnings(sink, typeof(InstanceDescriptorStore).FullName!));
             Assert.Contains("launch.memory.minMemAlloc", warning.Message);
             // the range failure is reported once: the pair rule does not re-run it
             Assert.Contains("breaks 1 configuration rule(s)", warning.Message);
@@ -222,22 +222,21 @@ public class ConfigStoreValidationTests : IDisposable
         var user = new FlintConfigStore(userDir / "flint.json", userDir / ".local" / "flint.json",
             StoreJsonContext.Default.FlintConfigFile,
             TestValidation.Validation, factory.CreateLogger<FlintConfigStore>());
-        var environment = new InstanceEnvironment(user.Monitor, StoreJsonContext.Default.InstanceConfigFile,
-            StoreJsonContext.Default.InstancePlaytimeFile, TestValidation.Validation, factory);
+        var environment = new InstanceEnvironment(user.Monitor, TestValidation.Validation, factory);
 
         // the user layer kept its violation: an instance that sets no memory side decides no
         // pair of its own, and one that sets a side does not re-run the member rules over the
         // inherited value — neither is reported
         var inheriting = _dir / "inst-user-violation";
         inheriting.CreateDirectory();
-        _ = new InstanceConfigStore(inheriting, environment);
+        _ = new InstanceDescriptorStore(inheriting, environment);
 
         var overriding = _dir / "inst-user-violation-override";
         overriding.CreateDirectory();
         (overriding / "instance.json").WriteAllText("""{"launch":{"memory":{"maxMemAlloc":2048}}}""");
-        _ = new InstanceConfigStore(overriding, environment);
+        _ = new InstanceDescriptorStore(overriding, environment);
 
-        Assert.Empty(Warnings(sink, typeof(InstanceConfigStore).FullName!));
+        Assert.Empty(Warnings(sink, typeof(InstanceDescriptorStore).FullName!));
         Assert.Single(Warnings(sink, typeof(FlintConfigStore).FullName!));
     }
 
@@ -266,7 +265,7 @@ public class ConfigStoreValidationTests : IDisposable
                 Launch = current.Launch with { Memory = current.Launch.Memory with { MinMemAlloc = 512 } },
             });
             Assert.Equal(512, store.Current.Launch.Memory.MinMemAlloc);
-            Assert.Single(Warnings(sink, typeof(InstanceConfigStore).FullName!));
+            Assert.Single(Warnings(sink, typeof(InstanceDescriptorStore).FullName!));
         }
         finally
         {
@@ -279,7 +278,7 @@ public class ConfigStoreValidationTests : IDisposable
     {
         // a parsable-but-out-of-range legacy value is not imported (docs/VALIDATION.md
         // section 6): its member stays unset, the rest of the layer lands through the
-        // store, and the conversion names the value it dropped
+        // settings store, and the conversion names the value it dropped
         var root = _dir / "inst-cfg";
         root.CreateDirectory();
         File.WriteAllText((root / "instance.cfg").Value,
@@ -291,18 +290,9 @@ public class ConfigStoreValidationTests : IDisposable
         Assert.Equal("MinMemAlloc", refused.Key);
         Assert.Equal("4", refused.Value);
 
-        var sink = new TestLogSink();
-        var (store, factory) = NewInstanceStore(sink, root);
-        try
-        {
-            Assert.Null(store.Current.Launch.Memory.MinMemAlloc);
-            Assert.Equal(8192, store.Current.Launch.Memory.MaxMemAlloc);
-            Assert.Empty(Warnings(sink, typeof(InstanceConfigStore).FullName!));
-        }
-        finally
-        {
-            factory.Dispose();
-        }
+        var settings = new InstanceSettingsStore(root, TestInstanceEnvironment.Default());
+        Assert.Null(settings.Current.Launch.Memory.MinMemAlloc);
+        Assert.Equal(8192, settings.Current.Launch.Memory.MaxMemAlloc);
     }
 
     [Fact]
@@ -310,25 +300,26 @@ public class ConfigStoreValidationTests : IDisposable
     {
         var root = _dir / "inst-pair";
         root.CreateDirectory();
-        var store = new InstanceConfigStore(root, new TestGlobalSettings());
+        var store = new InstanceSettingsStore(root, new TestGlobalSettings());
 
         // the layer decides the pair the game launches with: the maximum comes from the
         // user layer, and the pair rule names it
-        var exception = Assert.Throws<ValidationFailedException>(() => store.Update(current => current with
-        {
-            Launch = current.Launch with { Memory = new InstanceMemoryConfig { MinMemAlloc = 6144 } },
-        }));
+        var exception = Assert.Throws<ValidationFailedException>(() => store.Update(roamable => roamable,
+            current => current with
+            {
+                Launch = current.Launch with { Memory = new InstanceMemoryConfig { MinMemAlloc = 6144 } },
+            }));
         Assert.Equal(["launch.memory.maxMemAlloc"], exception.Failures.Select(static f => f.Member));
-        Assert.False((root / "instance.json").ExistsFile());
+        Assert.False((root / ".local" / "settings.json").ExistsFile());
 
-        store.Update(current => current with
+        store.Update(roamable => roamable, current => current with
         {
             Launch = current.Launch with { Memory = new InstanceMemoryConfig { MinMemAlloc = 2048 } },
         });
 
         // the maximum alone would sit below the minimum: one write carrying both sides
         // lands the pair
-        store.Update(current => current with
+        store.Update(roamable => roamable, current => current with
         {
             Launch = current.Launch with { Memory = new() { MinMemAlloc = 512, MaxMemAlloc = 1024 } },
         });
@@ -353,7 +344,7 @@ public class ConfigStoreValidationTests : IDisposable
         Assert.Equal("MinMemAlloc", refused.Key);
         Assert.Equal("6144", refused.Value);
 
-        var converted = new InstanceConfigStore(root, user);
+        var converted = new InstanceSettingsStore(root, user);
         Assert.Null(converted.Current.Launch.Memory.MinMemAlloc);
         Assert.Equal(2048, converted.Current.Launch.Memory.MaxMemAlloc);
     }
@@ -369,13 +360,12 @@ public class ConfigStoreValidationTests : IDisposable
         return (store, factory);
     }
 
-    private (InstanceConfigStore Store, ILoggerFactory Factory) NewInstanceStore(TestLogSink sink,
+    private (InstanceDescriptorStore Store, ILoggerFactory Factory) NewInstanceStore(TestLogSink sink,
         AbsolutePath root)
     {
         var factory = LoggerFactory.Create(builder => builder.AddProvider(sink));
-        var environment = new InstanceEnvironment(null, StoreJsonContext.Default.InstanceConfigFile,
-            StoreJsonContext.Default.InstancePlaytimeFile, TestValidation.Validation, factory);
-        return (new InstanceConfigStore(root, environment), factory);
+        var environment = new InstanceEnvironment(null, TestValidation.Validation, factory);
+        return (new InstanceDescriptorStore(root, environment), factory);
     }
 
     private static List<TestLogSink.Entry> Warnings(TestLogSink sink, string category) =>

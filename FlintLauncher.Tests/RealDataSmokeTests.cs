@@ -3,10 +3,9 @@
 //
 // Manual verification against a real PrismLauncher data directory.
 // Read-only: skips silently when the directory is absent, never writes to the data dir.
-// Instances load through the typed layer stack — a Prism-format instance.cfg imports in
-// memory (read-only, nothing materializes) and InstanceType/uuid still resolve.
+// Instances load through the typed layer stack — a Prism-format instance.cfg converts
+// into the Flint files in a mirrored copy and InstanceType/uuid still resolve.
 
-using FlintLauncher.Core;
 using FlintLauncher.Core.Config;
 using FlintLauncher.Core.Instances;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -34,7 +33,6 @@ public class RealDataSmokeTests
         // for the shape assertions below
         var user = TestGlobalSettings.CreateStore();
         var environment = new InstanceEnvironment(user.Monitor,
-            StoreJsonContext.Default.InstanceConfigFile, StoreJsonContext.Default.InstancePlaytimeFile,
             TestValidation.Validation, NullLoggerFactory.Instance);
 
         var instancesDir = Path.Combine(DataDir, "instances");

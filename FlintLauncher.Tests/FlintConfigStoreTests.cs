@@ -1079,7 +1079,7 @@ public class FlintConfigStoreTests : IDisposable
         var refused = Assert.Single(run.Instances.Rejected);
         Assert.Equal("MaxMemAlloc", refused.Key);
         Assert.Contains("violating-inst", refused.Source);
-        var converted = new InstanceConfigStore(instanceDir, TestInstanceEnvironment.Default(store));
+        var converted = new InstanceSettingsStore(instanceDir, TestInstanceEnvironment.Default(store));
         Assert.Null(converted.Current.Launch.Memory.MaxMemAlloc);
         Assert.Equal("-Xmx2G", converted.Current.Launch.Java.JvmArgs);
     }

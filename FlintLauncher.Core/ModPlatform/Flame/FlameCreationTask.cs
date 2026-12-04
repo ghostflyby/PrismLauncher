@@ -258,7 +258,7 @@ public sealed partial class FlameCreationTask : InstanceTask
             loaderVersion = id;
         }
 
-        // the staged instance is Flint format from birth (typed instance.json adapter)
+        // the staged instance is Flint format from birth (typed settings adapter)
         _newInstance = new MinecraftInstance(
             new InstanceJsonSettingsObject(StagingPath, Environment ??
                                                         throw new InvalidOperationException(

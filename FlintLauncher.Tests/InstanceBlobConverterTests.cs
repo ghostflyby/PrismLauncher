@@ -47,11 +47,20 @@ public class InstanceBlobConverterTests : IDisposable
         return config;
     }
 
-    private static EnvMap Env(InstanceConfigFile config)
+    /// <summary>The settings record is the store the launch/env members live in since the
+    /// settings split — the launch-domain parse coverage rides it.</summary>
+    private static InstanceSettingsFile ParseSettings(string json)
     {
-        Assert.NotNull(config.Launch);
-        Assert.NotNull(config.Launch.Env);
-        return config.Launch.Env;
+        var settings = JsonSerializer.Deserialize(json, StoreJsonContext.Default.InstanceSettingsFile);
+        Assert.NotNull(settings);
+        return settings;
+    }
+
+    private static EnvMap Env(InstanceSettingsFile settings)
+    {
+        Assert.NotNull(settings.Launch);
+        Assert.NotNull(settings.Launch.Env);
+        return settings.Launch.Env;
     }
 
     private static List<ShortcutData> Shortcuts(InstanceConfigFile config)
@@ -79,8 +88,8 @@ public class InstanceBlobConverterTests : IDisposable
     [Fact]
     public void Env_Legacy_String_Blob_Parses_The_Embedded_Map()
     {
-        var config = Parse(LegacyDoc("launch", "env", """{"JAVA_HOME":"/opt/jdk","X":"1"}"""));
-        var env = Env(config);
+        var settings = ParseSettings(LegacyDoc("launch", "env", """{"JAVA_HOME":"/opt/jdk","X":"1"}"""));
+        var env = Env(settings);
         Assert.Equal("/opt/jdk", env["JAVA_HOME"]);
         Assert.Equal("1", env["X"]);
     }
@@ -90,8 +99,8 @@ public class InstanceBlobConverterTests : IDisposable
     {
         var node = JsonNode.Parse("""{"JAVA_HOME":"/opt/jdk21"}""");
         Assert.NotNull(node);
-        var config = Parse(NativeDoc("launch", "env", node));
-        var env = Assert.IsType<EnvMap>(config.Launch.Env);
+        var settings = ParseSettings(NativeDoc("launch", "env", node));
+        var env = Assert.IsType<EnvMap>(settings.Launch.Env);
         Assert.Equal("/opt/jdk21", env["JAVA_HOME"]);
     }
 
@@ -99,9 +108,9 @@ public class InstanceBlobConverterTests : IDisposable
     public void Env_Junk_String_And_Wrong_Kinds_Collapse_To_An_Empty_Map()
     {
         // the former lenient read: anything unparseable / not an object -> an empty map
-        Assert.Empty(Env(Parse(LegacyDoc("launch", "env", "not json at all"))));
-        Assert.Empty(Env(Parse(LegacyDoc("launch", "env", "[1,2]")))); // array, not a map
-        Assert.Empty(Env(Parse("""{"launch":{"env":42}}""")));         // wrong kind
+        Assert.Empty(Env(ParseSettings(LegacyDoc("launch", "env", "not json at all"))));
+        Assert.Empty(Env(ParseSettings(LegacyDoc("launch", "env", "[1,2]")))); // array, not a map
+        Assert.Empty(Env(ParseSettings("""{"launch":{"env":42}}""")));         // wrong kind
     }
 
     [Fact]
@@ -110,7 +119,7 @@ public class InstanceBlobConverterTests : IDisposable
         // the C++ QVariantMap read was string-typed; a stray number lands as ""
         var node = JsonNode.Parse("""{"K":7,"OK":"v"}""");
         Assert.NotNull(node);
-        var env = Env(Parse(NativeDoc("launch", "env", node)));
+        var env = Env(ParseSettings(NativeDoc("launch", "env", node)));
         Assert.Equal("", env["K"]);
         Assert.Equal("v", env["OK"]);
     }
@@ -118,8 +127,8 @@ public class InstanceBlobConverterTests : IDisposable
     [Fact]
     public void Env_Write_Emits_The_Native_Object_And_Round_Trips()
     {
-        var config = Parse(LegacyDoc("launch", "env", """{"A":"1"}"""));
-        var written = JsonSerializer.Serialize(config, StoreJsonContext.Default.InstanceConfigFile);
+        var settings = ParseSettings(LegacyDoc("launch", "env", """{"A":"1"}"""));
+        var written = JsonSerializer.Serialize(settings, StoreJsonContext.Default.InstanceSettingsFile);
 
         // the write shape is the native object, never the legacy string
         using var doc = JsonDocument.Parse(written);
@@ -127,7 +136,7 @@ public class InstanceBlobConverterTests : IDisposable
         Assert.Equal(JsonValueKind.Object, env.ValueKind);
         Assert.Equal("1", env.GetProperty("A").GetString());
 
-        Assert.Equal("1", Env(Parse(written))["A"]);
+        Assert.Equal("1", Env(ParseSettings(written))["A"]);
     }
 
     [Fact]
@@ -259,8 +268,11 @@ public class InstanceBlobConverterTests : IDisposable
     [Fact]
     public void ModDownloadLoaders_Legacy_String_Blob_Parses_The_Embedded_Array()
     {
-        var config = Parse(LegacyDoc("misc", "modDownloadLoaders", """["forge","fabric"]"""));
-        Assert.Equal(["forge", "fabric"], config.Misc.ModDownloadLoaders);
+        var settings = ParseSettings(new JsonObject
+        {
+            ["modDownloadLoaders"] = JsonValue.Create("""["forge","fabric"]"""),
+        }.ToJsonString());
+        Assert.Equal(["forge", "fabric"], settings.ModDownloadLoaders);
     }
 
     [Fact]
@@ -268,29 +280,26 @@ public class InstanceBlobConverterTests : IDisposable
     {
         var node = JsonNode.Parse("""["quilt",7,null]""");
         Assert.NotNull(node);
-        var config = Parse(NativeDoc("misc", "modDownloadLoaders", node));
-        Assert.Equal(["quilt"], config.Misc.ModDownloadLoaders);
+        var settings = ParseSettings(new JsonObject { ["modDownloadLoaders"] = node }.ToJsonString());
+        Assert.Equal(["quilt"], settings.ModDownloadLoaders);
     }
 
     [Fact]
     public void ModDownloadLoaders_Junk_And_Wrong_Kinds_Yield_No_List()
     {
-        Assert.Null(Parse(LegacyDoc("misc", "modDownloadLoaders", "oops")).Misc.ModDownloadLoaders);
-        Assert.Null(Parse("""{"misc":{"modDownloadLoaders":3}}""").Misc.ModDownloadLoaders);
-        Assert.Null(Parse(LegacyDoc("misc", "modDownloadLoaders", "")).Misc.ModDownloadLoaders);
+        Assert.Null(ParseSettings("""{"modDownloadLoaders":"oops"}""").ModDownloadLoaders);
+        Assert.Null(ParseSettings("""{"modDownloadLoaders":3}""").ModDownloadLoaders);
+        Assert.Null(ParseSettings("""{"modDownloadLoaders":""}""").ModDownloadLoaders);
     }
 
     [Fact]
     public void ModDownloadLoaders_Write_Emits_The_Native_Array()
     {
-        var config = new InstanceConfigFile
-        {
-            Misc = new InstanceMiscConfig { ModDownloadLoaders = ["forge"] },
-        };
-        var written = JsonSerializer.Serialize(config, StoreJsonContext.Default.InstanceConfigFile);
+        var settings = new InstanceSettingsFile { ModDownloadLoaders = ["forge"] };
+        var written = JsonSerializer.Serialize(settings, StoreJsonContext.Default.InstanceSettingsFile);
 
         using var doc = JsonDocument.Parse(written);
-        var arr = doc.RootElement.GetProperty("misc").GetProperty("modDownloadLoaders");
+        var arr = doc.RootElement.GetProperty("modDownloadLoaders");
         Assert.Equal(JsonValueKind.Array, arr.ValueKind);
         Assert.Equal("forge", arr[0].GetString());
     }
