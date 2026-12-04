@@ -317,8 +317,10 @@ public class MinecraftInstance : BaseInstance, IPackProfileEnv
     /// <summary>Path to the instance's minecraft bin directory.</summary>
     public AbsolutePath BinRoot() => GameRoot / "bin";
 
-    /// <summary>where to put the natives during/before launch</summary>
-    public AbsolutePath GetNativePath() => InstanceRoot / "natives";
+    /// <summary>where to put the natives during/before launch — launcher-owned
+    /// non-roaming state, parked under <c>.local/</c> so it never roams with the
+    /// instance (docs/reform/LAYERING.md section 5).</summary>
+    public AbsolutePath GetNativePath() => InstanceRoot / ".local" / "natives";
 
     /// <summary>where the instance-local libraries should be</summary>
     public AbsolutePath GetLocalLibraryPath() => InstanceRoot / "libraries";

@@ -215,7 +215,8 @@ public class InstanceTests : IDisposable
         Assert.Equal(FileSystemPathCombine(gameRoot.Value, "bin"), instance.BinRoot().Value);
         // these live under the instance root, not gameRoot
         Assert.Equal(FileSystemPathCombine(_root, "jarmods"), instance.JarModsDir.Value);
-        Assert.Equal(FileSystemPathCombine(_root, "natives"), instance.GetNativePath().Value);
+        Assert.Equal(FileSystemPathCombine(FileSystemPathCombine(_root, ".local"), "natives"),
+            instance.GetNativePath().Value);
         Assert.Equal(FileSystemPathCombine(_root, "libraries"), instance.GetLocalLibraryPath().Value);
     }
 

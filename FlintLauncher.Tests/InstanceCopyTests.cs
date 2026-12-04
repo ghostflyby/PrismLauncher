@@ -52,6 +52,12 @@ public class InstanceCopyTests : IDisposable
         Directory.CreateDirectory(Path.Combine(gameRoot, "mods"));
         File.WriteAllText(Path.Combine(gameRoot, "mods", "somemod.jar"), "mod");
         File.WriteAllText(Path.Combine(gameRoot, "options.txt"), "option=value");
+
+        // launcher-owned non-roaming content: the whole-directory copy has no .local
+        // exclusion (docs/reform/LAYERING.md section 9 keeps that open), so the natives
+        // folder of a running launch rides along
+        Directory.CreateDirectory(Path.Combine(_sourceDir, ".local", "natives"));
+        File.WriteAllText(Path.Combine(_sourceDir, ".local", "natives", "liblwjgl.dylib"), "natives");
     }
 
     public void Dispose()
@@ -149,6 +155,7 @@ public class InstanceCopyTests : IDisposable
         Assert.True(File.Exists(Path.Combine(copiedDir, "minecraft", "saves", "World One", "level.dat")));
         Assert.True(File.Exists(Path.Combine(copiedDir, "minecraft", "mods", "somemod.jar")));
         Assert.True(File.Exists(Path.Combine(copiedDir, "minecraft", "options.txt")));
+        Assert.True(File.Exists(Path.Combine(copiedDir, ".local", "natives", "liblwjgl.dylib")));
         // the copied source cfg rides along untouched; the copy's OWN layer is the Flint
         // file set: descriptor + the converted settings + playtime
         Assert.True(File.Exists(Path.Combine(copiedDir, "instance.cfg")));

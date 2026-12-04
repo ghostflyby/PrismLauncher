@@ -104,8 +104,11 @@ public class ExtractNativesTests
             await Task.Delay(10);
         }
 
-        // the natives are extracted at this point (ExtractNatives succeeded before the gate)
+        // the natives are extracted at this point (ExtractNatives succeeded before the gate),
+        // parked under the instance's .local/ so they never roam (docs/reform/LAYERING.md
+        // section 5)
         var natives = instance.GetNativePath();
+        Assert.Equal(Path.Combine(instance.InstanceRoot.Value, ".local", "natives"), natives.Value);
         Assert.True(natives.ExistsDirectory());
         Assert.Equal("dylib-bytes", await (natives / "liblwjgl.dylib").ReadAllTextAsync());
         // the .jnilib -> .dylib rename of the Java 8+ hack
