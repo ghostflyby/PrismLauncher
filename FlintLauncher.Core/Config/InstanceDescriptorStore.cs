@@ -54,6 +54,12 @@ public sealed class InstanceDescriptorStore
     /// <summary>The instance.json path (the descriptor's only home and write target).</summary>
     public AbsolutePath FilePath { get; }
 
+    /// <summary>The path beside the descriptor where a pre-layering source survives its own
+    /// rewrite (see <see cref="PreservePreLayeringSource" />) — the instance evolution reads
+    /// its legacy configuration from there when an ordinary write got to the descriptor
+    /// first, and from the descriptor itself otherwise.</summary>
+    public AbsolutePath PreLayeringSourcePath => _preLayeringEvidencePath;
+
     /// <summary>The raw descriptor payload (absent members = not set). Treat as
     /// immutable — mutate through <see cref="Update"/>.</summary>
     public InstanceDescriptorFile Current { get; private set; }

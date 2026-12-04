@@ -52,7 +52,7 @@ public sealed class LaunchFactory(
         process.AppendStep(new TextPrint(process, "Minecraft folder is:\n  " + instance.GameRoot + "\n",
             MessageLevel.Launcher));
 
-        // create the .minecraft folder and server-resource-packs (workaround for Minecraft bug MCL-3732)
+        // create the game folder and server-resource-packs (workaround for Minecraft bug MCL-3732)
         process.AppendStep(new CreateGameFolders(process));
 
         if (targetToJoin is null && Variant.AsBool(instance.Settings.Get("JoinServerOnLaunch")))

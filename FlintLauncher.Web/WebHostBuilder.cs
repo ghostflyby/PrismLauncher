@@ -343,6 +343,41 @@ public static class WebHostBuilder
 
             app.Services.GetRequiredService<ConfiguredDirs>();
             var instances = app.Services.GetRequiredService<InstanceList>();
+
+            // the instance half of the start evolution (docs/reform/LAYERING.md section 8):
+            // every instance directory whose descriptor carries no format version moves to
+            // the current layout BEFORE LoadList constructs the adapters — a pass that keeps
+            // the already-discovered instances (soft reload, no adapter rebuild) would leave
+            // the loaded stores as blank snapshots whose next writes erase the evolved files
+            // (a settings write clearing the settings files the evolution landed, an
+            // identity write over the version stamp it laid). It runs inside the instance
+            // lock and before any watcher is attached (its writes raise no reload echo);
+            // one failing directory is logged inside the pass and the start continues — the
+            // directory stays unversioned and the next start retries it
+            try
+            {
+                instanceLock.Wait();
+                try
+                {
+                    var evolved = InstanceLayoutEvolution.Evolve(instances.InstanceDirs, instances.Environment);
+                    foreach (var value in evolved.Rejected)
+                    {
+                        startupLog.LogWarning(
+                            "the legacy value '{Key}' of {Source} was not carried over the settings files, its setting keeps its previous value: {Reason}",
+                            value.Key, value.Source, value.Reason);
+                    }
+                }
+                finally
+                {
+                    instanceLock.Release();
+                }
+            }
+            catch (Exception e)
+            {
+                startupLog.LogWarning(e,
+                    "the instance directories did not evolve to the current layout; the next start retries");
+            }
+
             icons = app.Services.GetRequiredService<IconPool>();
             skins = app.Services.GetRequiredService<SkinsLibrary>();
 

@@ -242,16 +242,18 @@ public class FtbTests : IDisposable
 
 
         var staging = Path.Combine(_root, "instances", "FTB Imported");
-        // instance layout: the files went below .minecraft/<path>/<name> per their type
+        // instance layout: the files went below minecraft/<path>/<name> per their type —
+        // every installer creates minecraft/ (docs/reform/LAYERING.md section 1)
         Assert.Equal(fixture.ModBytes,
-            await File.ReadAllBytesAsync(Path.Combine(staging, ".minecraft", "mods", "testmod.jar")));
+            await File.ReadAllBytesAsync(Path.Combine(staging, "minecraft", "mods", "testmod.jar")));
         Assert.Equal(fixture.ConfigBytes,
-            await File.ReadAllBytesAsync(Path.Combine(staging, ".minecraft", "config", "test.cfg")));
+            await File.ReadAllBytesAsync(Path.Combine(staging, "minecraft", "config", "test.cfg")));
         // the CurseForge-only file was resolved through the Flame layer and downloaded
         Assert.Equal(_cfBytes,
-            await File.ReadAllBytesAsync(Path.Combine(staging, ".minecraft", "mods", "cfmod.jar")));
+            await File.ReadAllBytesAsync(Path.Combine(staging, "minecraft", "mods", "cfmod.jar")));
         // the server-only file was skipped
-        Assert.False(File.Exists(Path.Combine(staging, ".minecraft", "mods", "servermod.jar")));
+        Assert.False(File.Exists(Path.Combine(staging, "minecraft", "mods", "servermod.jar")));
+        Assert.False(Directory.Exists(Path.Combine(staging, ".minecraft")));
 
         // components: net.minecraft + the forge modloader target
         var components = Components(staging);
@@ -263,6 +265,13 @@ public class FtbTests : IDisposable
         var instJson = await File.ReadAllTextAsync(Path.Combine(staging, "instance.json"));
         Assert.Contains("managed", instJson);
         Assert.Contains("\"ftb\"", instJson);
+
+        // the committed instance resolves the one game-directory name, and the downloaded
+        // files sit under it — the launcher never falls back to another name
+        Assert.Equal(InstListError.NoError, list.LoadList());
+        var instance = Assert.IsType<MinecraftInstance>(list.GetInstanceById("FTB Imported"));
+        Assert.Equal(Path.Combine(staging, "minecraft"), instance.GameRoot.Value);
+        Assert.True(File.Exists(Path.Combine(instance.GameRoot.Value, "mods", "testmod.jar")));
     }
 
     [Fact]
@@ -281,7 +290,7 @@ public class FtbTests : IDisposable
         await Assert.ThrowsAnyAsync<Exception>(() => wrapped(TestContext.Current.CancellationToken));
 
         Assert.False(File.Exists(Path.Combine(_root, "instances", "FTB Sha1",
-            ".minecraft", "mods", "testmod.jar")));
+            "minecraft", "mods", "testmod.jar")));
     }
 
     [Fact]
@@ -327,7 +336,7 @@ public class FtbTests : IDisposable
         var staging = Path.Combine(_root, "instances", "FTB Matched");
         Assert.True(task.BlockedMods[0].Matched);
         Assert.Equal(_cfBytes,
-            await File.ReadAllBytesAsync(Path.Combine(staging, ".minecraft", "mods", "cfmod.jar")));
+            await File.ReadAllBytesAsync(Path.Combine(staging, "minecraft", "mods", "cfmod.jar")));
     }
 
     [Fact]

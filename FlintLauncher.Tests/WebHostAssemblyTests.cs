@@ -11,7 +11,10 @@
 // failure.
 
 using System.Text.Json;
+using FlintLauncher.Core.Instances;
+using FlintLauncher.Core.Settings;
 using FlintLauncher.Web;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace FlintLauncher.Tests;
@@ -84,6 +87,59 @@ public class WebHostAssemblyTests
             Assert.False(local.GetProperty("memory").TryGetProperty("maxMemAlloc", out _));
             // the seal stands (the INI projection's unlock condition)
             Assert.True(File.Exists(Path.Combine(home, "state", "migration", "flint-layering.json")));
+        }
+        finally
+        {
+            try
+            {
+                Directory.Delete(home, recursive: true);
+            }
+            catch (DirectoryNotFoundException) { }
+        }
+    }
+
+    [Fact]
+    public void The_Start_Evolution_Moves_The_Instance_Directories_Before_LoadList()
+    {
+        var home = Path.Combine(Path.GetTempPath(), $"flint-inst-evolve-host-{Guid.NewGuid():N}");
+        try
+        {
+            // the pre-layering instance: an unversioned descriptor carrying config members,
+            // the runtime trio in the legacy state file, the game directory under its old name
+            var instance = Path.Combine(home, "data", "instances", "legacy");
+            Directory.CreateDirectory(Path.Combine(instance, ".minecraft"));
+            File.WriteAllText(Path.Combine(instance, ".minecraft", "options.txt"), "keepMe=1");
+            File.WriteAllText(Path.Combine(instance, "instance.json"),
+                """{"identity":{"uuid":"0123456789abcdef0123456789abcdef","name":"Legacy"},"launch":{"window":{"launchMaximized":true},"memory":{"minMemAlloc":1024}},"misc":{"closeAfterLaunch":true}}""");
+            File.WriteAllText(Path.Combine(instance, "instance-state.json"),
+                """{"stateVersion":1,"lastLaunchTime":1700000000000,"lastTimePlayed":120,"totalTimePlayed":3600}""");
+
+            using var app = WebHostBuilder.BuildWebApplication(
+                ["--home-dir", home, "--urls", "http://127.0.0.1:0"]);
+
+            // the directory moved to the current layout, and the legacy file stayed in place
+            Assert.True(File.Exists(Path.Combine(instance, "settings.json")));
+            Assert.True(File.Exists(Path.Combine(instance, ".local", "settings.json")));
+            Assert.True(File.Exists(Path.Combine(instance, "playtime.json")));
+            Assert.Contains("formatVersion", File.ReadAllText(Path.Combine(instance, "instance.json")));
+            Assert.True(File.Exists(Path.Combine(instance, "minecraft", "options.txt")));
+            Assert.False(Directory.Exists(Path.Combine(instance, ".minecraft")));
+            Assert.True(File.Exists(Path.Combine(instance, "instance-state.json")));
+
+            // the adapters LoadList built after the evolution read the evolved files — a
+            // keep-and-soft-reload pass never rebuilds them, so the order is what keeps
+            // their snapshots true
+            var instances = app.Services.GetRequiredService<InstanceList>();
+            var inst = Assert.IsType<MinecraftInstance>(instances.GetInstanceById("legacy"));
+            Assert.True(Variant.AsBool(inst.Settings.Get("LaunchMaximized")));
+            Assert.Equal(1024, Variant.AsInt(inst.Settings.Get("MinMemAlloc")));
+            Assert.Equal(3600, inst.TotalTimePlayed());
+
+            // the launcher-wide total migrated from the real absorbed trio, not zeros
+            using var state = JsonDocument.Parse(
+                File.ReadAllText(Path.Combine(home, "state", "launcher-state.json")));
+            Assert.Equal(3600, state.RootElement.GetProperty("playtime").GetProperty("total").GetInt64());
+            Assert.True(state.RootElement.GetProperty("playtime").GetProperty("migrated").GetBoolean());
         }
         finally
         {

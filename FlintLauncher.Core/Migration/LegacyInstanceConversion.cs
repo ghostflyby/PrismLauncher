@@ -140,8 +140,11 @@ public static class LegacyInstanceConversion
     /// enters Flint's layout (docs/reform/LAYERING.md section 8): an instance that carries
     /// only .minecraft/ gives it the name minecraft/. One that carries both stays as it is
     /// — its minecraft/ IS the game directory — and the duplication is reported; the
-    /// .minecraft copy is left in place.</summary>
-    private static void SettleGameDirectory(AbsolutePath instanceDir, ILoggerFactory loggerFactory)
+    /// .minecraft copy is left in place. Shared with the start evolution
+    /// (<see cref="InstanceLayoutEvolution" />): the two passes are the only entries into
+    /// the layout, and the single-name game directory of section 1 holds only while both
+    /// rename.</summary>
+    internal static void SettleGameDirectory(AbsolutePath instanceDir, ILoggerFactory loggerFactory)
     {
         var dotMinecraft = instanceDir / ".minecraft";
         if (!dotMinecraft.ExistsDirectory())

@@ -28,7 +28,9 @@ public static class FlintMigration
     /// <summary>What a run would do. Each half is pending on its own signal: the remount on
     /// an undecided legacy layout, the config projection on an undecided INI chain file
     /// behind the layout evolution's seal, the instance conversion on any cfg-only
-    /// instance directory.</summary>
+    /// instance directory. An instance directory whose instance.json carries no format
+    /// version is not in this view: it is the start evolution's material
+    /// (<see cref="InstanceLayoutEvolution" />), which runs before discovery on its own.</summary>
     public sealed record Candidates(
         AbsolutePath? LegacyRoot,
         bool RemountDecided,

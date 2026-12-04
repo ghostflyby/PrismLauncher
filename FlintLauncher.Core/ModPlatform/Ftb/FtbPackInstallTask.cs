@@ -26,7 +26,8 @@
 // fetch /modpack/{id}/{versionId}, resolve the CurseForge-only files through the Flame
 // file resolver, create the instance (net.minecraft from the "game"/"minecraft" target,
 // forge/fabric/neoforge/quilt from the "modloader" targets, optional jar mods) and download
-// the version files (sha1-verified) into staging/.minecraft/<path>/<name>.
+// the version files (sha1-verified) into staging/minecraft/<path>/<name> — every installer
+// creates minecraft/ (docs/reform/LAYERING.md section 1).
 //
 // Deviations (headless port):
 //  - The BlockedModsDialog: blocked files (resolved without a download URL) are reported
@@ -301,7 +302,7 @@ public sealed class FtbPackInstallTask(
                 continue;
             }
 
-            var path = StagingPath / ".minecraft" / file.Path / file.Name;
+            var path = StagingPath / "minecraft" / file.Path / file.Name;
 
             var dl = HttpDownloadTask.ToFile(new Uri(file.Url), path, http);
             if (file.Sha1.Length != 0)
@@ -339,7 +340,7 @@ public sealed class FtbPackInstallTask(
                 continue;
             }
 
-            var destPath = new AbsolutePath(StagingPath) / ".minecraft" / targetFolder / mod.Name;
+            var destPath = new AbsolutePath(StagingPath) / "minecraft" / targetFolder / mod.Name;
             EmitStatus($"Copying Blocked Mods ({i} out of {total} are done)");
 
             if (!FileOps.Copy(new AbsolutePath(localPath), destPath))

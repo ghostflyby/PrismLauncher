@@ -308,22 +308,11 @@ public class MinecraftInstance : BaseInstance, IPackProfileEnv
 
     public override AbsolutePath InstanceConfigFolder() => GameRoot / "config";
 
-    /// <summary>Path to the instance's minecraft directory.</summary>
-    public override AbsolutePath GameRoot
-    {
-        get
-        {
-            var mcDir = InstanceRoot / "minecraft";
-            var dotMcDir = InstanceRoot / ".minecraft";
-
-            if (dotMcDir.Exists() && !mcDir.Exists())
-            {
-                return dotMcDir;
-            }
-
-            return mcDir;
-        }
-    }
+    /// <summary>Path to the instance's minecraft directory — the one name the launcher
+    /// resolves (docs/reform/LAYERING.md section 1): an instance entering the layout gives
+    /// its .minecraft/ the name minecraft/ (the conversion and the start evolution rename
+    /// it), so the game directory is always <c>minecraft/</c> under the instance root.</summary>
+    public override AbsolutePath GameRoot => InstanceRoot / "minecraft";
 
     /// <summary>Path to the instance's minecraft bin directory.</summary>
     public AbsolutePath BinRoot() => GameRoot / "bin";

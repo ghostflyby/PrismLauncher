@@ -178,15 +178,28 @@ public class InstanceTests : IDisposable
     }
 
     [Fact]
-    public void GameRoot_PrefersMinecraftDir_UsesDotMinecraftFallback()
+    public void GameRoot_Always_Resolves_Minecraft_And_A_Layout_Entry_Renames_A_Leftover_DotMinecraft()
     {
         var instance = CreateInstance();
-        // nothing exists yet -> planned "minecraft" layout
+        // nothing exists yet -> the planned minecraft/ layout
         Assert.Equal(FileSystemPathCombine(_root, "minecraft"), instance.GameRoot.Value);
 
-        // legacy layout: only .minecraft exists
+        // a leftover .minecraft does not flip the resolution: the launcher resolves one
+        // name (docs/reform/LAYERING.md section 1), and the passes that take a directory
+        // into the layout — the conversion, the start evolution — rename it. Anchored here
+        // on the evolution: the directory moves, and the resolution stays minecraft/
         Directory.CreateDirectory(Path.Combine(_root, ".minecraft"));
-        Assert.Equal(FileSystemPathCombine(_root, ".minecraft"), instance.GameRoot.Value);
+        File.WriteAllText(Path.Combine(_root, ".minecraft", "options.txt"), "keepMe=1");
+        Assert.Equal(FileSystemPathCombine(_root, "minecraft"), instance.GameRoot.Value);
+
+        // the constructed descriptor is already at the current version; restore the
+        // pre-layering shape the anchor evolves from
+        File.WriteAllText(JsonPath, """{"identity":{"name":"Anchor"},"misc":{"instanceType":"OneSix"}}""");
+        Assert.True(InstanceLayoutEvolution.EvolveOne(new AbsolutePath(_root), TestInstanceEnvironment.Default()));
+
+        Assert.False(Directory.Exists(Path.Combine(_root, ".minecraft")));
+        Assert.True(File.Exists(Path.Combine(_root, "minecraft", "options.txt")));
+        Assert.Equal(FileSystemPathCombine(_root, "minecraft"), instance.GameRoot.Value);
     }
 
     [Fact]
