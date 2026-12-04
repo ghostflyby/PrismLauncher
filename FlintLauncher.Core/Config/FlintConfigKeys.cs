@@ -299,9 +299,9 @@ public static class FlintConfigKeys
                 (f, v) => f with { ModDownload = f.ModDownload with { ModUpdateReleaseTypes = Variant.AsString(v) } }),
 
             // ---- java (the placement is per key: location and arguments are
-            // machine-bound, the wizard and the automation switches are preferences;
-            // AutomaticJava is an instance key the wire still exposes here — it roams
-            // with flint.json until the launcher-level key retires)
+            // machine-bound, the wizard and the automation switches are preferences.
+            // AutomaticJava is not here — an instance key (docs/reform/LAYERING.md
+            // section 3), owned by the instance settings registry)
             Entry("JavaPath", ConfigPlacement.Local,
                 f => f.Java.JavaPath,
                 (f, v) => f with { Java = f.Java with { JavaPath = Variant.AsString(v) } }),
@@ -320,9 +320,6 @@ public static class FlintConfigKeys
             Entry("AutomaticJavaDownload", ConfigPlacement.Roamable,
                 f => f.Java.AutomaticJavaDownload,
                 (f, v) => f with { Java = f.Java with { AutomaticJavaDownload = Variant.AsBool(v) } }),
-            Entry("AutomaticJava", ConfigPlacement.Roamable,
-                f => f.Java.AutomaticJava,
-                (f, v) => f with { Java = f.Java with { AutomaticJava = Variant.AsBool(v) } }),
 
             // ---- dirs (CentralModsDir is dead — zero core consumers, no longer
             // registered; a leftover key in an imported INI stays unread in the file)

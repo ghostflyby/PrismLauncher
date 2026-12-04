@@ -94,7 +94,6 @@ public static class LegacyConfigProjection
         new("IgnoreJavaWizard", [], "Java", "IgnoreJavaWizard"),
         new("AutomaticJavaSwitch", [], "Java", "AutomaticJavaSwitch"),
         new("AutomaticJavaDownload", [], "Java", "AutomaticJavaDownload"),
-        new("AutomaticJava", [], "Java", "AutomaticJava"),
         // ---- dirs
         new("IconsDir", [], "Dirs", "IconsDir"),
         new("SkinsDir", [], "Dirs", "SkinsDir"),

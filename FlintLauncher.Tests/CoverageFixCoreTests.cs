@@ -59,6 +59,9 @@ public class CoverageFixCoreTests
         Assert.True(Variant.AsBool(store.Get("AutomaticJavaSwitch")));
         Assert.True(Variant.AsBool(store.Get("AutomaticJavaDownload")));
         Assert.False(Variant.AsBool(store.Get("IgnoreJavaWizard")));
+        // the flag itself is an instance key (docs/reform/LAYERING.md section 3) — never
+        // a launcher setting
+        Assert.Null(FlintConfigKeys.Resolve("AutomaticJava"));
         // the runtime-state keys (UserAskedAboutAutomaticJavaDownload, the java probe
         // quintet, LastOfflinePlayerName, TotalPlayTime*) are NOT settings anymore —
         // launcher-state.json owns them (see LauncherStateStoreTests)

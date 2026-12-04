@@ -79,6 +79,30 @@ public class SettingsAndIconsApiRuleWireTests
             .RootElement.GetProperty("error").GetProperty("code").GetString());
     }
 
+    [Fact]
+    public async Task AutomaticJava_Is_Retired_From_The_Java_Group()
+    {
+        await using var host = await FlintApiHost.StartAsync();
+
+        // the instance-level flag serves from the instance settings endpoints; the
+        // launcher view carries only the global switches (docs/reform/LAYERING.md
+        // section 3)
+        var groups = JsonDocument.Parse(await (await host.GetAsync("/api/v1/settings")).Content
+            .ReadAsStringAsync()).RootElement.GetProperty("groups");
+        Assert.False(groups.GetProperty("java").TryGetProperty("AutomaticJava", out _));
+        Assert.True(groups.GetProperty("java").TryGetProperty("AutomaticJavaSwitch", out _));
+
+        // and a PUT naming it refuses the whole group as unknown
+        var put = await host.PutAsync("/api/v1/settings", new
+        {
+            group = "java",
+            values = new Dictionary<string, object> { ["AutomaticJava"] = false },
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, put.StatusCode);
+        Assert.Equal("unknown_setting", JsonDocument.Parse(await put.Content.ReadAsStringAsync())
+            .RootElement.GetProperty("error").GetProperty("code").GetString());
+    }
+
     private static async Task AssertInvalidRequestAsync(HttpResponseMessage response, string member)
     {
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);

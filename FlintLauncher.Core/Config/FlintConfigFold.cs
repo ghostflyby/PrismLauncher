@@ -133,7 +133,6 @@ public static class FlintConfigFold
         IgnoreJavaWizard = upper.IgnoreJavaWizard ?? lower.IgnoreJavaWizard,
         AutomaticJavaSwitch = upper.AutomaticJavaSwitch ?? lower.AutomaticJavaSwitch,
         AutomaticJavaDownload = upper.AutomaticJavaDownload ?? lower.AutomaticJavaDownload,
-        AutomaticJava = upper.AutomaticJava ?? lower.AutomaticJava,
     };
 
     private static DirsConfig Merge(DirsConfig lower, DirsConfig upper) => new()

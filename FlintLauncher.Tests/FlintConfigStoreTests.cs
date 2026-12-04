@@ -799,6 +799,30 @@ public class FlintConfigStoreTests : IDisposable
     }
 
     [Fact]
+    public void Import_Does_Not_Take_A_Chain_Cfg_AutomaticJava_Into_The_Launcher_Record()
+    {
+        // AutomaticJava is an instance key (docs/reform/LAYERING.md section 3): the INI
+        // chain is the launcher-level source, so its AutomaticJava line retires unread —
+        // an instance's own flag lives in its instance.cfg import, which this pass does
+        // not touch
+        var paths = Paths;
+        paths.DataRoot.CreateDirectory();
+        (paths.DataRoot / "prismlauncher.cfg").WriteAllText(
+            "[General]\nAutomaticJava=false\nLanguage=zh_CN\n");
+        var store = NewStore();
+        var (secrets, state) = NewSideStores();
+
+        Assert.NotNull(FlintConfigImporter.Import(paths, store, secrets, state).ImportedIni);
+
+        // the recognized keys still land, and the launcher java record carries no
+        // automaticJava member at all — not even materialized in the resolved file
+        Assert.Equal("zh_CN", store.Current.Language.Language);
+        var written = JsonDocument.Parse(ConfigPath.ReadAllText()).RootElement;
+        Assert.False(written.GetProperty("java").TryGetProperty("automaticJava", out _));
+        Assert.True(written.GetProperty("java").GetProperty("automaticJavaSwitch").GetBoolean());
+    }
+
+    [Fact]
     public void Import_Is_Idle_Only_Without_A_Chain_File()
     {
         // no chain file at any root → Idle (neither imported nor unreadable); the projection
@@ -1042,7 +1066,8 @@ public class SettingsSecretReroutingApiTests
         Assert.Equal("Name", groups.GetProperty("launcher").GetProperty("InstSortMode").GetString());
         Assert.Equal(512, groups.GetProperty("minecraft").GetProperty("MinMemAlloc").GetInt32());
         Assert.Equal("", groups.GetProperty("java").GetProperty("JavaPath").GetString());
-        Assert.True(groups.GetProperty("java").GetProperty("AutomaticJava").GetBoolean());
+        // AutomaticJava is the instance-level flag — retired from the launcher view
+        Assert.False(groups.GetProperty("java").TryGetProperty("AutomaticJava", out _));
         // CentralModsDir is unregistered and gone from the wire
         Assert.False(groups.GetProperty("dirs").TryGetProperty("CentralModsDir", out _));
         Assert.Equal("", groups.GetProperty("proxy").GetProperty("ProxyPass").GetString());

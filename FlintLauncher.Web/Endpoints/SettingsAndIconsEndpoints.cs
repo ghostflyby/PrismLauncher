@@ -2,11 +2,11 @@
 // SPDX-FileCopyrightText: 2026 FlintLauncher Contributors
 //
 // Settings groups (the global settings pages of the C++ UI collapse into named key groups
-// over the typed flint.json stack; the group KEYS are the wire contract and
-// stay, while the values come from the single key registry FlintConfigKeys — the old
-// Groups value-table + GlobalSettingsRegistration double bookkeeping retired) and the
-// global icon library endpoints (IconPickerDialog). The icon half
-// runs on the injected IconPool model (IconsDir setting honored).
+// over the typed flint.json stack; the group KEYS are the wire contract and stay except
+// where the key placement retires one, while the values come from the single key registry
+// FlintConfigKeys — the old Groups value-table + GlobalSettingsRegistration double
+// bookkeeping retired) and the global icon library endpoints (IconPickerDialog). The icon
+// half runs on the injected IconPool model (IconsDir setting honored).
 //
 // Secret rerouting: PUT of ProxyPass/ModrinthToken/FlameKeyOverride writes the
 // ISecretStore (flint.json carries no secret fields); GET serves the stored values so
@@ -31,9 +31,12 @@ namespace FlintLauncher.Web.Endpoints;
 
 public static class SettingsAndIconsEndpoints
 {
-    /// <summary>group -> ordered wire keys — the keys each C++ settings page owns. The
-    /// VALUES live once, in the record defaults (FlintConfigKeys / the record property
-    /// initializers); this table only fixes membership and order.</summary>
+    /// <summary>group -> ordered wire keys — the keys each C++ settings page owns. Each
+    /// group is a view across the two launcher files and the secret store: GET reads the
+    /// resolved union of flint.json and .local/flint.json (the secret trio from the
+    /// ISecretStore), PUT routes every key through the registry to the file of its
+    /// placement (docs/reform/LAYERING.md section 3). Membership and order live here;
+    /// the values and placements live in FlintConfigKeys / the record initializers.</summary>
     public static readonly IReadOnlyDictionary<SettingsGroup, IReadOnlyList<string>> Groups =
         new Dictionary<SettingsGroup, IReadOnlyList<string>>()
         {
@@ -98,12 +101,12 @@ public static class SettingsAndIconsEndpoints
                 "JavaPath",
                 "JvmArgs",
                 "IgnoreJavaCompatibility",
-                // AutomaticJava is the instance-level flag (MinecraftInstance.cpp:191 registers
-                // it instance-side; AutoInstallJava writes it, BaseInstance.cpp:201 consults
-                // it); AutomaticJavaSwitch/Download are the GLOBAL switches whose C++ defaults
-                // derive from JavaPath being empty (Application.cpp:768-770 — the one-shot
-                // import materializes the derived pair into flint.json)
-                "AutomaticJava",
+                // the GLOBAL automatic-java switches whose C++ defaults derive from JavaPath
+                // being empty (Application.cpp:768-770 — the one-shot import materializes the
+                // derived pair into flint.json). AutomaticJava itself is the instance-level
+                // flag (MinecraftInstance.cpp:191 registers it instance-side; AutoInstallJava
+                // writes it, BaseInstance consults it): it serves from the instance settings
+                // endpoints and retired from this launcher view (LAYERING.md section 3)
                 "AutomaticJavaDownload",
                 "AutomaticJavaSwitch",
             ],
