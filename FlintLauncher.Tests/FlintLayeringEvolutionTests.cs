@@ -41,11 +41,11 @@ public class FlintLayeringEvolutionTests : IDisposable
     }
 
     private FlintConfigStore NewStore() =>
-        new(ConfigPath, LocalConfigPath, StoreJsonContext.Default.FlintConfigFile, TestValidation.Validation,
+        new(ConfigPath, LocalConfigPath, TestValidation.Validation,
             NullLoggerFactory.Instance.CreateLogger<FlintConfigStore>());
 
     private MigrationDecisionStore NewDecisions() =>
-        new(_dir / "state" / "migration", StoreJsonContext.Default.MigrationDecisionRecord);
+        new(_dir / "state" / "migration");
 
     /// <summary>The pre-layering resolved fixture: the fresh-install defaults materialized
     /// (every member non-null — what the old store wrote), with the explicit overlays the

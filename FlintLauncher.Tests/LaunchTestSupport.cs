@@ -38,8 +38,7 @@ public class GlobalLaunchSettingsStub
         Directory.CreateDirectory(configDir);
         Store = new FlintConfigStore(
             new AbsolutePath(Path.Combine(configDir, "flint.json")),
-            new AbsolutePath(Path.Combine(configDir, ".local", "flint.json")),
-            StoreJsonContext.Default.FlintConfigFile, TestValidation.Validation,
+            new AbsolutePath(Path.Combine(configDir, ".local", "flint.json")), TestValidation.Validation,
             NullLoggerFactory.Instance.CreateLogger<FlintConfigStore>());
 
         StubSet("ShowGameTime", true);
@@ -141,9 +140,7 @@ public sealed class LaunchFixture : IDisposable
     {
         Directory.CreateDirectory(Root);
         Http = NetPrimaryHandler.CreateClient();
-        State = new LauncherStateStore(
-            _paths.Paths.StateRoot / "launcher-state.json",
-            StoreJsonContext.Default.LauncherState);
+        State = new LauncherStateStore(_paths.Paths.StateRoot / "launcher-state.json");
         MetaCache = HttpMetaCache.ForRoots(_paths.Paths, Http);
     }
 

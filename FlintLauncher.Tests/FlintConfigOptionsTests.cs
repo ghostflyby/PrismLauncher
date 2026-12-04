@@ -48,7 +48,7 @@ public class FlintConfigOptionsTests : IDisposable
     }
 
     private FlintConfigStore NewStore() =>
-        new(ConfigPath, LocalConfigPath, StoreJsonContext.Default.FlintConfigFile, TestValidation.Validation,
+        new(ConfigPath, LocalConfigPath, TestValidation.Validation,
             NullLoggerFactory.Instance.CreateLogger<FlintConfigStore>());
 
     // ------------------------------------------------------------------ the monitor

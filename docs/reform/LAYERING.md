@@ -342,14 +342,13 @@ total (section 9).
   (`launcher-state.json`, `secrets.json`, the migration records). The download ledger is not
   among them; it keeps its compact form. `groups.json` keeps its own `GroupJsonContext`;
   only its write mode changes. The new context lives in Core next to the records, as the
-  other file-format contexts do, so the instance stores take their type infos from it
-  directly; the launcher config store predates it and keeps receiving its type info from
-  the host — the value the host passes is this context's. The camelCase naming policy and
-  the converters stay, or the member names of files already written stop matching. One
-  option differs besides the indenting, and it is the raw layer at the byte level: the
-  context sets `DefaultIgnoreCondition.WhenWritingNull`, so an unset member is absent from
-  the bytes (section 1) — the wire context has no ignore condition and writes explicit
-  nulls. The context follows the two rules for contexts
+  other file-format contexts do, so the stores take their type infos from it instead of
+  receiving them from the host. The camelCase naming policy and the converters stay, or the
+  member names of files already written stop matching. One option differs besides the
+  indenting, and it is the raw layer at the byte level: the context sets
+  `DefaultIgnoreCondition.WhenWritingNull`, so an unset member is absent from the bytes
+  (section 1) — the wire context has no ignore condition and writes explicit nulls. The
+  context follows the two rules for contexts
   ([JSON-MIGRATION.md](../JSON-MIGRATION.md), section 2.1): namespace-level, one declaration
   per file.
 - **No JSONC.** Comments and trailing commas are refused. A file that carries a comment is

@@ -78,4 +78,4 @@ namespace FlintLauncher.Core;
 [JsonSerializable(typeof(InstanceSettingsFile))]
 // playtime.json — TypedJsonFile root (the per-instance time trio)
 [JsonSerializable(typeof(InstancePlaytimeFile))]
-public sealed partial class StoreJsonContext : JsonSerializerContext;
+internal sealed partial class StoreJsonContext : JsonSerializerContext;

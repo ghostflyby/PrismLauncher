@@ -47,7 +47,7 @@ public class FlintConfigStoreTests : IDisposable
     }
 
     private FlintConfigStore NewStore() =>
-        new(ConfigPath, LocalConfigPath, StoreJsonContext.Default.FlintConfigFile, TestValidation.Validation,
+        new(ConfigPath, LocalConfigPath, TestValidation.Validation,
             NullLoggerFactory.Instance.CreateLogger<FlintConfigStore>());
 
     // ------------------------------------------------------------------------ fold
@@ -373,10 +373,8 @@ public class FlintConfigStoreTests : IDisposable
     /// <summary>Secrets + state over the fixture roots (the import's two side destinations).</summary>
     private (FileSecretStore Secrets, LauncherStateStore State) NewSideStores()
     {
-        var secrets = new FileSecretStore(_dir / "secrets.json",
-            StoreJsonContext.Default.SecretsFile);
-        var state = new LauncherStateStore(_dir / "launcher-state.json",
-            StoreJsonContext.Default.LauncherState);
+        var secrets = new FileSecretStore(_dir / "secrets.json");
+        var state = new LauncherStateStore(_dir / "launcher-state.json");
         return (secrets, state);
     }
 
@@ -384,7 +382,7 @@ public class FlintConfigStoreTests : IDisposable
     /// layout evolution's and the projection's one-shot seals there, and the projection
     /// half is pending only behind the evolution's.</summary>
     private MigrationDecisionStore NewDecisions() =>
-        new(_dir / "state" / "migration", StoreJsonContext.Default.MigrationDecisionRecord);
+        new(_dir / "state" / "migration");
 
     private FlintPaths Paths
     {

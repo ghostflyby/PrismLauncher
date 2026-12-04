@@ -81,9 +81,8 @@ public class ConfigStoreValidationTests : IDisposable
         var factory = LoggerFactory.Create(builder => builder.AddProvider(sink));
         try
         {
-            var store = new FlintConfigStore(ConfigPath, LocalConfigPath,
-                StoreJsonContext.Default.FlintConfigFile,
-                TestValidation.Validation, factory.CreateLogger<FlintConfigStore>());
+            var store = new FlintConfigStore(ConfigPath, LocalConfigPath, TestValidation.Validation,
+                factory.CreateLogger<FlintConfigStore>());
 
             // the violating value stays — loads keep, they never refuse
             Assert.Equal(4, store.Current.Memory.MinMemAlloc);
@@ -133,9 +132,8 @@ public class ConfigStoreValidationTests : IDisposable
         var factory = LoggerFactory.Create(builder => builder.AddProvider(sink));
         try
         {
-            var store = new FlintConfigStore(ConfigPath, LocalConfigPath,
-                StoreJsonContext.Default.FlintConfigFile,
-                TestValidation.Validation, factory.CreateLogger<FlintConfigStore>());
+            var store = new FlintConfigStore(ConfigPath, LocalConfigPath, TestValidation.Validation,
+                factory.CreateLogger<FlintConfigStore>());
 
             // a write the violation is not part of goes through, and the inherited
             // violation stays in the payload (kept at the load, docs/VALIDATION.md section 1)
@@ -200,7 +198,6 @@ public class ConfigStoreValidationTests : IDisposable
         userDir.CreateDirectory();
         (userDir / "flint.json").WriteAllText("""{"memory":{"minMemAlloc":4}}""");
         var user = new FlintConfigStore(userDir / "flint.json", userDir / ".local" / "flint.json",
-            StoreJsonContext.Default.FlintConfigFile,
             TestValidation.Validation, factory.CreateLogger<FlintConfigStore>());
         var environment = new InstanceEnvironment(user.Monitor, TestValidation.Validation, factory);
 
@@ -331,9 +328,8 @@ public class ConfigStoreValidationTests : IDisposable
     private (FlintConfigStore Store, ILoggerFactory Factory) NewStore(TestLogSink sink)
     {
         var factory = LoggerFactory.Create(builder => builder.AddProvider(sink));
-        var store = new FlintConfigStore(ConfigPath, LocalConfigPath,
-            StoreJsonContext.Default.FlintConfigFile,
-            TestValidation.Validation, factory.CreateLogger<FlintConfigStore>());
+        var store = new FlintConfigStore(ConfigPath, LocalConfigPath, TestValidation.Validation,
+            factory.CreateLogger<FlintConfigStore>());
         return (store, factory);
     }
 

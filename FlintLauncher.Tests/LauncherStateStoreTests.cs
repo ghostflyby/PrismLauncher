@@ -31,7 +31,7 @@ public class LauncherStateStoreTests : IDisposable
 
     private string StateFile => Path.Combine(_dir, "launcher-state.json");
 
-    private LauncherStateStore Store() => new(new AbsolutePath(StateFile), StoreJsonContext.Default.LauncherState);
+    private LauncherStateStore Store() => new(new AbsolutePath(StateFile));
 
     [Fact]
     public void Missing_File_Yields_The_Schema_Default()

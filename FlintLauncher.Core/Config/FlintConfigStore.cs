@@ -48,7 +48,7 @@ public sealed class FlintConfigStore : IOptionsFactory<FlintConfigFile>, IOption
     private readonly Lock _lock = new();
     private readonly TypedJsonFile<FlintConfigFile> _roamableFile;
     private readonly TypedJsonFile<FlintConfigFile> _localFile;
-    private readonly JsonTypeInfo<FlintConfigFile> _typeInfo;
+    private static readonly JsonTypeInfo<FlintConfigFile> TypeInfo = StoreJsonContext.Default.FlintConfigFile;
     private readonly FlintValidation _validation;
     private readonly ILogger<FlintConfigStore> _logger;
     private CancellationTokenSource _changeSource = new();
@@ -70,13 +70,11 @@ public sealed class FlintConfigStore : IOptionsFactory<FlintConfigFile>, IOption
     /// fresh default before they become <see cref="Current"/>. A loaded snapshot that
     /// breaks a rule is kept, and the load logs one warning (docs/VALIDATION.md section 1:
     /// writes refuse, loads keep).</summary>
-    public FlintConfigStore(AbsolutePath roamablePath, AbsolutePath localPath,
-        JsonTypeInfo<FlintConfigFile> typeInfo, FlintValidation validation,
+    public FlintConfigStore(AbsolutePath roamablePath, AbsolutePath localPath, FlintValidation validation,
         ILogger<FlintConfigStore> logger)
     {
-        _roamableFile = new TypedJsonFile<FlintConfigFile>(roamablePath, typeInfo);
-        _localFile = new TypedJsonFile<FlintConfigFile>(localPath, typeInfo);
-        _typeInfo = typeInfo;
+        _roamableFile = new TypedJsonFile<FlintConfigFile>(roamablePath, TypeInfo);
+        _localFile = new TypedJsonFile<FlintConfigFile>(localPath, TypeInfo);
         _validation = validation;
         _logger = logger;
         _roamablePayload = _roamableFile.LoadOrNull();
@@ -377,7 +375,7 @@ public sealed class FlintConfigStore : IOptionsFactory<FlintConfigFile>, IOption
     private void SaveIfChanged(TypedJsonFile<FlintConfigFile> file, FlintConfigFile payload,
         ref byte[]? observed)
     {
-        var bytes = JsonSerializer.SerializeToUtf8Bytes(payload, _typeInfo);
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(payload, TypeInfo);
         if (observed is { } seen && seen.AsSpan().SequenceEqual(bytes))
         {
             return;
@@ -395,7 +393,7 @@ public sealed class FlintConfigStore : IOptionsFactory<FlintConfigFile>, IOption
 
     private byte[]? _blankBytes;
 
-    private byte[] BlankBytes() => _blankBytes ??= JsonSerializer.SerializeToUtf8Bytes(new FlintConfigFile(), _typeInfo);
+    private byte[] BlankBytes() => _blankBytes ??= JsonSerializer.SerializeToUtf8Bytes(new FlintConfigFile(), TypeInfo);
 
     // Adopt one file whose on-disk bytes changed: re-fingerprint, load, move the payload.
     // False leaves everything as it was — unchanged bytes, or a file gone corrupt/unreadable
@@ -474,6 +472,6 @@ public sealed class FlintConfigStore : IOptionsFactory<FlintConfigFile>, IOption
     // record equality cannot serve here (EnvMap is a dictionary — reference equality), the
     // serialized form is the identity flint.json round-trips on anyway
     private bool SameContent(FlintConfigFile left, FlintConfigFile right) =>
-        JsonSerializer.SerializeToUtf8Bytes(left, _typeInfo).AsSpan()
-            .SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(right, _typeInfo));
+        JsonSerializer.SerializeToUtf8Bytes(left, TypeInfo).AsSpan()
+            .SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(right, TypeInfo));
 }

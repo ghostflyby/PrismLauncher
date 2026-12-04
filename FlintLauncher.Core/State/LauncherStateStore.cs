@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // SPDX-FileCopyrightText: 2026 FlintLauncher Contributors
 
-using System.Text.Json.Serialization.Metadata;
 using JdkFind;
 using TruePath;
 
@@ -15,9 +14,9 @@ public sealed class LauncherStateStore
     /// <summary>Build (and load) the store for one state file. A missing file yields the
     /// default; the on-disk record is folded over a fresh default (see <see cref="Load"/>)
     /// and version-gated before it becomes <see cref="Current"/>.</summary>
-    public LauncherStateStore(AbsolutePath filePath, JsonTypeInfo<LauncherState> typeInfo)
+    public LauncherStateStore(AbsolutePath filePath)
     {
-        _file = new TypedJsonFile<LauncherState>(filePath, typeInfo);
+        _file = new TypedJsonFile<LauncherState>(filePath, StoreJsonContext.Default.LauncherState);
         Current = Load();
     }
 

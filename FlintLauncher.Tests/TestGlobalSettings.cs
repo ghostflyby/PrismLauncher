@@ -97,8 +97,7 @@ internal sealed class TestGlobalSettings
     public static FlintConfigStore CreateStore()
     {
         var dir = Temporary.SystemTempDirectory() / $"flint-user-{Guid.NewGuid():N}";
-        return new(dir / "flint.json", dir / ".local" / "flint.json",
-            StoreJsonContext.Default.FlintConfigFile, TestValidation.Validation,
+        return new(dir / "flint.json", dir / ".local" / "flint.json", TestValidation.Validation,
             NullLoggerFactory.Instance.CreateLogger<FlintConfigStore>());
     }
 }
@@ -174,7 +173,6 @@ internal static class TestLauncherState
         }
 
         Dirs.Add(dir);
-        return new(new AbsolutePath(Path.Combine(dir, "launcher-state.json")),
-            StoreJsonContext.Default.LauncherState);
+        return new(new AbsolutePath(Path.Combine(dir, "launcher-state.json")));
     }
 }

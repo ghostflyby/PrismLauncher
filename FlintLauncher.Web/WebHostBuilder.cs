@@ -176,15 +176,14 @@ public static class WebHostBuilder
 
             // secrets: <data>/secrets.json (0600) — the secret trio (ProxyPass,
             // ModrinthToken, FlameKeyOverride) reads and writes here
-            secrets = new FileSecretStore(paths.SecretsFile, StoreJsonContext.Default.SecretsFile);
+            secrets = new FileSecretStore(paths.SecretsFile);
 
             // state load: launcher-state.json (the migration projection writes state keys
             // into it when the user triggers it)
-            state = new LauncherStateStore(paths.LauncherStateFile, StoreJsonContext.Default.LauncherState);
+            state = new LauncherStateStore(paths.LauncherStateFile);
 
             // per-source migration decision records: <state>/migration/<source>.json
-            migrationDecisions = new MigrationDecisionStore(
-                paths.MigrationDir, StoreJsonContext.Default.MigrationDecisionRecord);
+            migrationDecisions = new MigrationDecisionStore(paths.MigrationDir);
 
             // the standard base table, registered exactly once before any use; the ledger
             // Load() runs with the other assembly statements after Build — the persisted
@@ -225,8 +224,7 @@ public static class WebHostBuilder
         // the container-service-backed roots (docs/VALIDATION.md section 4.4): factories
         // that resolve FlintValidation and the loggers from sp — those exist only through
         // the container's options pipeline, so the singletons cannot be built before Build()
-        builder.Services.AddSingleton(sp => new FlintConfigStore(paths.ConfigFile,
-            paths.DataLocalConfigFile, StoreJsonContext.Default.FlintConfigFile,
+        builder.Services.AddSingleton(sp => new FlintConfigStore(paths.ConfigFile, paths.DataLocalConfigFile,
             sp.GetRequiredService<FlintValidation>(),
             sp.GetRequiredService<ILoggerFactory>().CreateLogger<FlintConfigStore>()));
         // the Options faces over the same store: the closed registrations win over the
