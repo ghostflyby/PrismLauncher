@@ -1,9 +1,7 @@
 # Layering and roaming (architecture reform · layering)
 
-Status: **decided** (2026-12-04). The layout of section 6 is not implemented: the code still
-writes the pre-layering layout described in section 2. Three decisions hold in the code
-already — `groups.json` in the config root, the secret class, and a write side that ignores
-the Prism and MultiMC layouts.
+Status: **implemented** (2026-12-04). The layout of section 6 is the layout the stores
+write; section 2 records the state of the code against it.
 Inputs: the decisions of [CONFIG.md](CONFIG.md), [DATA.md](DATA.md) and [STATE.md](STATE.md),
 and an audit of the config and instance stores (`FlintLauncher.Core/Config`,
 `FlintLauncher.Core/Instances`).
@@ -54,51 +52,73 @@ level would put all of that under a watcher. The instance tree is watched alread
 registers the `instances` directory recursively (`InstanceList.cs:836`), so an instance's
 `.local/` costs nothing.
 
-Why raw layers: today `flint.json` stores the resolved shape, every member written even at
-its default (`FlintConfigStore.cs:117`). An unset member is then unobservable, and a default
-that depends on the machine — `MaxMemAlloc` by RAM, `DownloadsDir` by the home directory —
-travels as if it were a choice.
+Why raw layers: a resolved shape makes an unset member unobservable, and a default that
+depends on the machine — `MaxMemAlloc` by RAM (`FlintConfigFile.cs:275`), `DownloadsDir` by
+the home directory (`FlintConfigFile.cs:405`) — travels as if it were a choice.
 
 ---
 
 ## 2. Current state
 
-- `flint.json` is the only launcher layer. The fold is defaults ← user ← instance
-  (`FlintConfigFold.cs`).
-- The INI projection merges on "the member is still at its record default"
-  (`LegacyConfigProjection.cs:158`) because absence cannot be seen.
-- The `/settings` groups follow the C++ settings pages: concurrency, console display and
-  modpack switches share the `launcher` group (`SettingsAndIconsEndpoints.cs:40`).
-- One change token covers the whole file. Any key's write re-applies the network stack and
-  the directory models (`WebHostBuilder.cs:388`).
-- `instance.json` holds data, config and remembered dialog input together: `Identity`,
-  `Launch`, `Managed`, `Export`, `Misc` (`InstanceConfigFile.cs:41`). `Profiler` is config and
-  sits in the export record (`InstanceConfigFile.cs:175`).
-- The launcher owns more files in an instance root than the config: `natives/`, extracted
-  before every launch (`ExtractNatives.cs:42`) and deleted after it (`ExtractNatives.cs:61`),
-  and the instance-local `libraries/` (`MinecraftInstance.cs:335`). `ModsCacheLocation` names
-  a `mods.cache` (`MinecraftInstance.cs:298`) that nothing reads or writes; it is not part of
-  the layout.
-- Every `JsonSerializer` call site passes a source-generated type info: no store writes INI
-  or an untyped document. Most file formats Flint writes have a context of their own in Core,
-  and these write indented: `accounts.json` (`AccountWire.cs:147`), the skins index
-  (`SkinModel.cs:64`), `mmc-pack.json` (`PackProfile.cs:1201`) and the patches
-  (`VersionFormatJson.cs:504`). Two do not: the download ledger `metacache.json`, kept
-  compact in a context of its own (`HttpMetaCache.cs:82`), and the stores registered in
-  `FlintJsonContext` — it is the wire context and writes compact
-  (`WriteIndented = false`, `FlintJsonContext.cs:22`). `groups.json` has a context of its own
-  that kept the compact default (`InstanceGroupModel.cs:92`).
-- The game directory has two names. Flint creates `minecraft/` and resolves that name unless
-  only `.minecraft/` exists (`MinecraftInstance.cs:316`), the layout of an instance imported
-  from Prism or MultiMC. One installer writes into `.minecraft/` as well
-  (`FtbPackInstallTask.cs:304`).
+- The launcher config store keeps two files: `flint.json` in the config root and
+  `.local/flint.json` under the data root, one class over both (`FlintConfigStore.cs:73`).
+  `Current` is the resolved union of the two, folded over the record defaults
+  (`FlintConfigStore.cs:92`, `FlintConfigFold.cs`); each file saves atomically on its own,
+  the non-roaming one first and `flint.json` last (`FlintConfigStore.cs:164`).
+- The config files carry the raw layer: an unset member is absent from the bytes, and a
+  value explicitly set to its record default is recorded (`FlintConfigStore.cs:377`). The
+  instance settings files carry the same shape, and an unset member of theirs stays absent
+  (`InstanceSettingsStore.cs:141`).
+- The INI projection merges on absence — a member that is set wins over the INI
+  (`LegacyConfigProjection.cs:149`) — and runs only behind the `flint-layering` seal
+  (`FlintMigration.cs:97`). The start evolution reads a pre-layering resolved `flint.json`
+  with a member at its record default as unset (`LegacyConfigProjection.cs:172`) and seals
+  the record over a pass that completed (`FlintLayeringEvolution.cs:55`,
+  `FlintMigration.cs:118`).
+- The `/settings` groups are views across the two launcher files and the secret store: GET
+  reads the resolved union, PUT routes every key through the registry to the file of its
+  placement (`SettingsAndIconsEndpoints.cs:40`).
+- One change token covers the whole store. Any key's write re-applies the network stack and
+  the directory models (`WebHostBuilder.cs:445`).
+- `instance.json` is the data descriptor: `Identity`, `Managed`, `Export`, the root-level
+  `InstanceType` and `LinkedInstances`, and the `FormatVersion` stamp
+  (`InstanceDescriptorFile.cs:47`). A descriptor whose bytes carry no version is a
+  pre-layering source (`InstanceDescriptorFile.cs:77`), and the pre-layering reader record
+  survives beside the descriptor (`InstanceDescriptorFile.cs:84`).
+- Instance config lives in `settings.json` and `.local/settings.json`
+  (`InstanceSettingsStore.cs:32`). The instance settings object routes every write by
+  placement — a descriptor key persists to `instance.json`, a roamable or local key to its
+  settings file, the playtime trio to `playtime.json` — and validates the whole batch
+  before any store commits (`InstanceJsonSettingsObject.cs:98`).
+- The time trio is `playtime.json` (`InstancePlaytimeFile.cs:36`); the store absorbs a
+  pre-layering `instance-state.json` beside it on first load, only while its own file is
+  still absent (`InstancePlaytimeFile.cs:77`).
+- Both halves of the launcher's own pre-layering layout evolve at start without a user
+  decision: the launcher files turn into the raw pair through the store's write path
+  (`FlintLayeringEvolution.cs:31`), and the instance directories with an unversioned
+  descriptor are carried into the layout before discovery constructs the adapters
+  (`InstanceLayoutEvolution.cs:47`, called before `LoadList`, `WebHostBuilder.cs:362`).
+- The store records are registered in Core's own serializer context, which writes
+  indented (`StoreJsonContext.cs:23`); the wire context keeps the wire roots and stays
+  compact (`FlintJsonContext.cs:21`). `groups.json` has a context of its own
+  (`InstanceGroupModel.cs:92`), and the download ledger `metacache.json` stays compact
+  (`HttpMetaCache.cs:82`).
+- The game directory has one name, `minecraft/` (`MinecraftInstance.cs:315`). The FTB
+  installer writes that name (`FtbPackInstallTask.cs:305`), and an instance that enters
+  Flint's layout gives `.minecraft/` that name (`LegacyInstanceConversion.cs:147`), as does
+  the start evolution, which shares the same rename (`InstanceLayoutEvolution.cs:130`).
+- The launcher owns more files in an instance root than the config: `natives/` under the
+  instance's `.local/`, extracted before every launch (`ExtractNatives.cs:42`) and deleted
+  after it (`ExtractNatives.cs:60`), and the instance-local `libraries/`
+  (`MinecraftInstance.cs:326`). `ModsCacheLocation` names a `mods.cache`
+  (`MinecraftInstance.cs:298`) that nothing reads or writes; it is not part of the layout.
 - An instance copy copies the whole directory, then rewrites name, icon and uuid
-  (`InstanceCopyTask.cs:85`).
-- The imports already take the write path for config. The INI projection is pruned against
-  the rules and handed to `config.Update` (`FlintConfigImporter.cs:151`); the instance
-  conversion hands its layer to the instance store (`LegacyInstanceConversion.cs:112`). The
-  same conversion seeds the time trio with a direct `TypedJsonFile.Save`
-  (`LegacyInstanceConversion.cs:100`).
+  (`InstanceCopyTask.cs:85`, `InstanceCopyTask.cs:99`).
+- The imports take the ordinary write path. The INI projection hands its dual raw
+  candidates to `config.Update` (`FlintConfigImporter.cs:129`); the instance conversion
+  commits through the three stores in the migration order — the trio first, the settings
+  files next, the descriptor last (`LegacyInstanceConversion.cs:97`, `:130`, `:133`) — and
+  seeds the trio through the playtime store's own write (`LegacyInstanceConversion.cs:116`).
 
 ---
 
@@ -126,8 +146,8 @@ which level a key exists. The section names are not normative; the placement is.
 | legacy fixes | `OnlineFixes` | both |
 | java automation | `AutomaticJavaSwitch`, `AutomaticJavaDownload` | launcher only |
 
-`MenuBarInsteadOfToolBar` stays in the interface type. `AutomaticJava` is an instance key
-although the launcher `java` group of the wire exposes it today.
+`MenuBarInsteadOfToolBar` stays in the interface type. `AutomaticJava` is an instance key:
+it has no launcher-level placement and no launcher store carries it.
 
 ### Launcher config, non-roaming — `.local/flint.json`
 
@@ -148,7 +168,7 @@ although the launcher `java` group of the wire exposes it today.
 Three of these are the ones that look like intent and are not:
 
 - **Memory.** The maximum allocation is bound by the physical RAM and its default is derived
-  from it (`FlintConfigFile.cs:276`). The launch pipeline guards it: when 70 % of the larger
+  from it (`FlintConfigFile.cs:275`). The launch pipeline guards it: when 70 % of the larger
   of the minimum and the maximum allocation exceeds the available RAM, it warns or asks for
   confirmation (`EnsureAvailableMemory.cs:61`).
 - **JVM arguments.** The pre-launch check catches manual memory options and `-version:` only
@@ -252,9 +272,9 @@ owns them, and a plain file is not that model.
 
 Playtime, at the two levels:
 
-- The instance trio is the whole of `instance-state.json`. The file becomes `playtime.json`:
-  roamable data, no longer among the non-roaming files. It keeps `stateVersion` and goes
-  through the evolution gate the state files use (`TypedJsonFileVersioning`).
+- The instance trio is `playtime.json`: roamable data, no longer among the non-roaming
+  files. It keeps `stateVersion` and goes through the evolution gate the state files use
+  (`TypedJsonFileVersioning`).
 - The launcher-wide total is syncable data as well, so it cannot stay in
   `launcher-state.json` — the state root is machine-local. It is not placed here: where it
   lives, where the flag of its one-shot seed lives, and what the seed does on a machine that
@@ -369,9 +389,10 @@ reimplementing it:
 - **The change faces.** Listeners hear the migrated values as they hear any write.
 - **Re-runnability.** A legacy value never replaces a value that is set. In a raw layer the
   unset member is the signal; a playtime store, whose members cannot be absent, takes a
-  legacy value only until its file exists, as the time trio does today
-  (`LegacyInstanceConversion.cs:82`). A pass interrupted before it is sealed runs again and
-  completes what the first run left.
+  legacy value only until its file exists — the conversion's seed gates on the store's
+  file (`LegacyInstanceConversion.cs:98`), and so does the playtime store's own absorb of a
+  pre-layering `instance-state.json` (`InstancePlaytimeFile.cs:79`). A pass interrupted
+  before it is sealed runs again and completes what the first run left.
 
 Two triggers, by whose data it is. **The launcher's own layout evolves automatically at
 start**: it is not a decision about foreign data, so it waits for none. **Prism and MultiMC
@@ -379,7 +400,7 @@ data is imported on the user's decision**, through the migration endpoints, as t
 
 A completed launcher-level pass is sealed by a record in `state/migration/` through
 `MigrationDecisionStore`: source `flint-layering`, decision `imported`, mode `projected` — the
-values the `flint-config` record already uses (`FlintMigration.cs:96`). The instance half
+values the `flint-config` record already uses (`FlintMigration.cs:118`). The instance half
 needs no record. Its marker is a format version in the descriptor: an instance directory
 whose `instance.json` carries none is a pre-layering source, and an instance Flint creates
 writes the descriptor at the current version. A new file beside the descriptor cannot be the
@@ -409,8 +430,9 @@ What follows for the code around the files:
 - **The import projection merges on absence.** A raw layer makes an unset member observable,
   so "the member is still at its record default" retires as the merge signal.
 - **The network configuration spans two files.** The proxy is non-roaming; the retries, the
-  timeout and the user agent are roamable. Both stores feed `NetConfigApplier`. A tuple stays
-  inside one file, so a listener never sees it half-written.
+  timeout and the user agent are roamable. Both files feed `NetConfigApplier` through the
+  store's resolved union. A tuple stays inside one file, so a listener never sees it
+  half-written.
 - **`/settings` groups become views over the stores**, and a write is routed to the store of
   its type. The API evolves in place in v1 (GLOBAL.md section 0).
 
@@ -428,9 +450,10 @@ carries both is left alone — its `minecraft/` is already the game directory �
 - **The launcher-wide playtime total.** It is syncable data, but where it lives, where the
   flag of its one-shot seed lives, and what the seed does on a machine that received the total
   by synchronization are not designed. What that design starts from: the total accumulates at
-  `BaseInstance.cs:311`; `MigrateTotalPlayTime` (`InstanceList.cs:1118`) adds the instance
+  `BaseInstance.cs:311`; `MigrateTotalPlayTime` (`InstanceList.cs:1112`) adds the instance
   totals while the flag is unset; Prism keeps the total in a file of its own
-  (`Application.cpp:943`). Until it is designed the total stays in `launcher-state.json`.
+  (`playtime.cfg`, `Application.cpp:946`). Until it is designed the total stays in
+  `launcher-state.json`.
 - **The Windows data root defaults to `%APPDATA%`** (`FlintPaths.cs:101`). A Windows roaming
   profile carries the non-roaming files and the data with it. Nothing in this design depends
   on the operating system's notion of roaming, and the data root decision (DATA.md section 0)
@@ -440,8 +463,11 @@ carries both is left alone — its `minecraft/` is already the game directory �
 - **Lossless playtime under file synchronization** is not designed (section 5).
 - **A roaming bundle produced by Flint.** The contract is the file set of section 6. Whether
   Flint also exports and imports it as one unit is not decided.
-- **The wire shape of `/settings` over the stores**: how a request names the store of a type
-  and how the views report where a value comes from.
-- **Leftovers of the old layout** after their pass — an `instance-state.json` or a `natives/`
-  at the old place: removed, or left in place like the INI chain. Nothing reads them either
-  way.
+- **How the `/settings` views report where a value comes from.** The wire shape itself is
+  settled: the groups keep their v1 key sets, GET reads the resolved union across the files
+  (the instance side across its three stores), and a PUT routes each key through the
+  registry to the store of its placement. What the views do not say is which layer a
+  served value came from.
+- **Leftovers of the old layout** after their pass — an `instance-state.json`, a `natives/`
+  at the old place, the INI chain behind its projection: left in place, and nothing reads
+  them. Whether a pass may remove them one day is not decided.
