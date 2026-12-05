@@ -342,7 +342,7 @@ public sealed class PackProfile(IPackProfileEnv env, Index? metadataIndex = null
 
     // BEGIN: component file format
 
-    // The mmc-pack write wire (docs/JSON-MIGRATION.md, the Qt write-tail batch): the typed
+    // The mmc-pack write wire (docs/JSON-MIGRATION.md): the typed
     // records through the source-generated context; the member conditions of the former
     // JsonObject inserts become null members (WhenWritingNull skips them).
 

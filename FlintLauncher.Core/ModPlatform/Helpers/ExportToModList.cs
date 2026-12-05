@@ -10,7 +10,7 @@
 //
 // The exact templates of the C++ are kept, including Qt specifics: toHtmlEscaped (only
 // & < > ") and the CSV quoting rule for multi-author entries. The JSON export is the typed
-// ModListEntryJson wire (docs/JSON-MIGRATION.md, the Qt write-tail batch): the member set
+// ModListEntryJson wire (docs/JSON-MIGRATION.md): the member set
 // and values are the shared-file contract, the Qt byte shape (sorted keys, indentation) is
 // not — the source-generated context writes standard indented JSON.
 

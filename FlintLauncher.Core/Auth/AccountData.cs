@@ -21,7 +21,7 @@
 //
 // Port of launcher/minecraft/auth/AccountData.{h,cpp}.
 //
-// Serialization note (docs/JSON-MIGRATION.md, the accounts.json batch): the wire is the
+// Serialization note (docs/JSON-MIGRATION.md): the wire is the
 // typed record set in AccountWire.cs. SaveState()/ResumeStateFromV3() map between the
 // ledger (Token/Skin/Cape/MinecraftProfile, the data types below) and those records; the
 // C++ per-field lenient reads that were probing QJsonValue tokens are now either record

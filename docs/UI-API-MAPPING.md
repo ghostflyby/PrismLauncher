@@ -61,5 +61,5 @@ C++ 操作 → 端点：列表=组件数组（uid/version/name/important/customi
 ## 3. 实施波次
 
 - **Wave A（实例资源面）**：worlds、resources/{type}（含 enable/disable）、servers CRUD+ping、screenshots、instances 查询参数、copy、icons。
-- **Wave B（版本组件面）**：components 全套、export（mrpack/CF/modlist）、logs、managedpack、settings 分组。✅ 全部完成；另外完成了端点合并审计：`/modplatform/{provider}/search` 统一两 provider 搜索；resources 家族排除 `mods`（统一走更富的 `/mods` 面，含 enable/disable/delete）。
+- **Wave B（版本组件面）**：components 全套、export（mrpack/CF/modlist）、logs、managedpack、settings 分组。`/modplatform/{provider}/search` 统一两 provider 搜索；resources 家族排除 `mods`（统一走更富的 `/mods` 面，含 enable/disable/delete）。
 - 每波：stub 测试 + 全量验证 + 提交；AOT 冒烟。
