@@ -187,6 +187,3 @@ dotnet_naming_style.t_pascal_case_style.required_prefix = T
 dotnet_naming_style.camel_case_style.capitalization = camel_case
 dotnet_naming_style.underscore_camel_case_style.capitalization = camel_case
 dotnet_naming_style.underscore_camel_case_style.required_prefix = _
-
-[*.g.cs]
-generated_code = true
