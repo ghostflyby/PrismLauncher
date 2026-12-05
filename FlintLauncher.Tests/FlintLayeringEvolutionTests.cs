@@ -5,8 +5,9 @@
 // pre-layering resolved flint.json becomes the raw pair of explicit values at start; the
 // reachable states each stay self-consistent (the upgrade first start, the interrupted
 // pass, the re-run over an already-raw pair), the local file is authoritative over the
-// roamable stale copies, a config file that does not read keeps the pass pending, and the
-// seal is what unblocks the INI projection.
+// roamable stale copies, a config file that does not read keeps the pass pending, a reset
+// ahead of the pass does not fall back to the stale roamable copy, and the seal is what
+// unblocks the INI projection.
 
 using System.Text.Json;
 using FlintLauncher.Core;
@@ -202,6 +203,36 @@ public class FlintLayeringEvolutionTests : IDisposable
         Assert.Equal(localBytes, LocalConfigPath.ReadAllText());
         Assert.Equal("LastLaunch", Parsed(ConfigPath).GetProperty("launcher").GetProperty("instSortMode").GetString());
         Assert.NotNull(decisions.Read(FlintMigration.LayeringSourceName));
+    }
+
+    // --------------------------------------------------------- a write ahead of the pass
+
+    [Fact]
+    public void A_Reset_Ahead_Of_The_Pass_Resolves_To_The_Default_And_Is_Not_Carried_Back()
+    {
+        // the pass has not landed: flint.json is still the pre-layering resolved file and
+        // carries the local members too. The reset clears that stale copy as well, so the
+        // key resolves to its record default — not to the old value — and the pass that
+        // lands later finds no choice to carry over
+        WriteResolvedFixture();
+        var store = NewStore();
+
+        store.Reset("MinMemAlloc");
+        store.Set([new KeyValuePair<string, object?>("JavaPath", null)]);
+
+        Assert.Equal(FlintConfigFile.Default().Memory.MinMemAlloc, store.Current.Memory.MinMemAlloc);
+        Assert.Equal(FlintConfigFile.Default().Java.JavaPath, store.Current.Java.JavaPath);
+        Assert.False(Parsed(ConfigPath).GetProperty("memory").TryGetProperty("minMemAlloc", out _));
+        Assert.False(Parsed(ConfigPath).GetProperty("java").TryGetProperty("javaPath", out _));
+
+        Assert.Empty(FlintLayeringEvolution.Run(store, NewDecisions()));
+
+        var local = LocalConfigPath.ReadAllText();
+        Assert.DoesNotContain("minMemAlloc", local);
+        Assert.DoesNotContain("javaPath", local);
+        // the keys the user kept are carried over as before
+        Assert.Contains("\"proxyPort\": 3128", local);
+        Assert.Equal("LastLaunch", Parsed(ConfigPath).GetProperty("launcher").GetProperty("instSortMode").GetString());
     }
 
     // ------------------------------------------------------- the explicit-set-to-default

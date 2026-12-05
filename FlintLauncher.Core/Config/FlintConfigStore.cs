@@ -193,15 +193,17 @@ public sealed class FlintConfigStore : IOptionsFactory<FlintConfigFile>, IOption
 
     /// <summary>Typed write of one registry key (the adapter's ChangeSetting path and the
     /// importer's single pass): the value lands on the raw payload of the key's placement;
-    /// a null value clears the member to the unset state. Values coerce like the C++
-    /// QVariant reads did.</summary>
+    /// a null value clears the member to the unset state. A key of the local placement
+    /// leaves the roamable payload without its member: the pre-layering flint.json of an
+    /// unsealed layout still carries a stale copy, and a reset must not resolve to it.
+    /// Values coerce like the C++ QVariant reads did.</summary>
     public void Set(string key, object? value)
     {
         var entry = FlintConfigKeys.Resolve(key) ??
                     throw new ArgumentException($"unknown settings key '{key}'", nameof(key));
         if (entry.Placement == ConfigPlacement.Local)
         {
-            Update(roamable => roamable, local => entry.Apply(local, value));
+            Update(roamable => entry.Apply(roamable, null), local => entry.Apply(local, value));
         }
         else
         {
@@ -213,7 +215,8 @@ public sealed class FlintConfigStore : IOptionsFactory<FlintConfigFile>, IOption
     /// touched file, one change notification (the /settings PUT writes a whole group this
     /// way, so a listener never applies a half-written proxy tuple). Every key resolves
     /// before anything is applied — an unknown key refuses the whole write; an empty batch
-    /// writes nothing.</summary>
+    /// writes nothing. A key of the local placement leaves the roamable payload without its
+    /// member, as in <see cref="Set(string, object?)" />.</summary>
     public void Set(IEnumerable<KeyValuePair<string, object?>> values)
     {
         var writes = values
@@ -231,7 +234,7 @@ public sealed class FlintConfigStore : IOptionsFactory<FlintConfigFile>, IOption
             roamable => writes.Aggregate(roamable, (current, write) =>
                 write.Entry.Placement == ConfigPlacement.Roamable
                     ? write.Entry.Apply(current, write.Value)
-                    : current),
+                    : write.Entry.Apply(current, null)),
             local => writes.Aggregate(local, (current, write) =>
                 write.Entry.Placement == ConfigPlacement.Local
                     ? write.Entry.Apply(current, write.Value)

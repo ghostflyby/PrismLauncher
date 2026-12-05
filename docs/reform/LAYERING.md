@@ -62,10 +62,12 @@ the home directory (`FlintConfigFile.cs:405`) — travels as if it were a choice
   the instance value, else the launcher value, else the record default (section 1). The
   launcher store serves the resolved union of its two files; an instance serves the union of
   its settings files over that.
-- Every write is routed by the registry, so a key lands in the file of its placement. Each
-  file saves atomically on its own; a write that spans both launcher files saves the
-  non-roaming one first. The instance settings object validates the whole batch before any
-  of its stores commits ([VALIDATION.md](../VALIDATION.md)).
+- Every write is routed by the registry, so a key lands in the file of its placement and in
+  no other: a write of a non-roaming key leaves the roamable file without that member, the
+  stale copy a pre-layering `flint.json` still holds included (section 8). Each file saves
+  atomically on its own; a write that spans both launcher files saves the non-roaming one
+  first. The instance settings object validates the whole batch before any of its stores
+  commits ([VALIDATION.md](../VALIDATION.md)).
 - The launcher store raises one change token for both of its files: any key's write
   re-applies the network stack and the directory models.
 - The `/settings` groups are views over the stores. GET reads the resolved union — the two
