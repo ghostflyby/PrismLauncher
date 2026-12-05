@@ -50,8 +50,10 @@ jobs:
       # (v263 is the 2026.3 tool line; the name goes with the tool version pinned below).
       # A run that finds the directory of an earlier run analyses only the files that
       # changed since and reports the same findings; the step keeps the directory again
-      # when the job ends. The key carries the commit, the restore prefix takes the newest
-      # entry of the tool line.
+      # when the job ends. The key carries the commit; the restore prefix takes the newest
+      # entry of the tool line among those a run may see — its own branch's or pull
+      # request's and the default branch's. A pull request is therefore warm from its
+      # first run once main holds an entry.
       - name: Restore the InspectCode caches
         uses: actions/cache@v6
         with:
