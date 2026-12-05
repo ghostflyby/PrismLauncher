@@ -17,7 +17,7 @@
 
   <ItemGroup>
     <!-- NBT (Apache-2.0): source-generated type information keeps serialization AOT-safe. -->
-    <PackageReference Include="NbtSharp" Version="0.2.0"/>
+    <PackageReference Include="NbtSharp"/>
     <!-- The third-party API wire layer (models + source-gen contexts) is a leaf assembly. -->
     <ProjectReference Include="..\FlintLauncher.ExternalApi\FlintLauncher.ExternalApi.csproj"/>
   </ItemGroup>
@@ -48,18 +48,18 @@
   <ItemGroup>
     <!-- JVM enumeration (Apache-2.0, GPL-3.0-compatible): the provider suite and the
          executable-oriented locate APIs back JavaDetection. -->
-    <PackageReference Include="JdkFind" Version="0.10.0"/>
+    <PackageReference Include="JdkFind"/>
     <!-- TOML parsing (BSD-2-Clause, GPL-3.0-compatible, AOT-safe): typed source-generated
          DTOs replace the hand-rolled packwiz subset parser. -->
-    <PackageReference Include="Tomlyn" Version="2.11.1"/>
-    <PackageReference Include="TruePath" Version="2.0.0"/>
-    <PackageReference Include="TruePath.SystemIo" Version="2.0.0"/>
+    <PackageReference Include="Tomlyn"/>
+    <PackageReference Include="TruePath"/>
+    <PackageReference Include="TruePath.SystemIo"/>
   </ItemGroup>
 
   <ItemGroup>
     <!-- The source-generated rules engine (MIT): this assembly's AddValidation() call and
          the [ValidatableType] metadata the FlintValidation singleton runs come from it. -->
-    <PackageReference Include="Microsoft.Extensions.Validation" Version="11.0.0"/>
+    <PackageReference Include="Microsoft.Extensions.Validation"/>
   </ItemGroup>
 
   <Target Name="NewLaunchJar" Inputs="@(NewLaunchSource)" Outputs="$(JarOutputDir)NewLaunch.jar" Condition="'$(FlintSkipJarBuild)' != 'true'">

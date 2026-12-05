@@ -33,7 +33,9 @@ jobs:
         with:
           global-json-file: global.json
           cache: true
-          cache-dependency-path: '**/*.csproj'
+          cache-dependency-path: |
+            **/*.csproj
+            Directory.Packages.props
 
       # InspectCode's analysis build executes Core's javac/jar targets like any
       # other build; pin the JDK the same way CI does.
