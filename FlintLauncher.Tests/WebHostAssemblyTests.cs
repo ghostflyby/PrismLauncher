@@ -167,7 +167,7 @@ public class WebHostAssemblyTests
 
             // the host still starts: the evolution failure is a logged warning, never an
             // assembly failure — the pre-layering layout runs fine
-            using (var app = WebHostBuilder.BuildWebApplication(
+            using (WebHostBuilder.BuildWebApplication(
                 ["--home-dir", home, "--urls", "http://127.0.0.1:0"]))
             using (var logStream = new FileStream(Path.Combine(home, "state", "logs", "Flint-0.log"),
                 FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
@@ -185,7 +185,7 @@ public class WebHostAssemblyTests
             // watches: the config store watches .local/ recursively, and on Windows the
             // name of a watched directory stays taken until the watcher's handle closes
             Directory.Delete(Path.Combine(home, "data", ".local", "flint.json"));
-            using (var second = WebHostBuilder.BuildWebApplication(
+            using (WebHostBuilder.BuildWebApplication(
                 ["--home-dir", home, "--urls", "http://127.0.0.1:0"]))
             {
                 Assert.Equal(2048, JsonDocument.Parse(

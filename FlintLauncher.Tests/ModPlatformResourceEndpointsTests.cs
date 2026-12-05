@@ -10,7 +10,6 @@
 //  - the flame class joins "FlameApi" (FlameClient Options.BaseUrl/ApiKey);
 //  - the modrinth class joins "ModrinthApi" (ModrinthClient Options.BaseUrl).
 
-using System.ComponentModel.DataAnnotations;
 using System.Net;
 using System.Text;
 using System.Text.Json;

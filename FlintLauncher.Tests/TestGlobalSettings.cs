@@ -11,7 +11,6 @@
 // infos from Core's StoreJsonContext).
 
 using System.Collections.Concurrent;
-using FlintLauncher.Core;
 using FlintLauncher.Core.Config;
 using FlintLauncher.Core.Instances;
 using FlintLauncher.Core.IO;

@@ -161,7 +161,7 @@ internal static class LegacyImportPruning
         var key = set.FirstOrDefault(candidate =>
             string.Equals(candidate.Key, named, StringComparison.OrdinalIgnoreCase));
         return key?.GateKey is { } gate
-            ? [.. set.Where(key => key.GateKey == gate)]
+            ? [.. set.Where(entry => entry.GateKey == gate)]
             : [];
     }
 

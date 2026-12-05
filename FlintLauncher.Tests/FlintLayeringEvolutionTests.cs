@@ -13,7 +13,6 @@ using System.Text.Json;
 using FlintLauncher.Core;
 using FlintLauncher.Core.Config;
 using FlintLauncher.Core.Migration;
-using FlintLauncher.Core.Settings;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using TruePath;

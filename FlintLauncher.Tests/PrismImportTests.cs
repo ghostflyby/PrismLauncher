@@ -4,7 +4,6 @@
 // Tests for the Prism→Flint import layer: transfer modes, idempotent resume, the planner
 // and the source detector, plus a full PrismImportTask run over a synthetic Prism layout.
 
-using FlintLauncher.Core;
 using FlintLauncher.Core.IO;
 using FlintLauncher.Core.Migration;
 using TruePath;

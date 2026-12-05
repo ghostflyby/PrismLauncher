@@ -5,7 +5,6 @@
 // inventory, the migration decision records (with the legacy "_nomigrate.txt" marker
 // upgrade) and the idempotency decision tree.
 
-using FlintLauncher.Core;
 using FlintLauncher.Core.Migration;
 using TruePath;
 using Xunit;

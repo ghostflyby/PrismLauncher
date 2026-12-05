@@ -10,7 +10,6 @@ using System.Text.Json;
 using FlintLauncher.Core;
 using FlintLauncher.Core.Config;
 using FlintLauncher.Core.Instances;
-using FlintLauncher.Core.IO;
 using TruePath;
 using TruePath.SystemIo;
 using Xunit;

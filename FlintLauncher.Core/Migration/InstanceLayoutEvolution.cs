@@ -94,7 +94,7 @@ public static class InstanceLayoutEvolution
         }
 
         // the playtime handle is not kept: the trio has no further commit in this pass
-        new InstancePlaytimeStore(instanceDir, environment);
+        _ = new InstancePlaytimeStore(instanceDir, environment);
         var settings = new InstanceSettingsStore(instanceDir, environment);
         var descriptor = new InstanceDescriptorStore(instanceDir, environment);
 

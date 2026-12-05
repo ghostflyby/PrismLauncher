@@ -129,6 +129,8 @@ public sealed class FlintConfigStore : IOptionsFactory<FlintConfigFile>, IOption
 
     /// <summary>The rule check a legacy import runs before it commits: the outcome the
     /// store's own refusal is computed from, for a candidate snapshot.</summary>
+    // _validation is readonly and stateless — the lock guards the payloads, not the rule check
+    // ReSharper disable once InconsistentlySynchronizedField
     internal ValidationOutcome Validate(FlintConfigFile snapshot) => _validation.Validate(snapshot);
 
     /// <summary>Apply the two raw mutations and persist immediately (atomic temp+rename

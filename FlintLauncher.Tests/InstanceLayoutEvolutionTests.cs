@@ -13,7 +13,6 @@ using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using FlintLauncher.Core;
 using FlintLauncher.Core.Config;
-using FlintLauncher.Core.Instances;
 using FlintLauncher.Core.Migration;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;

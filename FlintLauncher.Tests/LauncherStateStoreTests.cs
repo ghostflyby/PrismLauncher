@@ -7,7 +7,6 @@
 // type missing from the context is a RUNTIME failure, not a compile error).
 
 using System.Text.Json;
-using FlintLauncher.Core;
 using FlintLauncher.Core.Instances;
 using FlintLauncher.Core.State;
 using JdkFind;
