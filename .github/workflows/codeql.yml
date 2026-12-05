@@ -31,7 +31,9 @@ jobs:
         with:
           global-json-file: global.json
           cache: true
-          cache-dependency-path: '**/*.csproj'
+          cache-dependency-path: |
+            **/*.csproj
+            Directory.Packages.props
 
       # The build below executes Core's javac/jar targets; pin the JDK the same
       # way CI does.

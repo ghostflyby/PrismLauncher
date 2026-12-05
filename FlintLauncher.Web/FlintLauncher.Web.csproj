@@ -14,7 +14,7 @@
     <ProjectReference Include="..\FlintLauncher.Core\FlintLauncher.Core.csproj"/>
     <!-- .NET 11 built-in OpenAPI: source-generated documents under Native AOT (the
          reflection-based generator is not AOT-safe, the package's generator is). -->
-    <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="11.0.0"/>
+    <PackageReference Include="Microsoft.AspNetCore.OpenApi"/>
   </ItemGroup>
 
   <ItemGroup>

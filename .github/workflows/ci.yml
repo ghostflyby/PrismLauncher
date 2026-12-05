@@ -36,7 +36,9 @@ jobs:
         with:
           global-json-file: global.json
           cache: true
-          cache-dependency-path: '**/*.csproj'
+          cache-dependency-path: |
+            **/*.csproj
+            Directory.Packages.props
 
       # FlintLauncher.Core builds the NewLaunch/NewLaunchLegacy jars with javac/jar
       # on every build (BeforeTargets: PrepareForBuild) and embeds them, and the
