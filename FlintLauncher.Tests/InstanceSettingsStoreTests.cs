@@ -135,6 +135,33 @@ public class InstanceSettingsStoreTests : IDisposable
         Assert.Equal(512, FileOf(store.LocalFilePath).Launch.Memory.MinMemAlloc);
     }
 
+    [Fact]
+    public void The_First_Write_After_Construction_Leaves_An_Unchanged_File_Alone()
+    {
+        var store = NewStore();
+        store.Update(
+            roamable => roamable with { QuitAfterGameStop = true },
+            local => local with
+            {
+                Launch = local.Launch with { Memory = new InstanceMemoryConfig { MinMemAlloc = 512 } },
+            });
+        var written = new DateTime(2000, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        File.SetLastWriteTimeUtc(store.FilePath.Value, written);
+        File.SetLastWriteTimeUtc(store.LocalFilePath.Value, written);
+
+        // the load of the constructor is the fingerprint: a payload the write leaves as it
+        // is does not reach the disk — neither by a write that changes nothing, nor by a
+        // write that touches the other placement only
+        var reloaded = NewStore();
+        reloaded.Update(roamable => roamable, local => local);
+        Assert.Equal(written, File.GetLastWriteTimeUtc(reloaded.FilePath.Value));
+        Assert.Equal(written, File.GetLastWriteTimeUtc(reloaded.LocalFilePath.Value));
+
+        reloaded.Update(roamable => roamable with { QuitAfterGameStop = false }, local => local);
+        Assert.NotEqual(written, File.GetLastWriteTimeUtc(reloaded.FilePath.Value));
+        Assert.Equal(written, File.GetLastWriteTimeUtc(reloaded.LocalFilePath.Value));
+    }
+
     // ------------------------------------------------- the family is the unit of placement
 
     [Fact]

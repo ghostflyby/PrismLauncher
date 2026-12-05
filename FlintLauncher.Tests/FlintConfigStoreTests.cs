@@ -124,6 +124,28 @@ public class FlintConfigStoreTests : IDisposable
     }
 
     [Fact]
+    public void Store_First_Write_After_Construction_Leaves_An_Unchanged_File_Alone()
+    {
+        NewStore().Set("Language", "de");
+        NewStore().Set("MinMemAlloc", 3072);
+        var written = new DateTime(2000, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        File.SetLastWriteTimeUtc(ConfigPath.Value, written);
+        File.SetLastWriteTimeUtc(LocalConfigPath.Value, written);
+
+        // the load of the constructor is the fingerprint: a payload the write leaves as it
+        // is does not reach the disk — neither by a write that changes nothing, nor by a
+        // write that touches the other placement only
+        var store = NewStore();
+        store.Update(roamable => roamable, local => local);
+        Assert.Equal(written, File.GetLastWriteTimeUtc(ConfigPath.Value));
+        Assert.Equal(written, File.GetLastWriteTimeUtc(LocalConfigPath.Value));
+
+        store.Set("InstSortMode", "LastLaunch");
+        Assert.NotEqual(written, File.GetLastWriteTimeUtc(ConfigPath.Value));
+        Assert.Equal(written, File.GetLastWriteTimeUtc(LocalConfigPath.Value));
+    }
+
+    [Fact]
     public void Store_Set_Coerces_Like_The_QVariant_Reads_Did()
     {
         var store = NewStore();

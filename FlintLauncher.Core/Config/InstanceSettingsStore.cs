@@ -44,8 +44,9 @@ public sealed class InstanceSettingsStore
     private InstanceSettingsFile? _roamablePayload;
     private InstanceSettingsFile? _localPayload;
 
-    // per file: the last bytes known to be on disk — a save's own watcher echo is
-    // suppressed at its file's fingerprint
+    // per file: the last bytes known to be on disk — set by the load of the constructor.
+    // A save compares its payload against it (the first write after construction
+    // included), so a write that changes nothing leaves the file alone
     private byte[]? _observedRoamablePayload;
     private byte[]? _observedLocalPayload;
 
@@ -65,6 +66,10 @@ public sealed class InstanceSettingsStore
         _logger = environment.LoggerFactory.CreateLogger<InstanceSettingsStore>();
         _roamablePayload = _roamableFile.LoadOrNull();
         _localPayload = _localFile.LoadOrNull();
+        // the load is the first fingerprint: the first save after construction already
+        // compares its payload against the bytes read here
+        _observedRoamablePayload = _roamableFile.ReadBytesOrNull();
+        _observedLocalPayload = _localFile.ReadBytesOrNull();
         var resolved = Fold();
         WarnWhenViolating(resolved);
         Current = resolved;

@@ -53,6 +53,22 @@ public sealed class TypedJsonFile<T>(AbsolutePath filePath, JsonTypeInfo<T> type
     /// as null (the migration decision store) use this instead of a null-returning factory.</summary>
     public T? LoadOrNull() => TryLoad(out var loaded) ? loaded : null;
 
+    /// <summary>The file's bytes as they lie, or null when the file is missing or cannot be
+    /// read: the fingerprint a store compares the payload of a save against, so a write that
+    /// changes nothing leaves the file alone.</summary>
+    public byte[]? ReadBytesOrNull()
+    {
+        try
+        {
+            return File.ReadAllBytes(FilePath.Value);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException
+                                  or SecurityException or NotSupportedException)
+        {
+            return null;
+        }
+    }
+
     /// <summary>Atomic write: serialize to a temp file in the target directory, then rename
     /// over the target (rename-within-directory is atomic on all supported filesystems).
     /// Missing parent directories are created. On unix, <paramref name="unixFileMode"/> is

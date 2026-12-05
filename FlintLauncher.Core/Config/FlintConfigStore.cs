@@ -30,7 +30,6 @@
 // commit order — they must not wait on another thread's write to this store.
 
 using System.Runtime.ExceptionServices;
-using System.Security;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using FlintLauncher.Core.IO;
@@ -58,8 +57,10 @@ public sealed class FlintConfigStore : IOptionsFactory<FlintConfigFile>, IOption
     private FlintConfigFile? _roamablePayload;
     private FlintConfigFile? _localPayload;
 
-    // per file: the last bytes known to be on disk — a save's own watcher echo and a
-    // corrupt file's evidence copy are suppressed at their file's fingerprint
+    // per file: the last bytes known to be on disk — set by the load of the constructor
+    // and by every later read. A save compares its payload against it (the first write
+    // after construction included), and a save's own watcher echo and a corrupt file's
+    // evidence copy are suppressed at it
     private byte[]? _observedRoamablePayload;
     private byte[]? _observedLocalPayload;
 
@@ -79,6 +80,10 @@ public sealed class FlintConfigStore : IOptionsFactory<FlintConfigFile>, IOption
         _logger = logger;
         _roamablePayload = _roamableFile.LoadOrNull();
         _localPayload = _localFile.LoadOrNull();
+        // the load is the first fingerprint: the first save after construction already
+        // compares its payload against the bytes read here
+        _observedRoamablePayload = _roamableFile.ReadBytesOrNull();
+        _observedLocalPayload = _localFile.ReadBytesOrNull();
         var resolved = Fold();
         WarnWhenViolating(resolved);
         Current = resolved;
@@ -402,13 +407,7 @@ public sealed class FlintConfigStore : IOptionsFactory<FlintConfigFile>, IOption
     private bool AdoptIfChanged(TypedJsonFile<FlintConfigFile> file, ref byte[]? observed,
         ref FlintConfigFile? payload)
     {
-        byte[] bytes;
-        try
-        {
-            bytes = File.ReadAllBytes(file.FilePath.Value);
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException
-                                      or SecurityException or NotSupportedException)
+        if (file.ReadBytesOrNull() is not { } bytes)
         {
             return false;
         }
