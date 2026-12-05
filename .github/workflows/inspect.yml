@@ -46,6 +46,19 @@ jobs:
       - name: Restore
         run: dotnet restore FlintLauncher.slnx
 
+      # InspectCode keeps the outcome of its per-file analysis in one directory of its own
+      # (v263 is the 2026.3 tool line; the name goes with the tool version pinned below).
+      # A run that finds the directory of an earlier run analyses only the files that
+      # changed since and reports the same findings; the step keeps the directory again
+      # when the job ends. The key carries the commit, the restore prefix takes the newest
+      # entry of the tool line.
+      - name: Restore the InspectCode caches
+        uses: actions/cache@v6
+        with:
+          path: ~/.local/share/JetBrains/Transient/InspectCode/v263
+          key: inspectcode-${{ runner.os }}-v263-${{ github.sha }}
+          restore-keys: inspectcode-${{ runner.os }}-v263-
+
       # Pinned: the rule set changes between releases and would flip the gate.
       # 2026.3.0 is the first toolchain that parses the C# 15 union declarations.
       # Warnings and errors only: code scanning turns every result into an alert.
