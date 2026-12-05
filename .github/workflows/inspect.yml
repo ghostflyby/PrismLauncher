@@ -51,8 +51,11 @@ jobs:
       # Warnings and errors only: code scanning turns every result into an alert.
       # Release, matching the CI matrix: analyze exactly what the build/test
       # gate compiles, not a second configuration nobody ships.
+      # INFO prints the stage markers (Analyzing files, Running inspections) and one
+      # line per file: the runner's line timestamps turn the log into the duration of
+      # each stage, where WARN leaves the step's log empty.
       - name: Run InspectCode
-        run: dotnet tool exec --yes JetBrains.ReSharper.GlobalTools@2026.3.0 -- inspectcode FlintLauncher.slnx --properties:Configuration=Release --output=inspect.sarif --format=Sarif --severity=WARNING --swea --verbosity=WARN
+        run: dotnet tool exec --yes JetBrains.ReSharper.GlobalTools@2026.3.0 -- inspectcode FlintLauncher.slnx --properties:Configuration=Release --output=inspect.sarif --format=Sarif --severity=WARNING --swea --verbosity=INFO
 
       # InspectCode exits 0 regardless of findings; only error level fails.
       - name: Enforce the failure gate
