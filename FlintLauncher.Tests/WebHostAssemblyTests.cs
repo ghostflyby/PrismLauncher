@@ -49,11 +49,7 @@ public class WebHostAssemblyTests
         }
         finally
         {
-            try
-            {
-                Directory.Delete(home, recursive: true);
-            }
-            catch (DirectoryNotFoundException) { }
+            DeleteHome(home);
         }
     }
 
@@ -90,11 +86,7 @@ public class WebHostAssemblyTests
         }
         finally
         {
-            try
-            {
-                Directory.Delete(home, recursive: true);
-            }
-            catch (DirectoryNotFoundException) { }
+            DeleteHome(home);
         }
     }
 
@@ -143,11 +135,7 @@ public class WebHostAssemblyTests
         }
         finally
         {
-            try
-            {
-                Directory.Delete(home, recursive: true);
-            }
-            catch (DirectoryNotFoundException) { }
+            DeleteHome(home);
         }
     }
 
@@ -196,11 +184,30 @@ public class WebHostAssemblyTests
         }
         finally
         {
+            DeleteHome(home);
+        }
+    }
+
+    // the cleanup retries: on Windows a file that an atomic save just renamed can refuse
+    // a delete for a moment through a handle of another process — by then this process
+    // holds none, the hosts and their watchers being disposed
+    private static void DeleteHome(string home)
+    {
+        for (var attempt = 0; ; attempt++)
+        {
             try
             {
                 Directory.Delete(home, recursive: true);
+                return;
             }
-            catch (DirectoryNotFoundException) { }
+            catch (DirectoryNotFoundException)
+            {
+                return;
+            }
+            catch (Exception e) when ((e is IOException or UnauthorizedAccessException) && attempt < 200)
+            {
+                Thread.Sleep(50);
+            }
         }
     }
 }
