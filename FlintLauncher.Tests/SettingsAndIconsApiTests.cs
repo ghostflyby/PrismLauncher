@@ -13,6 +13,7 @@ using FlintLauncher.Core.Validation;
 using FlintLauncher.Web.Models;
 using FlintLauncher.Web.Services;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Xunit;
 
 namespace FlintLauncher.Tests;
@@ -75,6 +76,30 @@ public class SettingsAndIconsApiRuleWireTests
         });
         Assert.Equal(HttpStatusCode.BadRequest, unknownSetting.StatusCode);
         Assert.Equal("unknown_setting", JsonDocument.Parse(await unknownSetting.Content.ReadAsStringAsync())
+            .RootElement.GetProperty("error").GetProperty("code").GetString());
+    }
+
+    [Fact]
+    public async Task AutomaticJava_Is_Retired_From_The_Java_Group()
+    {
+        await using var host = await FlintApiHost.StartAsync();
+
+        // the instance-level flag serves from the instance settings endpoints; the
+        // launcher view carries only the global switches (docs/reform/LAYERING.md
+        // section 3)
+        var groups = JsonDocument.Parse(await (await host.GetAsync("/api/v1/settings")).Content
+            .ReadAsStringAsync()).RootElement.GetProperty("groups");
+        Assert.False(groups.GetProperty("java").TryGetProperty("AutomaticJava", out _));
+        Assert.True(groups.GetProperty("java").TryGetProperty("AutomaticJavaSwitch", out _));
+
+        // and a PUT naming it refuses the whole group as unknown
+        var put = await host.PutAsync("/api/v1/settings", new
+        {
+            group = "java",
+            values = new Dictionary<string, object> { ["AutomaticJava"] = false },
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, put.StatusCode);
+        Assert.Equal("unknown_setting", JsonDocument.Parse(await put.Content.ReadAsStringAsync())
             .RootElement.GetProperty("error").GetProperty("code").GetString());
     }
 
@@ -281,5 +306,67 @@ public class JsonShapedSettingsApiTests
         var errors = error.GetProperty("errors");
         Assert.True(errors.TryGetProperty(member, out _), $"'{member}' is missing from the failures: {errors.GetRawText()}");
         return errors.Clone();
+    }
+}
+
+/// <summary>The split launcher config on the wire: a group PUT whose members straddle the
+/// two files commits once and lands in both; the GET view resolves across them.</summary>
+[Collection("LauncherJars")]
+public class SettingsPlacementApiTests
+{
+    [Fact]
+    public async Task A_Group_Put_Spanning_Both_Placements_Lands_In_Both_Files_As_One_Commit()
+    {
+        await using var host = await FlintApiHost.StartAsync();
+        var store = host.Services.GetRequiredService<FlintConfigStore>();
+        var commits = 0;
+        using var subscription = store.Monitor.OnChange(_ => commits++);
+
+        var put = await host.PutAsync("/api/v1/settings", new
+        {
+            group = "minecraft",
+            values = new Dictionary<string, object>
+            {
+                // non-roaming (memory/commands/env) and roamable (window/game time/fixes)
+                ["MinMemAlloc"] = 1024,
+                ["MaxMemAlloc"] = 2048,
+                ["PreLaunchCommand"] = "echo go",
+                ["Env"] = new Dictionary<string, string> { ["FLINT_TEST"] = "1" },
+                ["LaunchMaximized"] = true,
+                ["ShowGameTime"] = false,
+                ["OnlineFixes"] = true,
+            },
+        });
+        Assert.Equal(HttpStatusCode.NoContent, put.StatusCode);
+        Assert.Equal(1, commits);
+
+        // each file carries exactly its placement set (parsed shape, not byte offsets)
+        var roamable = JsonDocument.Parse(
+            await File.ReadAllTextAsync(Path.Combine(host.HomeDir, "config", "flint.json"))).RootElement;
+        var local = JsonDocument.Parse(
+            await File.ReadAllTextAsync(Path.Combine(host.HomeDir, "data", ".local", "flint.json"))).RootElement;
+        Assert.Equal(1024, local.GetProperty("memory").GetProperty("minMemAlloc").GetInt32());
+        Assert.Equal(2048, local.GetProperty("memory").GetProperty("maxMemAlloc").GetInt32());
+        Assert.Equal("echo go", local.GetProperty("commands").GetProperty("preLaunchCommand").GetString());
+        Assert.Equal("1", local.GetProperty("minecraftMisc").GetProperty("env").GetProperty("FLINT_TEST").GetString());
+        // the other placement's domain serializes empty (WhenWritingNull drops its null
+        // members) — parsed shape, not byte offsets
+        Assert.False(local.GetProperty("window").EnumerateObject().Any());
+        Assert.True(roamable.GetProperty("window").GetProperty("launchMaximized").GetBoolean());
+        Assert.False(roamable.GetProperty("gameTime").GetProperty("showGameTime").GetBoolean());
+        Assert.True(roamable.GetProperty("minecraftMisc").GetProperty("onlineFixes").GetBoolean());
+        Assert.False(roamable.GetProperty("memory").EnumerateObject().Any());
+
+        // the GET view resolves across the two files
+        var groups = JsonDocument.Parse(await (await host.GetAsync("/api/v1/settings")).Content
+            .ReadAsStringAsync()).RootElement.GetProperty("groups");
+        var minecraft = groups.GetProperty("minecraft");
+        Assert.Equal(1024, minecraft.GetProperty("MinMemAlloc").GetInt32());
+        Assert.Equal(2048, minecraft.GetProperty("MaxMemAlloc").GetInt32());
+        Assert.Equal("echo go", minecraft.GetProperty("PreLaunchCommand").GetString());
+        Assert.Equal("1", minecraft.GetProperty("Env").GetProperty("FLINT_TEST").GetString());
+        Assert.True(minecraft.GetProperty("LaunchMaximized").GetBoolean());
+        Assert.False(minecraft.GetProperty("ShowGameTime").GetBoolean());
+        Assert.True(minecraft.GetProperty("OnlineFixes").GetBoolean());
     }
 }

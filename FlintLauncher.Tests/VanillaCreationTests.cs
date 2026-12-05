@@ -79,6 +79,16 @@ public class VanillaCreationTests : IDisposable
         Assert.Contains("uuid", json);
         Assert.False(File.Exists(Path.Combine(dir, "instance.cfg")));
 
+        // the descriptor write that created the file stamped it at the current format
+        // version, and creation landed no settings file (docs/reform/LAYERING.md section 8:
+        // a fresh instance has no settings.json until its first write)
+        using (var doc = JsonDocument.Parse(json))
+        {
+            Assert.Equal(1, doc.RootElement.GetProperty("formatVersion").GetInt32());
+        }
+        Assert.False(File.Exists(Path.Combine(dir, "settings.json")));
+        Assert.False(File.Exists(Path.Combine(dir, ".local", "settings.json")));
+
         // mmc-pack.json: the initial net.minecraft component
         using (var doc = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(dir, "mmc-pack.json"))))
         {

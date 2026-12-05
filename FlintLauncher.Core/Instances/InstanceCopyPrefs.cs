@@ -41,7 +41,7 @@ public sealed class InstanceCopyPrefs
 
     /// <summary>
     /// Port of getSelectedFiltersAsRegex(additionalFilters): a single regex string of the
-    /// selected folders/files to filter out, e.g. ".minecraft/saves|.minecraft/server.dat".
+    /// selected folders/files to filter out, e.g. "minecraft/saves|minecraft/server.dat".
     /// </summary>
     public string GetSelectedFiltersAsRegex(IReadOnlyList<string> additionalFilters)
     {
@@ -94,7 +94,7 @@ public sealed class InstanceCopyPrefs
         {
             const string mcRoot = "[.]?minecraft/";
             // Ensure the first filter starts with the root, then join the others with an OR
-            // regex before the root (ex: ".minecraft/saves|.minecraft/mods"):
+            // regex before the root (ex: "minecraft/saves|minecraft/mods"):
             return mcRoot + string.Join("|" + mcRoot, filters);
         }
 

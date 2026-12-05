@@ -11,7 +11,6 @@ using FlintLauncher.Core.IO;
 using FlintLauncher.Core.Migration;
 using FlintLauncher.Core.Net;
 using FlintLauncher.Core.Secrets;
-using FlintLauncher.Web;
 using TruePath;
 using TruePath.SystemIo;
 using Xunit;
@@ -32,7 +31,7 @@ public class FileSecretStoreTests : IDisposable
     }
 
     private FileSecretStore Store() =>
-        new(new AbsolutePath(Path.Combine(_dir, "secrets.json")), FlintJsonContext.Default.SecretsFile);
+        new(new AbsolutePath(Path.Combine(_dir, "secrets.json")));
 
     private static ISecretStore AsInterface(FileSecretStore store) => store;
 
@@ -102,7 +101,7 @@ public class MigrationEngineTests : IDisposable
     }
 
     private MigrationDecisionStore Decisions() =>
-        new(_dir / "state" / "migration", FlintJsonContext.Default.MigrationDecisionRecord);
+        new(_dir / "state" / "migration");
 
     [Fact]
     public void Default_Engine_Carries_Both_G2_Profiles()
@@ -272,8 +271,7 @@ public class MigrationEngineTests : IDisposable
             root.CreateDirectory();
         }
 
-        var decisions = new MigrationDecisionStore(state / "migration",
-            FlintJsonContext.Default.MigrationDecisionRecord);
+        var decisions = new MigrationDecisionStore(state / "migration");
 
         // the old flat layout: config file, a ledger WITH a real entry, meta content, store
         // content, the old in-data cache area, and the Prism bare ledger (dead stock)
@@ -368,8 +366,7 @@ public class MigrationEngineTests : IDisposable
 
         var paths = FlintPaths.FromHomeDir(home);
         Assert.Equal(home, paths.HomeRoot);
-        var decisions = new MigrationDecisionStore(paths.StateRoot / "migration",
-            FlintJsonContext.Default.MigrationDecisionRecord);
+        var decisions = new MigrationDecisionStore(paths.StateRoot / "migration");
 
         var result = FlintLegacyMigration.ExecuteIfNeeded(paths, decisions);
 
@@ -429,8 +426,7 @@ public class MigrationEngineTests : IDisposable
             root.CreateDirectory();
         }
 
-        var decisions = new MigrationDecisionStore(paths.StateRoot / "migration",
-            FlintJsonContext.Default.MigrationDecisionRecord);
+        var decisions = new MigrationDecisionStore(paths.StateRoot / "migration");
         (data / "assets" / "indexes").CreateDirectory();
         await (data / "assets" / "indexes" / "5.json").WriteAllTextAsync("{}");
 
@@ -522,8 +518,7 @@ public class MigrationEngineTests : IDisposable
         }
 
         store.WriteAllText("a file blocks the store assets root");
-        var decisions = new MigrationDecisionStore(paths.StateRoot / "migration",
-            FlintJsonContext.Default.MigrationDecisionRecord);
+        var decisions = new MigrationDecisionStore(paths.StateRoot / "migration");
 
         // a transfer that cannot succeed: the assets mount wants <store>/assets but the
         // store path is a file — both the whole-rename and the per-file walk fail, which
@@ -660,7 +655,7 @@ public class MigrationEngineTests : IDisposable
         // a FILE occupies the migration records path, so the seal write throws
         var blocker = paths.StateRoot / "migration";
         await blocker.WriteAllTextAsync("a file blocks the migration records directory");
-        var decisions = new MigrationDecisionStore(blocker, FlintJsonContext.Default.MigrationDecisionRecord);
+        var decisions = new MigrationDecisionStore(blocker);
         (data / "assets" / "indexes").CreateDirectory();
         await (data / "assets" / "indexes" / "5.json").WriteAllTextAsync("{}");
 
@@ -700,8 +695,7 @@ public class MigrationEngineTests : IDisposable
         // never moved (the process died before OnImportFinished ran)
         (paths.DataRoot / "assets" / "indexes").CreateDirectory();
         (paths.DataRoot / "assets" / "indexes" / "17.json").WriteAllText("{}");
-        var decisions = new MigrationDecisionStore(paths.StateRoot / "migration",
-            FlintJsonContext.Default.MigrationDecisionRecord);
+        var decisions = new MigrationDecisionStore(paths.StateRoot / "migration");
 
         var result = FlintLegacyMigration.ExecuteIfNeeded(paths, decisions);
 
@@ -744,8 +738,7 @@ public class MigrationEngineTests : IDisposable
         // the data-root half that must complete regardless: import-landed shared content
         (paths.DataRoot / "assets" / "indexes").CreateDirectory();
         (paths.DataRoot / "assets" / "indexes" / "17.json").WriteAllText("{}");
-        var decisions = new MigrationDecisionStore(paths.StateRoot / "migration",
-            FlintJsonContext.Default.MigrationDecisionRecord);
+        var decisions = new MigrationDecisionStore(paths.StateRoot / "migration");
 
         var result = FlintLegacyMigration.ExecuteIfNeeded(paths, decisions);
 

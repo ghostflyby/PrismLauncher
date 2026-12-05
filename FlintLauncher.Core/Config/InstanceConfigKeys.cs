@@ -1,13 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // SPDX-FileCopyrightText: 2026 FlintLauncher Contributors
 //
-// The instance-side key registry (the instance.json counterpart of
+// The instance-side key registry (the instance.json/settings.json counterpart of
 // FlintConfigKeys): every instance settings key maps to its record member exactly once.
 //
-// Resolution shape: Get(user, instance) resolves a key as instance-layer member ?? user-layer
-// (flint.json) member — the fold — for the layered keys, or reads the instance layer alone
-// for the instance-only keys (their defaults stay in the BaseInstance/MinecraftInstance
-// Setting registrations, which Setting.Get falls back to when this getter yields null).
+// Resolution shape: Get(user, settings, descriptor) resolves a key as instance-layer
+// member ?? user-layer (flint.json) member — the fold — for the layered keys, or reads
+// the instance layer alone for the instance-only keys (their defaults stay in the
+// BaseInstance/MinecraftInstance Setting registrations, which Setting.Get falls back to
+// when this getter yields null). The instance layer is the merged settings view plus the
+// descriptor record: the key's placement names the payload its members live in.
+//
+// Placement (docs/reform/LAYERING.md section 3): descriptor keys land in instance.json,
+// Roamable keys in settings.json, Local keys in .local/settings.json, and the passthrough
+// pair in no instance file at all. The override family is the unit of placement — every
+// member a gate covers sits in ONE file, and the gate keys carry their family's placement
+// (the file the family's clear touches; the gates themselves are stored in no file).
 //
 // The Override* gate booleans DEGENERATE: reading one yields "any member of its family
 // is non-null at the instance layer"; writing false CLEARS the family (reset to inherit) and
@@ -16,7 +24,7 @@
 // drop gate=false values into inheritance.
 //
 // The runtime time trio (lastLaunchTime/lastTimePlayed/totalTimePlayed) is NOT here — it
-// lives in instance-state.json and is routed by the settings adapter directly.
+// lives in playtime.json and is routed by the settings adapter directly.
 //
 // The passthrough pair (ConsoleMaxLines/ConsoleOverflowStop) is deliberately global-only:
 // reads come from the user layer, instance-side writes are dropped (non-layered).
@@ -28,19 +36,46 @@ using FlintLauncher.Core.Settings;
 namespace FlintLauncher.Core.Config;
 
 /// <summary>
+///     Which instance file a key persists to (docs/reform/LAYERING.md sections 1 and 3):
+///     a placement of the key, not of its record domain — the settings record reuses the
+///     descriptor record's launch-family domains, and two keys of one domain can land in
+///     different files.
+/// </summary>
+public enum InstancePlacement
+{
+    /// <summary>The instance.json descriptor — the data members (identity, type, managed
+    /// pack, linked instances, export metadata).</summary>
+    Descriptor,
+
+    /// <summary>settings.json beside the descriptor — usable on another machine.</summary>
+    Roamable,
+
+    /// <summary>.local/settings.json — bound to this machine.</summary>
+    Local,
+
+    /// <summary>No instance file: the read resolves through the user layer alone and an
+    /// instance-side write is dropped (the console buffer pair).</summary>
+    Passthrough,
+}
+
+/// <summary>
 ///     One instance settings key: the gate family it belongs to — a derived gate lists
 ///     its own family (the OverrideLaunchCmd synonym lists OverrideCommands); the INI spellings
 ///     that set each family live in <see cref="InstanceConfigKeys.GateIniSpellings" /> (null = instance-only or
-///     global-only). Plus the resolved getter over (user, instance), the instance-layer set
-///     probe, and the typed setter applied immutably over the instance payload (null value =
-///     reset to inherit; gate keys: false/null = clear the family, true = no-op).
+///     global-only). Plus the placement the key persists at, the resolved getter over
+///     (user, instance settings, instance descriptor), the instance-layer set probe, and the
+///     typed setters applied immutably over the payload of the key's placement — exactly one
+///     of the two is non-null (Passthrough has neither) (null value = reset to inherit;
+///     gate keys: false/null = clear the family, true = no-op).
 /// </summary>
 public sealed record InstanceKeyEntry(
     string Key,
     string? GateKey,
-    Func<FlintConfigFile, InstanceConfigFile, object?> Get,
-    Func<InstanceConfigFile, bool> IsSet,
-    Func<InstanceConfigFile, object?, InstanceConfigFile> Apply)
+    InstancePlacement Placement,
+    Func<FlintConfigFile, InstanceSettingsFile, InstanceDescriptorFile, object?> Get,
+    Func<InstanceSettingsFile, InstanceDescriptorFile, bool> IsSet,
+    Func<InstanceSettingsFile, object?, InstanceSettingsFile>? ApplySettings,
+    Func<InstanceDescriptorFile, object?, InstanceDescriptorFile>? ApplyDescriptor)
 {
     /// <summary>
     ///     The JSON shape a JSON-shaped key takes — an environment map, a list stored through
@@ -53,7 +88,15 @@ public sealed record InstanceKeyEntry(
     ///     an int, long, bool or string member answers its own type. The kind a setting declares
     ///     when it carries neither a value nor a default.
     /// </summary>
-    public object? StoredKind => Get(FlintConfigFile.Default(), Apply(InstanceConfigFile.Default(), 0L));
+    public object? StoredKind
+    {
+        get
+        {
+            var settings = ApplySettings?.Invoke(InstanceSettingsFile.Default(), 0L) ?? InstanceSettingsFile.Default();
+            var descriptor = ApplyDescriptor?.Invoke(InstanceDescriptorFile.Default(), 0L) ?? InstanceDescriptorFile.Default();
+            return Get(FlintConfigFile.Default(), settings, descriptor);
+        }
+    }
 }
 
 public static class InstanceConfigKeys
@@ -99,10 +142,33 @@ public static class InstanceConfigKeys
 
     // ------------------------------------------------------------------ construction helpers
 
-    private static InstanceKeyEntry E(string key, string? gate,
-        Func<FlintConfigFile, InstanceConfigFile, object?> get,
-        Func<InstanceConfigFile, bool> isSet,
-        Func<InstanceConfigFile, object?, InstanceConfigFile> apply) => new(key, gate, get, isSet, apply);
+    /// <summary>
+    ///     A settings key (the override families and the instance-only config keys): the
+    ///     apply closure lands in the settings files, the descriptor probe never fires.
+    /// </summary>
+    private static InstanceKeyEntry S(string key, InstancePlacement placement, string? gate,
+        Func<FlintConfigFile, InstanceSettingsFile, InstanceDescriptorFile, object?> get,
+        Func<InstanceSettingsFile, bool> isSet,
+        Func<InstanceSettingsFile, object?, InstanceSettingsFile> apply) =>
+        new(key, gate, placement, get, (settings, _) => isSet(settings), apply, null);
+
+    /// <summary>
+    ///     A descriptor key (identity, type, managed pack, export): the apply closure lands
+    ///     in instance.json, the settings probe never fires.
+    /// </summary>
+    private static InstanceKeyEntry D(string key,
+        Func<FlintConfigFile, InstanceSettingsFile, InstanceDescriptorFile, object?> get,
+        Func<InstanceDescriptorFile, bool> isSet,
+        Func<InstanceDescriptorFile, object?, InstanceDescriptorFile> apply) =>
+        new(key, null, InstancePlacement.Descriptor, get, (_, descriptor) => isSet(descriptor), null, apply);
+
+    /// <summary>
+    ///     A passthrough key: the read resolves through the user layer, neither payload
+    ///     takes a write.
+    /// </summary>
+    private static InstanceKeyEntry P(string key,
+        Func<FlintConfigFile, InstanceSettingsFile, InstanceDescriptorFile, object?> get) =>
+        new(key, null, InstancePlacement.Passthrough, get, (_, _) => false, null, null);
 
     /// <summary>
     ///     null-preserving coercions: a null write RESETS the member to "not set"
@@ -148,135 +214,136 @@ public static class InstanceConfigKeys
     }
 
     // ------------------------------------------------------------- gate getters / clears
+    // The gates read the MERGED instance settings view (the settings store's Current) —
+    // every family sits whole in one of the store's two files, so the merged view is the
+    // one place a family's members can be seen together.
 
-    private static bool GateJavaLocation(InstanceConfigFile i) =>
-        Any(i.Launch.Java.JavaPath, i.Launch.Java.IgnoreJavaCompatibility);
+    private static bool GateJavaLocation(InstanceSettingsFile s) =>
+        Any(s.Launch.Java.JavaPath, s.Launch.Java.IgnoreJavaCompatibility);
 
-    private static bool GateJavaArgs(InstanceConfigFile i) => i.Launch.Java.JvmArgs is not null;
+    private static bool GateJavaArgs(InstanceSettingsFile s) => s.Launch.Java.JvmArgs is not null;
 
-    private static bool GateMemory(InstanceConfigFile i) => Any(
-        i.Launch.Memory.MinMemAlloc, i.Launch.Memory.MaxMemAlloc,
-        i.Launch.Memory.LowMemWarning);
+    private static bool GateMemory(InstanceSettingsFile s) => Any(
+        s.Launch.Memory.MinMemAlloc, s.Launch.Memory.MaxMemAlloc,
+        s.Launch.Memory.LowMemWarning);
 
-    private static bool GateWindow(InstanceConfigFile i) => Any(
-        i.Launch.Window.LaunchMaximized, i.Launch.Window.MinecraftWinWidth,
-        i.Launch.Window.MinecraftWinHeight);
+    private static bool GateWindow(InstanceSettingsFile s) => Any(
+        s.Launch.Window.LaunchMaximized, s.Launch.Window.MinecraftWinWidth,
+        s.Launch.Window.MinecraftWinHeight);
 
-    private static bool GateCommands(InstanceConfigFile i) => Any(
-        i.Launch.Commands.PreLoadCommand, i.Launch.Commands.PreLaunchCommand,
-        i.Launch.Commands.WrapperCommand, i.Launch.Commands.PostExitCommand);
+    private static bool GateCommands(InstanceSettingsFile s) => Any(
+        s.Launch.Commands.PreLoadCommand, s.Launch.Commands.PreLaunchCommand,
+        s.Launch.Commands.WrapperCommand, s.Launch.Commands.PostExitCommand);
 
-    private static bool GateEnv(InstanceConfigFile i) => i.Launch.Env is not null;
+    private static bool GateEnv(InstanceSettingsFile s) => s.Launch.Env is not null;
 
-    private static bool GatePerformance(InstanceConfigFile i) => Any(
-        i.Launch.Performance.EnableFeralGamemode, i.Launch.Performance.EnableMangoHud,
-        i.Launch.Performance.UseDiscreteGpu, i.Launch.Performance.UseZink);
+    private static bool GatePerformance(InstanceSettingsFile s) => Any(
+        s.Launch.Performance.EnableFeralGamemode, s.Launch.Performance.EnableMangoHud,
+        s.Launch.Performance.UseDiscreteGpu, s.Launch.Performance.UseZink);
 
-    private static bool GateNativeLib(InstanceConfigFile i) => Any(
-        i.Launch.NativeLib.UseNativeOpenAl, i.Launch.NativeLib.CustomOpenAlPath,
-        i.Launch.NativeLib.UseNativeGlfw, i.Launch.NativeLib.CustomGlfwPath,
-        i.Launch.NativeLib.UseNativeSdl, i.Launch.NativeLib.CustomSdlPath);
+    private static bool GateNativeLib(InstanceSettingsFile s) => Any(
+        s.Launch.NativeLib.UseNativeOpenAl, s.Launch.NativeLib.CustomOpenAlPath,
+        s.Launch.NativeLib.UseNativeGlfw, s.Launch.NativeLib.CustomGlfwPath,
+        s.Launch.NativeLib.UseNativeSdl, s.Launch.NativeLib.CustomSdlPath);
 
-    private static bool GateConsole(InstanceConfigFile i) => Any(
-        i.Misc.Console.ShowConsole, i.Misc.Console.AutoCloseConsole,
-        i.Misc.Console.ShowConsoleOnError, i.Misc.Console.LogPrePostOutput);
+    private static bool GateConsole(InstanceSettingsFile s) => Any(
+        s.Console.ShowConsole, s.Console.AutoCloseConsole,
+        s.Console.ShowConsoleOnError, s.Console.LogPrePostOutput);
 
-    private static bool GateGameTime(InstanceConfigFile i) => Any(
-        i.Misc.GameTime.ShowGameTime, i.Misc.GameTime.RecordGameTime);
+    private static bool GateGameTime(InstanceSettingsFile s) => Any(
+        s.GameTime.ShowGameTime, s.GameTime.RecordGameTime);
 
-    private static bool GateMiscellaneous(InstanceConfigFile i) => Any(
-        i.Misc.CloseAfterLaunch, i.Misc.QuitAfterGameStop);
+    private static bool GateMiscellaneous(InstanceSettingsFile s) => Any(
+        s.CloseAfterLaunch, s.QuitAfterGameStop);
 
-    private static bool GateLegacySettings(InstanceConfigFile i) => i.Misc.OnlineFixes is not null;
+    private static bool GateLegacySettings(InstanceSettingsFile s) => s.OnlineFixes is not null;
 
-    private static bool GateModDownloadLoaders(InstanceConfigFile i) => i.Misc.ModDownloadLoaders is not null;
+    private static bool GateModDownloadLoaders(InstanceSettingsFile s) => s.ModDownloadLoaders is not null;
 
     /// <summary>
     ///     The gate write: false/null clears the family (the members fall back to
     ///     inheritance); true is a no-op (the family is derived from its members).
     /// </summary>
-    private static InstanceConfigFile GateWrite(InstanceConfigFile i, object? value,
-        Func<InstanceConfigFile, InstanceConfigFile> clear) =>
-        Variant.AsBool(value) ? i : clear(i);
+    private static InstanceSettingsFile GateWrite(InstanceSettingsFile s, object? value,
+        Func<InstanceSettingsFile, InstanceSettingsFile> clear) =>
+        Variant.AsBool(value) ? s : clear(s);
 
     // ---- explicit family clears (with-expressions only — no reflection, AOT)
 
-    private static InstanceConfigFile ClearJavaLocation(InstanceConfigFile i) => i with
+    private static InstanceSettingsFile ClearJavaLocation(InstanceSettingsFile s) => s with
     {
-        Launch = i.Launch with
+        Launch = s.Launch with
         {
-            Java = i.Launch.Java with { JavaPath = null, IgnoreJavaCompatibility = null },
+            Java = s.Launch.Java with { JavaPath = null, IgnoreJavaCompatibility = null },
         },
     };
 
-    private static InstanceConfigFile ClearJavaArgs(InstanceConfigFile i) => i with
+    private static InstanceSettingsFile ClearJavaArgs(InstanceSettingsFile s) => s with
     {
-        Launch = i.Launch with
+        Launch = s.Launch with
         {
-            Java = i.Launch.Java with { JvmArgs = null },
+            Java = s.Launch.Java with { JvmArgs = null },
         },
     };
 
-    private static InstanceConfigFile ClearMemory(InstanceConfigFile i) => i with
+    private static InstanceSettingsFile ClearMemory(InstanceSettingsFile s) => s with
     {
-        Launch = i.Launch with { Memory = new InstanceMemoryConfig() },
+        Launch = s.Launch with { Memory = new InstanceMemoryConfig() },
     };
 
-    private static InstanceConfigFile ClearWindow(InstanceConfigFile i) => i with
+    private static InstanceSettingsFile ClearWindow(InstanceSettingsFile s) => s with
     {
-        Launch = i.Launch with { Window = new InstanceWindowConfig() },
+        Launch = s.Launch with { Window = new InstanceWindowConfig() },
     };
 
-    private static InstanceConfigFile ClearCommands(InstanceConfigFile i) => i with
+    private static InstanceSettingsFile ClearCommands(InstanceSettingsFile s) => s with
     {
-        Launch = i.Launch with { Commands = new InstanceCommandsConfig() },
+        Launch = s.Launch with { Commands = new InstanceCommandsConfig() },
     };
 
-    private static InstanceConfigFile ClearEnv(InstanceConfigFile i) => i with
+    private static InstanceSettingsFile ClearEnv(InstanceSettingsFile s) => s with
     {
-        Launch = i.Launch with { Env = null },
+        Launch = s.Launch with { Env = null },
     };
 
-    private static InstanceConfigFile ClearPerformance(InstanceConfigFile i) => i with
+    private static InstanceSettingsFile ClearPerformance(InstanceSettingsFile s) => s with
     {
-        Launch = i.Launch with { Performance = new InstancePerformanceConfig() },
+        Launch = s.Launch with { Performance = new InstancePerformanceConfig() },
     };
 
-    private static InstanceConfigFile ClearNativeLib(InstanceConfigFile i) => i with
+    private static InstanceSettingsFile ClearNativeLib(InstanceSettingsFile s) => s with
     {
-        Launch = i.Launch with { NativeLib = new InstanceNativeLibConfig() },
+        Launch = s.Launch with { NativeLib = new InstanceNativeLibConfig() },
     };
 
-    private static InstanceConfigFile ClearConsole(InstanceConfigFile i) => i with
+    private static InstanceSettingsFile ClearConsole(InstanceSettingsFile s) => s with
     {
         // the domain is materialized — "clear" resets its scalars to null (inherit)
-        Misc = i.Misc with
+        Console = new InstanceConsoleConfig
         {
-            Console = new InstanceConsoleConfig { ShowConsole = null, AutoCloseConsole = null, ShowConsoleOnError = null, LogPrePostOutput = null },
+            ShowConsole = null, AutoCloseConsole = null, ShowConsoleOnError = null, LogPrePostOutput = null,
         },
     };
 
-    private static InstanceConfigFile ClearGameTime(InstanceConfigFile i) => i with
+    private static InstanceSettingsFile ClearGameTime(InstanceSettingsFile s) => s with
     {
-        Misc = i.Misc with
-        {
-            GameTime = new InstanceGameTimeConfig { ShowGameTime = null, RecordGameTime = null },
-        },
+        GameTime = new InstanceGameTimeConfig { ShowGameTime = null, RecordGameTime = null },
     };
 
-    private static InstanceConfigFile ClearMiscellaneous(InstanceConfigFile i) => i with
+    private static InstanceSettingsFile ClearMiscellaneous(InstanceSettingsFile s) => s with
     {
-        Misc = i.Misc with { CloseAfterLaunch = null, QuitAfterGameStop = null },
+        CloseAfterLaunch = null,
+        QuitAfterGameStop = null,
     };
 
-    private static InstanceConfigFile ClearLegacySettings(InstanceConfigFile i) => i with
+    private static InstanceSettingsFile ClearLegacySettings(InstanceSettingsFile s) => s with
     {
-        Misc = i.Misc with { OnlineFixes = null },
+        OnlineFixes = null,
     };
 
-    private static InstanceConfigFile ClearModDownloadLoaders(InstanceConfigFile i) => i with
+    private static InstanceSettingsFile ClearModDownloadLoaders(InstanceSettingsFile s) => s with
     {
-        Misc = i.Misc with { ModDownloadLoaders = null },
+        ModDownloadLoaders = null,
     };
 
     // ------------------------------------------------------------------------ the registry
@@ -285,560 +352,510 @@ public static class InstanceConfigKeys
     {
         List<InstanceKeyEntry> entries =
         [
-            // ---- identity (instance-only; defaults via the Setting registrations)
-            E("uuid", null,
-                (_, i) => i.Identity.Uuid,
+            // ---- identity (instance data, docs/reform/LAYERING.md section 3: not config;
+            //      defaults via the Setting registrations)
+            D("uuid",
+                (_, _, i) => i.Identity.Uuid,
                 i => i.Identity.Uuid is not null,
                 (i, v) => i with { Identity = i.Identity with { Uuid = StringOf(v) } }),
-            E("name", null,
-                (_, i) => i.Identity.Name,
+            D("name",
+                (_, _, i) => i.Identity.Name,
                 i => i.Identity.Name is not null,
                 (i, v) => i with { Identity = i.Identity with { Name = StringOf(v) } }),
-            E("iconKey", null,
-                (_, i) => i.Identity.IconKey,
+            D("iconKey",
+                (_, _, i) => i.Identity.IconKey,
                 i => i.Identity.IconKey is not null,
                 (i, v) => i with { Identity = i.Identity with { IconKey = StringOf(v) } }),
-            E("notes", null,
-                (_, i) => i.Identity.Notes,
+            D("notes",
+                (_, _, i) => i.Identity.Notes,
                 i => i.Identity.Notes is not null,
                 (i, v) => i with { Identity = i.Identity with { Notes = StringOf(v) } }),
-            E("shortcuts", null,
-                (_, i) => i.Identity.Shortcuts,
+            D("shortcuts",
+                (_, _, i) => i.Identity.Shortcuts,
                 i => i.Identity.Shortcuts is not null,
                 (i, v) => i with { Identity = i.Identity with { Shortcuts = ShortcutListOf(v) } })
                 with { JsonShape = SettingsJsonShape.Shortcuts },
 
-            // ---- java (OverrideJavaLocation: path + compatibility; OverrideJavaArgs: args)
-            E("JavaPath", "OverrideJavaLocation",
-                (u, i) => i.Launch.Java.JavaPath ?? u.Java.JavaPath,
-                i => i.Launch.Java.JavaPath is not null,
-                (i, v) => i with
+            // ---- java location + arguments — machine-bound, .local/settings.json
+            // (OverrideJavaLocation: path + compatibility; OverrideJavaArgs: args)
+            S("JavaPath", InstancePlacement.Local, "OverrideJavaLocation",
+                (u, s, _) => s.Launch.Java.JavaPath ?? u.Java.JavaPath,
+                s => s.Launch.Java.JavaPath is not null,
+                (s, v) => s with
                 {
-                    Launch = i.Launch with
+                    Launch = s.Launch with
                     {
-                        Java = i.Launch.Java with { JavaPath = StringOf(v) },
+                        Java = s.Launch.Java with { JavaPath = StringOf(v) },
                     },
                 }),
-            E("IgnoreJavaCompatibility", "OverrideJavaLocation",
-                (u, i) => i.Launch.Java.IgnoreJavaCompatibility ?? u.Java.IgnoreJavaCompatibility,
-                i => i.Launch.Java.IgnoreJavaCompatibility is not null,
-                (i, v) => i with
+            S("IgnoreJavaCompatibility", InstancePlacement.Local, "OverrideJavaLocation",
+                (u, s, _) => s.Launch.Java.IgnoreJavaCompatibility ?? u.Java.IgnoreJavaCompatibility,
+                s => s.Launch.Java.IgnoreJavaCompatibility is not null,
+                (s, v) => s with
                 {
-                    Launch = i.Launch with
+                    Launch = s.Launch with
                     {
-                        Java = i.Launch.Java with { IgnoreJavaCompatibility = BoolOf(v) },
+                        Java = s.Launch.Java with { IgnoreJavaCompatibility = BoolOf(v) },
                     },
                 }),
-            E("JvmArgs", "OverrideJavaArgs",
-                (u, i) => i.Launch.Java.JvmArgs ?? u.Java.JvmArgs,
-                i => i.Launch.Java.JvmArgs is not null,
-                (i, v) => i with
+            S("JvmArgs", InstancePlacement.Local, "OverrideJavaArgs",
+                (u, s, _) => s.Launch.Java.JvmArgs ?? u.Java.JvmArgs,
+                s => s.Launch.Java.JvmArgs is not null,
+                (s, v) => s with
                 {
-                    Launch = i.Launch with
+                    Launch = s.Launch with
                     {
-                        Java = i.Launch.Java with { JvmArgs = StringOf(v) },
+                        Java = s.Launch.Java with { JvmArgs = StringOf(v) },
                     },
                 }),
-            E("AutomaticJava", null,
-                (_, i) => i.Launch.Java.AutomaticJava,
-                i => i.Launch.Java.AutomaticJava is not null,
-                (i, v) => i with
+            // the automation flag is a preference (no machine binding): settings.json
+            S("AutomaticJava", InstancePlacement.Roamable, null,
+                (_, s, _) => s.Launch.Java.AutomaticJava,
+                s => s.Launch.Java.AutomaticJava is not null,
+                (s, v) => s with
                 {
-                    Launch = i.Launch with
+                    Launch = s.Launch with
                     {
-                        Java = i.Launch.Java with { AutomaticJava = BoolOf(v) },
+                        Java = s.Launch.Java with { AutomaticJava = BoolOf(v) },
                     },
                 }),
 
-            // ---- memory (OverrideMemory)
-            E("MinMemAlloc", "OverrideMemory",
-                (u, i) => i.Launch.Memory.MinMemAlloc ?? u.Memory.MinMemAlloc,
-                i => i.Launch.Memory.MinMemAlloc is not null,
-                (i, v) => i with
+            // ---- memory (OverrideMemory) — bound by the physical RAM, .local/settings.json
+            S("MinMemAlloc", InstancePlacement.Local, "OverrideMemory",
+                (u, s, _) => s.Launch.Memory.MinMemAlloc ?? u.Memory.MinMemAlloc,
+                s => s.Launch.Memory.MinMemAlloc is not null,
+                (s, v) => s with
                 {
-                    Launch = i.Launch with
+                    Launch = s.Launch with
                     {
-                        Memory = i.Launch.Memory with { MinMemAlloc = IntOf(v) },
+                        Memory = s.Launch.Memory with { MinMemAlloc = IntOf(v) },
                     },
                 }),
-            E("MaxMemAlloc", "OverrideMemory",
-                (u, i) => i.Launch.Memory.MaxMemAlloc ?? u.Memory.MaxMemAlloc,
-                i => i.Launch.Memory.MaxMemAlloc is not null,
-                (i, v) => i with
+            S("MaxMemAlloc", InstancePlacement.Local, "OverrideMemory",
+                (u, s, _) => s.Launch.Memory.MaxMemAlloc ?? u.Memory.MaxMemAlloc,
+                s => s.Launch.Memory.MaxMemAlloc is not null,
+                (s, v) => s with
                 {
-                    Launch = i.Launch with
+                    Launch = s.Launch with
                     {
-                        Memory = i.Launch.Memory with { MaxMemAlloc = IntOf(v) },
+                        Memory = s.Launch.Memory with { MaxMemAlloc = IntOf(v) },
                     },
                 }),
             // PermGen died with the Java <8 support floor (2026-10-05): an imported
             // instance.cfg PermGen key is now an unknown key and drops silently.
-            E("LowMemWarning", "OverrideMemory",
-                (u, i) => i.Launch.Memory.LowMemWarning ?? u.Memory.LowMemWarning,
-                i => i.Launch.Memory.LowMemWarning is not null,
-                (i, v) => i with
+            S("LowMemWarning", InstancePlacement.Local, "OverrideMemory",
+                (u, s, _) => s.Launch.Memory.LowMemWarning ?? u.Memory.LowMemWarning,
+                s => s.Launch.Memory.LowMemWarning is not null,
+                (s, v) => s with
                 {
-                    Launch = i.Launch with
+                    Launch = s.Launch with
                     {
-                        Memory = i.Launch.Memory with { LowMemWarning = BoolOf(v) },
+                        Memory = s.Launch.Memory with { LowMemWarning = BoolOf(v) },
                     },
                 }),
 
-            // ---- window (OverrideWindow)
-            E("LaunchMaximized", "OverrideWindow",
-                (u, i) => i.Launch.Window.LaunchMaximized ?? u.Window.LaunchMaximized,
-                i => i.Launch.Window.LaunchMaximized is not null,
-                (i, v) => i with
+            // ---- window (OverrideWindow) — a preference, settings.json
+            S("LaunchMaximized", InstancePlacement.Roamable, "OverrideWindow",
+                (u, s, _) => s.Launch.Window.LaunchMaximized ?? u.Window.LaunchMaximized,
+                s => s.Launch.Window.LaunchMaximized is not null,
+                (s, v) => s with
                 {
-                    Launch = i.Launch with
+                    Launch = s.Launch with
                     {
-                        Window = i.Launch.Window with { LaunchMaximized = BoolOf(v) },
+                        Window = s.Launch.Window with { LaunchMaximized = BoolOf(v) },
                     },
                 }),
-            E("MinecraftWinWidth", "OverrideWindow",
-                (u, i) => i.Launch.Window.MinecraftWinWidth ?? u.Window.MinecraftWinWidth,
-                i => i.Launch.Window.MinecraftWinWidth is not null,
-                (i, v) => i with
+            S("MinecraftWinWidth", InstancePlacement.Roamable, "OverrideWindow",
+                (u, s, _) => s.Launch.Window.MinecraftWinWidth ?? u.Window.MinecraftWinWidth,
+                s => s.Launch.Window.MinecraftWinWidth is not null,
+                (s, v) => s with
                 {
-                    Launch = i.Launch with
+                    Launch = s.Launch with
                     {
-                        Window = i.Launch.Window with { MinecraftWinWidth = IntOf(v) },
+                        Window = s.Launch.Window with { MinecraftWinWidth = IntOf(v) },
                     },
                 }),
-            E("MinecraftWinHeight", "OverrideWindow",
-                (u, i) => i.Launch.Window.MinecraftWinHeight ?? u.Window.MinecraftWinHeight,
-                i => i.Launch.Window.MinecraftWinHeight is not null,
-                (i, v) => i with
+            S("MinecraftWinHeight", InstancePlacement.Roamable, "OverrideWindow",
+                (u, s, _) => s.Launch.Window.MinecraftWinHeight ?? u.Window.MinecraftWinHeight,
+                s => s.Launch.Window.MinecraftWinHeight is not null,
+                (s, v) => s with
                 {
-                    Launch = i.Launch with
+                    Launch = s.Launch with
                     {
-                        Window = i.Launch.Window with { MinecraftWinHeight = IntOf(v) },
-                    },
-                }),
-
-            // ---- commands (OverrideCommands, synonym OverrideLaunchCmd)
-            E("PreLoadCommand", "OverrideCommands",
-                (u, i) => i.Launch.Commands.PreLoadCommand ?? u.Commands.PreLoadCommand,
-                i => i.Launch.Commands.PreLoadCommand is not null,
-                (i, v) => i with
-                {
-                    Launch = i.Launch with
-                    {
-                        Commands = i.Launch.Commands with { PreLoadCommand = StringOf(v) },
-                    },
-                }),
-            E("PreLaunchCommand", "OverrideCommands",
-                (u, i) => i.Launch.Commands.PreLaunchCommand ?? u.Commands.PreLaunchCommand,
-                i => i.Launch.Commands.PreLaunchCommand is not null,
-                (i, v) => i with
-                {
-                    Launch = i.Launch with
-                    {
-                        Commands = i.Launch.Commands with { PreLaunchCommand = StringOf(v) },
-                    },
-                }),
-            E("WrapperCommand", "OverrideCommands",
-                (u, i) => i.Launch.Commands.WrapperCommand ?? u.Commands.WrapperCommand,
-                i => i.Launch.Commands.WrapperCommand is not null,
-                (i, v) => i with
-                {
-                    Launch = i.Launch with
-                    {
-                        Commands = i.Launch.Commands with { WrapperCommand = StringOf(v) },
-                    },
-                }),
-            E("PostExitCommand", "OverrideCommands",
-                (u, i) => i.Launch.Commands.PostExitCommand ?? u.Commands.PostExitCommand,
-                i => i.Launch.Commands.PostExitCommand is not null,
-                (i, v) => i with
-                {
-                    Launch = i.Launch with
-                    {
-                        Commands = i.Launch.Commands with { PostExitCommand = StringOf(v) },
+                        Window = s.Launch.Window with { MinecraftWinHeight = IntOf(v) },
                     },
                 }),
 
-            // ---- env (OverrideEnv): the custom environment map's JSON text
-            E("Env", "OverrideEnv",
-                (u, i) => i.Launch.Env ?? u.MinecraftMisc.Env,
-                i => i.Launch.Env is not null,
-                (i, v) => i with { Launch = i.Launch with { Env = EnvMapOf(v) } })
+            // ---- commands (OverrideCommands, synonym OverrideLaunchCmd) — the tools they
+            // name are installed per machine, .local/settings.json
+            S("PreLoadCommand", InstancePlacement.Local, "OverrideCommands",
+                (u, s, _) => s.Launch.Commands.PreLoadCommand ?? u.Commands.PreLoadCommand,
+                s => s.Launch.Commands.PreLoadCommand is not null,
+                (s, v) => s with
+                {
+                    Launch = s.Launch with
+                    {
+                        Commands = s.Launch.Commands with { PreLoadCommand = StringOf(v) },
+                    },
+                }),
+            S("PreLaunchCommand", InstancePlacement.Local, "OverrideCommands",
+                (u, s, _) => s.Launch.Commands.PreLaunchCommand ?? u.Commands.PreLaunchCommand,
+                s => s.Launch.Commands.PreLaunchCommand is not null,
+                (s, v) => s with
+                {
+                    Launch = s.Launch with
+                    {
+                        Commands = s.Launch.Commands with { PreLaunchCommand = StringOf(v) },
+                    },
+                }),
+            S("WrapperCommand", InstancePlacement.Local, "OverrideCommands",
+                (u, s, _) => s.Launch.Commands.WrapperCommand ?? u.Commands.WrapperCommand,
+                s => s.Launch.Commands.WrapperCommand is not null,
+                (s, v) => s with
+                {
+                    Launch = s.Launch with
+                    {
+                        Commands = s.Launch.Commands with { WrapperCommand = StringOf(v) },
+                    },
+                }),
+            S("PostExitCommand", InstancePlacement.Local, "OverrideCommands",
+                (u, s, _) => s.Launch.Commands.PostExitCommand ?? u.Commands.PostExitCommand,
+                s => s.Launch.Commands.PostExitCommand is not null,
+                (s, v) => s with
+                {
+                    Launch = s.Launch with
+                    {
+                        Commands = s.Launch.Commands with { PostExitCommand = StringOf(v) },
+                    },
+                }),
+
+            // ---- env (OverrideEnv): the custom environment map's JSON text — the paths and
+            // tokens it carries are machine-bound, .local/settings.json
+            S("Env", InstancePlacement.Local, "OverrideEnv",
+                (u, s, _) => s.Launch.Env ?? u.MinecraftMisc.Env,
+                s => s.Launch.Env is not null,
+                (s, v) => s with { Launch = s.Launch with { Env = EnvMapOf(v) } })
                 with { JsonShape = SettingsJsonShape.Map },
 
-            // ---- performance (OverridePerformance)
-            E("EnableFeralGamemode", "OverridePerformance",
-                (u, i) => i.Launch.Performance.EnableFeralGamemode ?? u.Performance.EnableFeralGamemode,
-                i => i.Launch.Performance.EnableFeralGamemode is not null,
-                (i, v) => i with
+            // ---- performance (OverridePerformance) — one Linux machine's tools, .local/settings.json
+            S("EnableFeralGamemode", InstancePlacement.Local, "OverridePerformance",
+                (u, s, _) => s.Launch.Performance.EnableFeralGamemode ?? u.Performance.EnableFeralGamemode,
+                s => s.Launch.Performance.EnableFeralGamemode is not null,
+                (s, v) => s with
                 {
-                    Launch = i.Launch with
+                    Launch = s.Launch with
                     {
-                        Performance = i.Launch.Performance with
+                        Performance = s.Launch.Performance with
                         {
                             EnableFeralGamemode = BoolOf(v),
                         },
                     },
                 }),
-            E("EnableMangoHud", "OverridePerformance",
-                (u, i) => i.Launch.Performance.EnableMangoHud ?? u.Performance.EnableMangoHud,
-                i => i.Launch.Performance.EnableMangoHud is not null,
-                (i, v) => i with
+            S("EnableMangoHud", InstancePlacement.Local, "OverridePerformance",
+                (u, s, _) => s.Launch.Performance.EnableMangoHud ?? u.Performance.EnableMangoHud,
+                s => s.Launch.Performance.EnableMangoHud is not null,
+                (s, v) => s with
                 {
-                    Launch = i.Launch with
+                    Launch = s.Launch with
                     {
-                        Performance = i.Launch.Performance with
+                        Performance = s.Launch.Performance with
                         {
                             EnableMangoHud = BoolOf(v),
                         },
                     },
                 }),
-            E("UseDiscreteGpu", "OverridePerformance",
-                (u, i) => i.Launch.Performance.UseDiscreteGpu ?? u.Performance.UseDiscreteGpu,
-                i => i.Launch.Performance.UseDiscreteGpu is not null,
-                (i, v) => i with
+            S("UseDiscreteGpu", InstancePlacement.Local, "OverridePerformance",
+                (u, s, _) => s.Launch.Performance.UseDiscreteGpu ?? u.Performance.UseDiscreteGpu,
+                s => s.Launch.Performance.UseDiscreteGpu is not null,
+                (s, v) => s with
                 {
-                    Launch = i.Launch with
+                    Launch = s.Launch with
                     {
-                        Performance = i.Launch.Performance with
+                        Performance = s.Launch.Performance with
                         {
                             UseDiscreteGpu = BoolOf(v),
                         },
                     },
                 }),
-            E("UseZink", "OverridePerformance",
-                (u, i) => i.Launch.Performance.UseZink ?? u.Performance.UseZink,
-                i => i.Launch.Performance.UseZink is not null,
-                (i, v) => i with
+            S("UseZink", InstancePlacement.Local, "OverridePerformance",
+                (u, s, _) => s.Launch.Performance.UseZink ?? u.Performance.UseZink,
+                s => s.Launch.Performance.UseZink is not null,
+                (s, v) => s with
                 {
-                    Launch = i.Launch with
+                    Launch = s.Launch with
                     {
-                        Performance = i.Launch.Performance with { UseZink = BoolOf(v) },
+                        Performance = s.Launch.Performance with { UseZink = BoolOf(v) },
                     },
                 }),
 
-            // ---- native library workarounds (OverrideNativeWorkarounds)
-            E("UseNativeOpenAL", "OverrideNativeWorkarounds",
-                (u, i) => i.Launch.NativeLib.UseNativeOpenAl ?? u.NativeLib.UseNativeOpenAl,
-                i => i.Launch.NativeLib.UseNativeOpenAl is not null,
-                (i, v) => i with
+            // ---- native library workarounds (OverrideNativeWorkarounds) — the operating
+            // system and the library paths, .local/settings.json
+            S("UseNativeOpenAL", InstancePlacement.Local, "OverrideNativeWorkarounds",
+                (u, s, _) => s.Launch.NativeLib.UseNativeOpenAl ?? u.NativeLib.UseNativeOpenAl,
+                s => s.Launch.NativeLib.UseNativeOpenAl is not null,
+                (s, v) => s with
                 {
-                    Launch = i.Launch with
+                    Launch = s.Launch with
                     {
-                        NativeLib = i.Launch.NativeLib with
+                        NativeLib = s.Launch.NativeLib with
                         {
                             UseNativeOpenAl = BoolOf(v),
                         },
                     },
                 }),
-            E("CustomOpenALPath", "OverrideNativeWorkarounds",
-                (u, i) => i.Launch.NativeLib.CustomOpenAlPath ?? u.NativeLib.CustomOpenAlPath,
-                i => i.Launch.NativeLib.CustomOpenAlPath is not null,
-                (i, v) => i with
+            S("CustomOpenALPath", InstancePlacement.Local, "OverrideNativeWorkarounds",
+                (u, s, _) => s.Launch.NativeLib.CustomOpenAlPath ?? u.NativeLib.CustomOpenAlPath,
+                s => s.Launch.NativeLib.CustomOpenAlPath is not null,
+                (s, v) => s with
                 {
-                    Launch = i.Launch with
+                    Launch = s.Launch with
                     {
-                        NativeLib = i.Launch.NativeLib with
+                        NativeLib = s.Launch.NativeLib with
                         {
                             CustomOpenAlPath = StringOf(v),
                         },
                     },
                 }),
-            E("UseNativeGLFW", "OverrideNativeWorkarounds",
-                (u, i) => i.Launch.NativeLib.UseNativeGlfw ?? u.NativeLib.UseNativeGlfw,
-                i => i.Launch.NativeLib.UseNativeGlfw is not null,
-                (i, v) => i with
+            S("UseNativeGLFW", InstancePlacement.Local, "OverrideNativeWorkarounds",
+                (u, s, _) => s.Launch.NativeLib.UseNativeGlfw ?? u.NativeLib.UseNativeGlfw,
+                s => s.Launch.NativeLib.UseNativeGlfw is not null,
+                (s, v) => s with
                 {
-                    Launch = i.Launch with
+                    Launch = s.Launch with
                     {
-                        NativeLib = i.Launch.NativeLib with
+                        NativeLib = s.Launch.NativeLib with
                         {
                             UseNativeGlfw = BoolOf(v),
                         },
                     },
                 }),
-            E("CustomGLFWPath", "OverrideNativeWorkarounds",
-                (u, i) => i.Launch.NativeLib.CustomGlfwPath ?? u.NativeLib.CustomGlfwPath,
-                i => i.Launch.NativeLib.CustomGlfwPath is not null,
-                (i, v) => i with
+            S("CustomGLFWPath", InstancePlacement.Local, "OverrideNativeWorkarounds",
+                (u, s, _) => s.Launch.NativeLib.CustomGlfwPath ?? u.NativeLib.CustomGlfwPath,
+                s => s.Launch.NativeLib.CustomGlfwPath is not null,
+                (s, v) => s with
                 {
-                    Launch = i.Launch with
+                    Launch = s.Launch with
                     {
-                        NativeLib = i.Launch.NativeLib with
+                        NativeLib = s.Launch.NativeLib with
                         {
                             CustomGlfwPath = StringOf(v),
                         },
                     },
                 }),
-            E("UseNativeSDL", "OverrideNativeWorkarounds",
-                (u, i) => i.Launch.NativeLib.UseNativeSdl ?? u.NativeLib.UseNativeSdl,
-                i => i.Launch.NativeLib.UseNativeSdl is not null,
-                (i, v) => i with
+            S("UseNativeSDL", InstancePlacement.Local, "OverrideNativeWorkarounds",
+                (u, s, _) => s.Launch.NativeLib.UseNativeSdl ?? u.NativeLib.UseNativeSdl,
+                s => s.Launch.NativeLib.UseNativeSdl is not null,
+                (s, v) => s with
                 {
-                    Launch = i.Launch with
+                    Launch = s.Launch with
                     {
-                        NativeLib = i.Launch.NativeLib with
+                        NativeLib = s.Launch.NativeLib with
                         {
                             UseNativeSdl = BoolOf(v),
                         },
                     },
                 }),
-            E("CustomSDLPath", "OverrideNativeWorkarounds",
-                (u, i) => i.Launch.NativeLib.CustomSdlPath ?? u.NativeLib.CustomSdlPath,
-                i => i.Launch.NativeLib.CustomSdlPath is not null,
-                (i, v) => i with
+            S("CustomSDLPath", InstancePlacement.Local, "OverrideNativeWorkarounds",
+                (u, s, _) => s.Launch.NativeLib.CustomSdlPath ?? u.NativeLib.CustomSdlPath,
+                s => s.Launch.NativeLib.CustomSdlPath is not null,
+                (s, v) => s with
                 {
-                    Launch = i.Launch with
+                    Launch = s.Launch with
                     {
-                        NativeLib = i.Launch.NativeLib with
+                        NativeLib = s.Launch.NativeLib with
                         {
                             CustomSdlPath = StringOf(v),
                         },
                     },
                 }),
 
-            // ---- console (OverrideConsole) — the passthrough pair is NOT here
-            E("ShowConsole", "OverrideConsole",
-                (u, i) => i.Misc.Console.ShowConsole ?? u.Console.ShowConsole,
-                i => i.Misc.Console.ShowConsole is not null,
-                (i, v) => i with
+            // ---- console (OverrideConsole) — a preference, settings.json; the passthrough
+            // pair is NOT here
+            S("ShowConsole", InstancePlacement.Roamable, "OverrideConsole",
+                (u, s, _) => s.Console.ShowConsole ?? u.Console.ShowConsole,
+                s => s.Console.ShowConsole is not null,
+                (s, v) => s with
                 {
-                    Misc = i.Misc with
-                    {
-                        Console = i.Misc.Console with { ShowConsole = BoolOf(v) },
-                    },
+                    Console = s.Console with { ShowConsole = BoolOf(v) },
                 }),
-            E("AutoCloseConsole", "OverrideConsole",
-                (u, i) => i.Misc.Console.AutoCloseConsole ?? u.Console.AutoCloseConsole,
-                i => i.Misc.Console.AutoCloseConsole is not null,
-                (i, v) => i with
+            S("AutoCloseConsole", InstancePlacement.Roamable, "OverrideConsole",
+                (u, s, _) => s.Console.AutoCloseConsole ?? u.Console.AutoCloseConsole,
+                s => s.Console.AutoCloseConsole is not null,
+                (s, v) => s with
                 {
-                    Misc = i.Misc with
-                    {
-                        Console = i.Misc.Console with { AutoCloseConsole = BoolOf(v) },
-                    },
+                    Console = s.Console with { AutoCloseConsole = BoolOf(v) },
                 }),
-            E("ShowConsoleOnError", "OverrideConsole",
-                (u, i) => i.Misc.Console.ShowConsoleOnError ?? u.Console.ShowConsoleOnError,
-                i => i.Misc.Console.ShowConsoleOnError is not null,
-                (i, v) => i with
+            S("ShowConsoleOnError", InstancePlacement.Roamable, "OverrideConsole",
+                (u, s, _) => s.Console.ShowConsoleOnError ?? u.Console.ShowConsoleOnError,
+                s => s.Console.ShowConsoleOnError is not null,
+                (s, v) => s with
                 {
-                    Misc = i.Misc with
-                    {
-                        Console = i.Misc.Console with { ShowConsoleOnError = BoolOf(v) },
-                    },
+                    Console = s.Console with { ShowConsoleOnError = BoolOf(v) },
                 }),
-            E("LogPrePostOutput", "OverrideConsole",
-                (u, i) => i.Misc.Console.LogPrePostOutput ?? u.Console.LogPrePostOutput,
-                i => i.Misc.Console.LogPrePostOutput is not null,
-                (i, v) => i with
+            S("LogPrePostOutput", InstancePlacement.Roamable, "OverrideConsole",
+                (u, s, _) => s.Console.LogPrePostOutput ?? u.Console.LogPrePostOutput,
+                s => s.Console.LogPrePostOutput is not null,
+                (s, v) => s with
                 {
-                    Misc = i.Misc with
-                    {
-                        Console = i.Misc.Console with { LogPrePostOutput = BoolOf(v) },
-                    },
+                    Console = s.Console with { LogPrePostOutput = BoolOf(v) },
                 }),
 
-            // ---- game time (OverrideGameTime)
-            E("ShowGameTime", "OverrideGameTime",
-                (u, i) => i.Misc.GameTime.ShowGameTime ?? u.GameTime.ShowGameTime,
-                i => i.Misc.GameTime.ShowGameTime is not null,
-                (i, v) => i with
+            // ---- game time (OverrideGameTime) — a preference, settings.json
+            S("ShowGameTime", InstancePlacement.Roamable, "OverrideGameTime",
+                (u, s, _) => s.GameTime.ShowGameTime ?? u.GameTime.ShowGameTime,
+                s => s.GameTime.ShowGameTime is not null,
+                (s, v) => s with
                 {
-                    Misc = i.Misc with
-                    {
-                        GameTime = i.Misc.GameTime with { ShowGameTime = BoolOf(v) },
-                    },
+                    GameTime = s.GameTime with { ShowGameTime = BoolOf(v) },
                 }),
-            E("RecordGameTime", "OverrideGameTime",
-                (u, i) => i.Misc.GameTime.RecordGameTime ?? u.GameTime.RecordGameTime,
-                i => i.Misc.GameTime.RecordGameTime is not null,
-                (i, v) => i with
+            S("RecordGameTime", InstancePlacement.Roamable, "OverrideGameTime",
+                (u, s, _) => s.GameTime.RecordGameTime ?? u.GameTime.RecordGameTime,
+                s => s.GameTime.RecordGameTime is not null,
+                (s, v) => s with
                 {
-                    Misc = i.Misc with
-                    {
-                        GameTime = i.Misc.GameTime with { RecordGameTime = BoolOf(v) },
-                    },
+                    GameTime = s.GameTime with { RecordGameTime = BoolOf(v) },
                 }),
 
             // ---- miscellaneous gates (OverrideMiscellaneous / OverrideLegacySettings /
-            //      OverrideModDownloadLoaders)
-            E("CloseAfterLaunch", "OverrideMiscellaneous",
-                (u, i) => i.Misc.CloseAfterLaunch ?? u.Launcher.CloseAfterLaunch,
-                i => i.Misc.CloseAfterLaunch is not null,
-                (i, v) => i with
-                {
-                    Misc = i.Misc with { CloseAfterLaunch = BoolOf(v) },
-                }),
-            E("QuitAfterGameStop", "OverrideMiscellaneous",
-                (u, i) => i.Misc.QuitAfterGameStop ?? u.Launcher.QuitAfterGameStop,
-                i => i.Misc.QuitAfterGameStop is not null,
-                (i, v) => i with
-                {
-                    Misc = i.Misc with { QuitAfterGameStop = BoolOf(v) },
-                }),
-            E("OnlineFixes", "OverrideLegacySettings",
-                (u, i) => i.Misc.OnlineFixes ?? u.MinecraftMisc.OnlineFixes,
-                i => i.Misc.OnlineFixes is not null,
-                (i, v) => i with { Misc = i.Misc with { OnlineFixes = BoolOf(v) } }),
-            E("ModDownloadLoaders", "OverrideModDownloadLoaders",
-                (_, i) => i.Misc.ModDownloadLoaders,
-                i => i.Misc.ModDownloadLoaders is not null,
-                (i, v) => i with
-                {
-                    Misc = i.Misc with { ModDownloadLoaders = StringListOf(v) },
-                }) with { JsonShape = SettingsJsonShape.StringList },
+            //      OverrideModDownloadLoaders) — preferences, settings.json
+            S("CloseAfterLaunch", InstancePlacement.Roamable, "OverrideMiscellaneous",
+                (u, s, _) => s.CloseAfterLaunch ?? u.Launcher.CloseAfterLaunch,
+                s => s.CloseAfterLaunch is not null,
+                (s, v) => s with { CloseAfterLaunch = BoolOf(v) }),
+            S("QuitAfterGameStop", InstancePlacement.Roamable, "OverrideMiscellaneous",
+                (u, s, _) => s.QuitAfterGameStop ?? u.Launcher.QuitAfterGameStop,
+                s => s.QuitAfterGameStop is not null,
+                (s, v) => s with { QuitAfterGameStop = BoolOf(v) }),
+            S("OnlineFixes", InstancePlacement.Roamable, "OverrideLegacySettings",
+                (u, s, _) => s.OnlineFixes ?? u.MinecraftMisc.OnlineFixes,
+                s => s.OnlineFixes is not null,
+                (s, v) => s with { OnlineFixes = BoolOf(v) }),
+            S("ModDownloadLoaders", InstancePlacement.Roamable, "OverrideModDownloadLoaders",
+                (_, s, _) => s.ModDownloadLoaders,
+                s => s.ModDownloadLoaders is not null,
+                (s, v) => s with { ModDownloadLoaders = StringListOf(v) })
+                with { JsonShape = SettingsJsonShape.StringList },
 
-            // ---- instance-only misc keys
-            E("JoinServerOnLaunch", null,
-                (_, i) => i.Misc.JoinServerOnLaunch,
-                i => i.Misc.JoinServerOnLaunch is not null,
-                (i, v) => i with
-                {
-                    Misc = i.Misc with { JoinServerOnLaunch = BoolOf(v) },
-                }),
-            E("JoinServerOnLaunchAddress", null,
-                (_, i) => i.Misc.JoinServerOnLaunchAddress,
-                i => i.Misc.JoinServerOnLaunchAddress is not null,
-                (i, v) => i with
-                {
-                    Misc = i.Misc with { JoinServerOnLaunchAddress = StringOf(v) },
-                }),
-            E("JoinWorldOnLaunch", null,
-                (_, i) => i.Misc.JoinWorldOnLaunch,
-                i => i.Misc.JoinWorldOnLaunch is not null,
-                (i, v) => i with
-                {
-                    Misc = i.Misc with { JoinWorldOnLaunch = StringOf(v) },
-                }),
-            E("UseAccountForInstance", null,
-                (_, i) => i.Misc.UseAccountForInstance,
-                i => i.Misc.UseAccountForInstance is not null,
-                (i, v) => i with
-                {
-                    Misc = i.Misc with { UseAccountForInstance = BoolOf(v) },
-                }),
-            E("InstanceAccountId", null,
-                (_, i) => i.Misc.InstanceAccountId,
-                i => i.Misc.InstanceAccountId is not null,
-                (i, v) => i with
-                {
-                    Misc = i.Misc with { InstanceAccountId = StringOf(v) },
-                }),
-            E("CountGameTime", null,
-                (_, i) => i.Misc.CountGameTime,
-                i => i.Misc.CountGameTime is not null,
-                (i, v) => i with
-                {
-                    Misc = i.Misc with { CountGameTime = BoolOf(v) },
-                }),
-            E("linkedInstances", null,
-                (_, i) => i.Misc.LinkedInstances,
-                i => i.Misc.LinkedInstances is not null,
-                (i, v) => i with
-                {
-                    Misc = i.Misc with { LinkedInstances = ToStringList(v) },
-                }) with { JsonShape = SettingsJsonShape.StringList },
-            E("GlobalDataPacksEnabled", null,
-                (_, i) => i.Misc.GlobalDataPacksEnabled,
-                i => i.Misc.GlobalDataPacksEnabled is not null,
-                (i, v) => i with
-                {
-                    Misc = i.Misc with { GlobalDataPacksEnabled = BoolOf(v) },
-                }),
-            E("GlobalDataPacksPath", null,
-                (_, i) => i.Misc.GlobalDataPacksPath,
-                i => i.Misc.GlobalDataPacksPath is not null,
-                (i, v) => i with
-                {
-                    Misc = i.Misc with { GlobalDataPacksPath = StringOf(v) },
-                }),
-            E("UseLatestMinecraftVersion", null,
-                (_, i) => i.Misc.UseLatestMinecraftVersion,
-                i => i.Misc.UseLatestMinecraftVersion is not null,
-                (i, v) => i with
-                {
-                    Misc = i.Misc with { UseLatestMinecraftVersion = BoolOf(v) },
-                }),
-            E("UseLatestMinecraftVersionType", null,
-                (_, i) => i.Misc.UseLatestMinecraftVersionType,
-                i => i.Misc.UseLatestMinecraftVersionType is not null,
-                (i, v) => i with
-                {
-                    Misc = i.Misc with { UseLatestMinecraftVersionType = StringOf(v) },
-                }),
-            E("InstanceType", null,
-                (_, i) => i.Misc.InstanceType,
-                i => i.Misc.InstanceType is not null,
-                (i, v) => i with
-                {
-                    Misc = i.Misc with { InstanceType = StringOf(v) },
-                }),
+            // ---- instance-only config keys (join target, account binding, game-time
+            // counting, latest-version tracking) — preferences, settings.json
+            S("JoinServerOnLaunch", InstancePlacement.Roamable, null,
+                (_, s, _) => s.JoinServerOnLaunch,
+                s => s.JoinServerOnLaunch is not null,
+                (s, v) => s with { JoinServerOnLaunch = BoolOf(v) }),
+            S("JoinServerOnLaunchAddress", InstancePlacement.Roamable, null,
+                (_, s, _) => s.JoinServerOnLaunchAddress,
+                s => s.JoinServerOnLaunchAddress is not null,
+                (s, v) => s with { JoinServerOnLaunchAddress = StringOf(v) }),
+            S("JoinWorldOnLaunch", InstancePlacement.Roamable, null,
+                (_, s, _) => s.JoinWorldOnLaunch,
+                s => s.JoinWorldOnLaunch is not null,
+                (s, v) => s with { JoinWorldOnLaunch = StringOf(v) }),
+            S("UseAccountForInstance", InstancePlacement.Roamable, null,
+                (_, s, _) => s.UseAccountForInstance,
+                s => s.UseAccountForInstance is not null,
+                (s, v) => s with { UseAccountForInstance = BoolOf(v) }),
+            S("InstanceAccountId", InstancePlacement.Roamable, null,
+                (_, s, _) => s.InstanceAccountId,
+                s => s.InstanceAccountId is not null,
+                (s, v) => s with { InstanceAccountId = StringOf(v) }),
+            S("CountGameTime", InstancePlacement.Roamable, null,
+                (_, s, _) => s.CountGameTime,
+                s => s.CountGameTime is not null,
+                (s, v) => s with { CountGameTime = BoolOf(v) }),
+            // linkedInstances is instance data (docs/reform/LAYERING.md section 3), instance.json
+            D("linkedInstances",
+                (_, _, i) => i.LinkedInstances,
+                i => i.LinkedInstances is not null,
+                (i, v) => i with { LinkedInstances = ToStringList(v) })
+                with { JsonShape = SettingsJsonShape.StringList },
+            S("GlobalDataPacksEnabled", InstancePlacement.Roamable, null,
+                (_, s, _) => s.GlobalDataPacksEnabled,
+                s => s.GlobalDataPacksEnabled is not null,
+                (s, v) => s with { GlobalDataPacksEnabled = BoolOf(v) }),
+            // the pack path points into this machine's folders — .local/settings.json while
+            // the enable flag roams (docs/reform/LAYERING.md section 3)
+            S("GlobalDataPacksPath", InstancePlacement.Local, null,
+                (_, s, _) => s.GlobalDataPacksPath,
+                s => s.GlobalDataPacksPath is not null,
+                (s, v) => s with { GlobalDataPacksPath = StringOf(v) }),
+            S("UseLatestMinecraftVersion", InstancePlacement.Roamable, null,
+                (_, s, _) => s.UseLatestMinecraftVersion,
+                s => s.UseLatestMinecraftVersion is not null,
+                (s, v) => s with { UseLatestMinecraftVersion = BoolOf(v) }),
+            S("UseLatestMinecraftVersionType", InstancePlacement.Roamable, null,
+                (_, s, _) => s.UseLatestMinecraftVersionType,
+                s => s.UseLatestMinecraftVersionType is not null,
+                (s, v) => s with { UseLatestMinecraftVersionType = StringOf(v) }),
+            D("InstanceType",
+                (_, _, i) => i.InstanceType,
+                i => i.InstanceType is not null,
+                (i, v) => i with { InstanceType = StringOf(v) }),
 
-            // ---- managed pack (the ManagedPack family)
-            E("ManagedPack", null,
-                (_, i) => i.Managed.IsManagedPack,
+            // ---- managed pack (the ManagedPack family) — provenance data, instance.json
+            D("ManagedPack",
+                (_, _, i) => i.Managed.IsManagedPack,
                 i => i.Managed.IsManagedPack is not null,
                 (i, v) => i with
                 {
                     Managed = i.Managed with { IsManagedPack = BoolOf(v) },
                 }),
-            E("ManagedPackType", null,
-                (_, i) => i.Managed.Type,
+            D("ManagedPackType",
+                (_, _, i) => i.Managed.Type,
                 i => i.Managed.Type is not null,
                 (i, v) => i with { Managed = i.Managed with { Type = StringOf(v) } }),
-            E("ManagedPackID", null,
-                (_, i) => i.Managed.Id,
+            D("ManagedPackID",
+                (_, _, i) => i.Managed.Id,
                 i => i.Managed.Id is not null,
                 (i, v) => i with { Managed = i.Managed with { Id = StringOf(v) } }),
-            E("ManagedPackName", null,
-                (_, i) => i.Managed.Name,
+            D("ManagedPackName",
+                (_, _, i) => i.Managed.Name,
                 i => i.Managed.Name is not null,
                 (i, v) => i with { Managed = i.Managed with { Name = StringOf(v) } }),
-            E("ManagedPackVersionID", null,
-                (_, i) => i.Managed.VersionId,
+            D("ManagedPackVersionID",
+                (_, _, i) => i.Managed.VersionId,
                 i => i.Managed.VersionId is not null,
                 (i, v) => i with
                 {
                     Managed = i.Managed with { VersionId = StringOf(v) },
                 }),
-            E("ManagedPackVersionName", null,
-                (_, i) => i.Managed.VersionName,
+            D("ManagedPackVersionName",
+                (_, _, i) => i.Managed.VersionName,
                 i => i.Managed.VersionName is not null,
                 (i, v) => i with
                 {
                     Managed = i.Managed with { VersionName = StringOf(v) },
                 }),
-            E("ManagedPackURL", null,
-                (_, i) => i.Managed.Url,
+            D("ManagedPackURL",
+                (_, _, i) => i.Managed.Url,
                 i => i.Managed.Url is not null,
                 (i, v) => i with { Managed = i.Managed with { Url = StringOf(v) } }),
 
-            // ---- export family + selected profiler
-            E("ExportName", null,
-                (_, i) => i.Export.Name,
+            // ---- export family — data, instance.json
+            D("ExportName",
+                (_, _, i) => i.Export.Name,
                 i => i.Export.Name is not null,
                 (i, v) => i with { Export = i.Export with { Name = StringOf(v) } }),
-            E("ExportVersion", null,
-                (_, i) => i.Export.Version,
+            D("ExportVersion",
+                (_, _, i) => i.Export.Version,
                 i => i.Export.Version is not null,
                 (i, v) => i with { Export = i.Export with { Version = StringOf(v) } }),
-            E("ExportSummary", null,
-                (_, i) => i.Export.Summary,
+            D("ExportSummary",
+                (_, _, i) => i.Export.Summary,
                 i => i.Export.Summary is not null,
                 (i, v) => i with { Export = i.Export with { Summary = StringOf(v) } }),
-            E("ExportAuthor", null,
-                (_, i) => i.Export.Author,
+            D("ExportAuthor",
+                (_, _, i) => i.Export.Author,
                 i => i.Export.Author is not null,
                 (i, v) => i with { Export = i.Export with { Author = StringOf(v) } }),
-            E("ExportOptionalFiles", null,
-                (_, i) => i.Export.OptionalFiles,
+            D("ExportOptionalFiles",
+                (_, _, i) => i.Export.OptionalFiles,
                 i => i.Export.OptionalFiles is not null,
                 (i, v) => i with
                 {
                     Export = i.Export with { OptionalFiles = BoolOf(v) },
                 }),
-            E("ExportRecommendedRAM", null,
-                (_, i) => i.Export.RecommendedRam,
+            D("ExportRecommendedRAM",
+                (_, _, i) => i.Export.RecommendedRam,
                 i => i.Export.RecommendedRam is not null,
                 (i, v) => i with
                 {
@@ -848,78 +865,79 @@ public static class InstanceConfigKeys
                         RecommendedRam = IntOf(v),
                     },
                 }),
-            E("Profiler", null,
-                (_, i) => i.Export.Profiler,
-                i => i.Export.Profiler is not null,
-                (i, v) => i with { Export = i.Export with { Profiler = StringOf(v) } }),
+            // the profiler is config and roamed inside the export record until the settings
+            // split moved it to settings.json (docs/reform/LAYERING.md section 3)
+            S("Profiler", InstancePlacement.Roamable, null,
+                (_, s, _) => s.Profiler,
+                s => s.Profiler is not null,
+                (s, v) => s with { Profiler = StringOf(v) }),
 
             // ---- the passthrough pair: global-only reads, instance writes dropped
-            E("ConsoleMaxLines", null,
-                (u, _) => u.Console.ConsoleMaxLines,
-                _ => false,
-                (i, _) => i),
-            E("ConsoleOverflowStop", null,
-                (u, _) => u.Console.ConsoleOverflowStop,
-                _ => false,
-                (i, _) => i),
+            P("ConsoleMaxLines", (u, _, _) => u.Console.ConsoleMaxLines),
+            P("ConsoleOverflowStop", (u, _, _) => u.Console.ConsoleOverflowStop),
 
-            // ---- the derived gates (read = any family member non-null; write false = clear)
-            E("OverrideJavaLocation", "OverrideJavaLocation", // the family this derived gate belongs to (its INI spelling lives in GateIniSpellings)
-                (_, i) => GateJavaLocation(i),
+            // ---- the derived gates (read = any family member non-null in the merged
+            //      settings view; write false = clear). The placement names the file the
+            //      family's clear touches — the family is the unit of placement
+            //      (docs/reform/LAYERING.md section 1), so all of its members sit in that
+            //      one file; the gates themselves are stored in no file. Every gate's INI
+            //      spelling lives in GateIniSpellings.
+            S("OverrideJavaLocation", InstancePlacement.Local, "OverrideJavaLocation",
+                (_, s, _) => GateJavaLocation(s),
                 _ => false,
-                (i, v) => GateWrite(i, v, ClearJavaLocation)),
-            E("OverrideJavaArgs", "OverrideJavaArgs", // the family this derived gate belongs to (its INI spelling lives in GateIniSpellings)
-                (_, i) => GateJavaArgs(i),
+                (s, v) => GateWrite(s, v, ClearJavaLocation)),
+            S("OverrideJavaArgs", InstancePlacement.Local, "OverrideJavaArgs",
+                (_, s, _) => GateJavaArgs(s),
                 _ => false,
-                (i, v) => GateWrite(i, v, ClearJavaArgs)),
-            E("OverrideMemory", "OverrideMemory", // the family this derived gate belongs to (its INI spelling lives in GateIniSpellings)
-                (_, i) => GateMemory(i),
+                (s, v) => GateWrite(s, v, ClearJavaArgs)),
+            S("OverrideMemory", InstancePlacement.Local, "OverrideMemory",
+                (_, s, _) => GateMemory(s),
                 _ => false,
-                (i, v) => GateWrite(i, v, ClearMemory)),
-            E("OverrideWindow", "OverrideWindow", // the family this derived gate belongs to (its INI spelling lives in GateIniSpellings)
-                (_, i) => GateWindow(i),
+                (s, v) => GateWrite(s, v, ClearMemory)),
+            S("OverrideWindow", InstancePlacement.Roamable, "OverrideWindow",
+                (_, s, _) => GateWindow(s),
                 _ => false,
-                (i, v) => GateWrite(i, v, ClearWindow)),
-            E("OverrideCommands", "OverrideCommands", // the family this derived gate belongs to (its INI spelling lives in GateIniSpellings)
-                (_, i) => GateCommands(i),
+                (s, v) => GateWrite(s, v, ClearWindow)),
+            S("OverrideCommands", InstancePlacement.Local, "OverrideCommands",
+                (_, s, _) => GateCommands(s),
                 _ => false,
-                (i, v) => GateWrite(i, v, ClearCommands)),
-            E("OverrideLaunchCmd", "OverrideCommands", // the legacy synonym of the commands gate
-                (_, i) => GateCommands(i),
+                (s, v) => GateWrite(s, v, ClearCommands)),
+            S("OverrideLaunchCmd", InstancePlacement.Local, "OverrideCommands", // the legacy synonym of the commands gate
+                (_, s, _) => GateCommands(s),
                 _ => false,
-                (i, v) => GateWrite(i, v, ClearCommands)),
-            E("OverrideEnv", "OverrideEnv", // the family this derived gate belongs to (its INI spelling lives in GateIniSpellings)
-                (_, i) => GateEnv(i),
+                (s, v) => GateWrite(s, v, ClearCommands)),
+            S("OverrideEnv", InstancePlacement.Local, "OverrideEnv",
+                (_, s, _) => GateEnv(s),
                 _ => false,
-                (i, v) => GateWrite(i, v, ClearEnv)),
-            E("OverrideConsole", "OverrideConsole", // the family this derived gate belongs to (its INI spelling lives in GateIniSpellings)
-                (_, i) => GateConsole(i),
+                (s, v) => GateWrite(s, v, ClearEnv)),
+            S("OverrideConsole", InstancePlacement.Roamable, "OverrideConsole",
+                (_, s, _) => GateConsole(s),
                 _ => false,
-                (i, v) => GateWrite(i, v, ClearConsole)),
-            E("OverrideGameTime", "OverrideGameTime", // the family this derived gate belongs to (its INI spelling lives in GateIniSpellings)
-                (_, i) => GateGameTime(i),
+                (s, v) => GateWrite(s, v, ClearConsole)),
+            S("OverrideGameTime", InstancePlacement.Roamable, "OverrideGameTime",
+                (_, s, _) => GateGameTime(s),
                 _ => false,
-                (i, v) => GateWrite(i, v, ClearGameTime)),
-            E("OverrideNativeWorkarounds", "OverrideNativeWorkarounds", // the family this derived gate belongs to (its INI spelling lives in GateIniSpellings)
-                (_, i) => GateNativeLib(i),
+                (s, v) => GateWrite(s, v, ClearGameTime)),
+            S("OverrideNativeWorkarounds", InstancePlacement.Local, "OverrideNativeWorkarounds",
+                (_, s, _) => GateNativeLib(s),
                 _ => false,
-                (i, v) => GateWrite(i, v, ClearNativeLib)),
-            E("OverridePerformance", "OverridePerformance", // the family this derived gate belongs to (its INI spelling lives in GateIniSpellings)
-                (_, i) => GatePerformance(i),
+                (s, v) => GateWrite(s, v, ClearNativeLib)),
+            S("OverridePerformance", InstancePlacement.Local, "OverridePerformance",
+                (_, s, _) => GatePerformance(s),
                 _ => false,
-                (i, v) => GateWrite(i, v, ClearPerformance)),
-            E("OverrideMiscellaneous", "OverrideMiscellaneous", // the family this derived gate belongs to (its INI spelling lives in GateIniSpellings)
-                (_, i) => GateMiscellaneous(i),
+                (s, v) => GateWrite(s, v, ClearPerformance)),
+            S("OverrideMiscellaneous", InstancePlacement.Roamable, "OverrideMiscellaneous",
+                (_, s, _) => GateMiscellaneous(s),
                 _ => false,
-                (i, v) => GateWrite(i, v, ClearMiscellaneous)),
-            E("OverrideLegacySettings", "OverrideLegacySettings", // the family this derived gate belongs to (its INI spelling lives in GateIniSpellings)
-                (_, i) => GateLegacySettings(i),
+                (s, v) => GateWrite(s, v, ClearMiscellaneous)),
+            S("OverrideLegacySettings", InstancePlacement.Roamable, "OverrideLegacySettings",
+                (_, s, _) => GateLegacySettings(s),
                 _ => false,
-                (i, v) => GateWrite(i, v, ClearLegacySettings)),
-            E("OverrideModDownloadLoaders", "OverrideModDownloadLoaders", // the family this derived gate belongs to (its INI spelling lives in GateIniSpellings)
-                (_, i) => GateModDownloadLoaders(i),
+                (s, v) => GateWrite(s, v, ClearLegacySettings)),
+            S("OverrideModDownloadLoaders", InstancePlacement.Roamable, "OverrideModDownloadLoaders",
+                (_, s, _) => GateModDownloadLoaders(s),
                 _ => false,
-                (i, v) => GateWrite(i, v, ClearModDownloadLoaders)),
+                (s, v) => GateWrite(s, v, ClearModDownloadLoaders)),
         ];
 
         var map = new Dictionary<string, InstanceKeyEntry>(StringComparer.Ordinal);

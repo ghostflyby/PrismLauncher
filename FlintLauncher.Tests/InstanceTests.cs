@@ -2,13 +2,16 @@
 // SPDX-FileCopyrightText: 2026 FlintLauncher Contributors
 //
 // Tests for the BaseInstance/MinecraftInstance ports over the typed layer stack:
-// instance.json (settings+identity) and instance-state.json (the runtime time trio) —
-// everything synthetic (temp dirs). The dual-track guarantee is exercised directly: a
-// Prism-format instance.cfg is READ-ONLY on load and only converts on the first write.
+// instance.json (the descriptor), settings.json / .local/settings.json and playtime.json
+// (the runtime time trio) — everything synthetic (temp dirs). A Prism-format instance.cfg
+// is conversion material only: the fixtures that need one run the conversion pass.
 
+using System.Text.Json;
 using FlintLauncher.Core.Config;
 using FlintLauncher.Core.Instances;
+using FlintLauncher.Core.Migration;
 using FlintLauncher.Core.Settings;
+using Microsoft.Extensions.Logging;
 using TruePath;
 using Xunit;
 
@@ -36,7 +39,7 @@ public class InstanceTests : IDisposable
     }
 
     private string JsonPath => Path.Combine(_root, "instance.json");
-    private string StatePath => Path.Combine(_root, "instance-state.json");
+    private string PlaytimePath => Path.Combine(_root, "playtime.json");
 
     private InstanceJsonSettingsObject Settings() =>
         new(new AbsolutePath(_root), TestInstanceEnvironment.Default(_global.Store));
@@ -127,7 +130,8 @@ public class InstanceTests : IDisposable
         Assert.Equal(8192, Variant.AsInt(instance.Settings.Get("MaxMemAlloc")));
         // the derived gate: a set family member IS the override
         Assert.True(Variant.AsBool(instance.Settings.Get("OverrideMemory")));
-        Assert.Contains("8192", File.ReadAllText(JsonPath));
+        // the override persists in the settings file of its placement (memory is local)
+        Assert.Contains("8192", File.ReadAllText(Path.Combine(_root, ".local", "settings.json")));
 
         // gate-write false clears the family back to inheritance
         instance.Settings.Set("OverrideMemory", false);
@@ -174,15 +178,38 @@ public class InstanceTests : IDisposable
     }
 
     [Fact]
-    public void GameRoot_PrefersMinecraftDir_UsesDotMinecraftFallback()
+    public void GameRoot_Is_Minecraft_And_Stays_On_The_Game_Until_The_Old_Directory_Moves()
     {
         var instance = CreateInstance();
-        // nothing exists yet -> planned "minecraft" layout
+        // nothing exists yet -> minecraft/ is where the game goes
         Assert.Equal(FileSystemPathCombine(_root, "minecraft"), instance.GameRoot.Value);
 
-        // legacy layout: only .minecraft exists
+        // an old .minecraft/ whose move did not land still carries the game: the launcher
+        // resolves one name (docs/reform/LAYERING.md section 1), and until the move lands
+        // the game root stays on the game rather than on a vacant minecraft/
         Directory.CreateDirectory(Path.Combine(_root, ".minecraft"));
+        File.WriteAllText(Path.Combine(_root, ".minecraft", "options.txt"), "keepMe=1");
         Assert.Equal(FileSystemPathCombine(_root, ".minecraft"), instance.GameRoot.Value);
+
+        // a minecraft/ that is an empty shell is vacant too: it does not take the game away
+        Directory.CreateDirectory(Path.Combine(_root, "minecraft"));
+        Assert.Equal(FileSystemPathCombine(_root, ".minecraft"), instance.GameRoot.Value);
+
+        // a minecraft/ that holds anything is the game directory, an old copy notwithstanding
+        File.WriteAllText(Path.Combine(_root, "minecraft", "options.txt"), "fresh=1");
+        Assert.Equal(FileSystemPathCombine(_root, "minecraft"), instance.GameRoot.Value);
+
+        // the layout entries move the old directory — anchored here on the evolution, over
+        // an empty shell: the shell gives way, the game content lands under the one name,
+        // and the resolution follows. The constructed descriptor is already at the current
+        // version; restore the pre-layering shape the anchor evolves from
+        File.Delete(Path.Combine(_root, "minecraft", "options.txt"));
+        File.WriteAllText(JsonPath, """{"identity":{"name":"Anchor"},"misc":{"instanceType":"OneSix"}}""");
+        Assert.True(InstanceLayoutEvolution.EvolveOne(new AbsolutePath(_root), TestInstanceEnvironment.Default()));
+
+        Assert.False(Directory.Exists(Path.Combine(_root, ".minecraft")));
+        Assert.Equal("keepMe=1", File.ReadAllText(Path.Combine(_root, "minecraft", "options.txt")));
+        Assert.Equal(FileSystemPathCombine(_root, "minecraft"), instance.GameRoot.Value);
     }
 
     [Fact]
@@ -198,7 +225,8 @@ public class InstanceTests : IDisposable
         Assert.Equal(FileSystemPathCombine(gameRoot.Value, "bin"), instance.BinRoot().Value);
         // these live under the instance root, not gameRoot
         Assert.Equal(FileSystemPathCombine(_root, "jarmods"), instance.JarModsDir.Value);
-        Assert.Equal(FileSystemPathCombine(_root, "natives"), instance.GetNativePath().Value);
+        Assert.Equal(FileSystemPathCombine(FileSystemPathCombine(_root, ".local"), "natives"),
+            instance.GetNativePath().Value);
         Assert.Equal(FileSystemPathCombine(_root, "libraries"), instance.GetLocalLibraryPath().Value);
     }
 
@@ -234,24 +262,24 @@ public class InstanceTests : IDisposable
     }
 
     [Fact]
-    public void Playtime_AccumulatesIntoInstanceStateFile()
+    public void Playtime_AccumulatesIntoPlaytimeFile()
     {
         var instance = CreateInstance();
         Assert.Equal(0, instance.TotalTimePlayed());
         // construction persisted the fresh identity (uuid) — which converts the whole
-        // instance, state side included (zeros)
+        // instance, trio side included (zeros)
 
         instance.SetMinecraftRunning(true);
         Assert.Equal(0, instance.TotalTimePlayed()); // reset base while running
         Assert.True(instance.LastLaunch() > 0);
-        Assert.True(File.Exists(StatePath)); // the launch stamped instance-state.json
+        Assert.True(File.Exists(PlaytimePath)); // the launch stamped playtime.json
 
         instance.SetMinecraftRunning(false);
-        // ~0 seconds elapsed, but the state file must carry the bookkeeping
+        // ~0 seconds elapsed, but the playtime file must carry the bookkeeping
         Assert.True(instance.TotalTimePlayed() >= 0);
         Assert.True(Variant.AsLong(instance.Settings.Get("lastTimePlayed")) >= 0);
 
-        // the trio survives a reload (instance-state.json, not instance.json)
+        // the trio survives a reload (playtime.json, not instance.json)
         var reloaded = new MinecraftInstance(Settings(), new AbsolutePath(_root));
         Assert.Equal(instance.TotalTimePlayed(), reloaded.TotalTimePlayed());
         Assert.Equal(instance.LastLaunch(), reloaded.LastLaunch());
@@ -264,7 +292,7 @@ public class InstanceTests : IDisposable
         var instance = CreateInstance();
         instance.SetMinecraftRunning(true);
         instance.SetMinecraftRunning(false);
-        // RecordGameTime=false: no bookkeeping at all (upstream returns early) — the state
+        // RecordGameTime=false: no bookkeeping at all (upstream returns early) — the playtime
         // file (materialized by the identity write) still carries zeros
         Assert.Equal(0, instance.LastLaunch());
         Assert.Equal(0, instance.TotalTimePlayed());
@@ -312,10 +340,15 @@ public class InstanceTests : IDisposable
         ]);
 
         // the migration pass materializes BOTH halves before the store reads anything (the
-        // trio's seed lands in instance-state.json, the gate-folded payload in instance.json)
+        // trio's seed lands in playtime.json, the gate-folded payload in instance.json —
+        // stamped at the current descriptor version, its write created the file)
         TestLegacyConversion.ConvertOne(new AbsolutePath(_root));
         Assert.True(File.Exists(JsonPath));
-        Assert.True(File.Exists(StatePath));
+        Assert.True(File.Exists(PlaytimePath));
+        using (var doc = JsonDocument.Parse(File.ReadAllText(JsonPath)))
+        {
+            Assert.Equal(1, doc.RootElement.GetProperty("formatVersion").GetInt32());
+        }
 
         var instance = new MinecraftInstance(Settings(), new AbsolutePath(_root));
         // reads come from the converted layer (gate honored: gate=true keeps the value)
@@ -336,6 +369,38 @@ public class InstanceTests : IDisposable
         Assert.Equal("0123456789abcdef0123456789abcdef", reloaded.Uuid);
         Assert.Equal(2048, Variant.AsInt(reloaded.Settings.Get("MaxMemAlloc")));
         Assert.Equal(3600, reloaded.TotalTimePlayed());
+    }
+
+    [Fact]
+    public void Conversion_TrioSeed_Takes_Legacy_Values_Only_Until_Playtime_Exists()
+    {
+        // a pass interrupted after the trio's seed left playtime.json behind but no
+        // instance.json — the directory is still pending, so the retry runs the seed step
+        // again against a cfg whose trio values differ. Re-runnability (§8): the legacy
+        // value never replaces a value that is set, so the earlier seed survives and only
+        // the config half completes.
+        File.WriteAllLines(_cfgPath,
+        [
+            "[General]",
+            "name=Retry Inst",
+            "uuid=0123456789abcdef0123456789abcdef",
+            "InstanceType=OneSix",
+            "totalTimePlayed=3600",
+        ]);
+        File.WriteAllText(PlaytimePath,
+            """{"stateVersion":1,"lastLaunchTime":1700000000000,"lastTimePlayed":120,"totalTimePlayed":99}""");
+
+        Assert.True(TestLegacyConversion.ConvertOne(new AbsolutePath(_root)));
+        Assert.True(File.Exists(JsonPath)); // the interrupted config half completed
+
+        var instance = new MinecraftInstance(Settings(), new AbsolutePath(_root));
+        Assert.Equal("Retry Inst", instance.Name());
+        Assert.Equal(99, instance.TotalTimePlayed()); // the first seed, not the cfg's 3600
+        Assert.Equal(1700000000000, instance.LastLaunch());
+        Assert.Equal(120, Variant.AsLong(instance.Settings.Get("lastTimePlayed")));
+
+        // fully converted: a further pass is a no-op
+        Assert.False(TestLegacyConversion.ConvertOne(new AbsolutePath(_root)));
     }
 
     [Fact]
@@ -450,15 +515,17 @@ public class InstanceTests : IDisposable
 
         Assert.True(TestLegacyConversion.ConvertOne(new AbsolutePath(_root)));
 
-        // the converted instance.json: the garbage pair is absent (null — inherit; under
+        // the converted layers: the garbage pair is absent (null — inherit; under
         // the old AsInt coercion MinMemAlloc would read 0, a value the instance rules
-        // refuse at every later store write), the readable members landed
-        var store = new InstanceConfigStore(new AbsolutePath(_root), TestInstanceEnvironment.Default());
-        Assert.Equal("Garbage Inst", store.Current.Identity.Name);
-        Assert.Null(store.Current.Launch.Memory.MinMemAlloc);
-        Assert.Equal(2048, store.Current.Launch.Memory.MaxMemAlloc);
-        Assert.Null(store.Current.Launch.Window.MinecraftWinWidth);
-        Assert.Equal(480, store.Current.Launch.Window.MinecraftWinHeight);
+        // refuse at every later store write), the readable members landed in the
+        // settings files, the identity in instance.json
+        var descriptor = new InstanceDescriptorStore(new AbsolutePath(_root), TestInstanceEnvironment.Default());
+        Assert.Equal("Garbage Inst", descriptor.Current.Identity.Name);
+        var settings = new InstanceSettingsStore(new AbsolutePath(_root), TestInstanceEnvironment.Default());
+        Assert.Null(settings.Current.Launch.Memory.MinMemAlloc);
+        Assert.Equal(2048, settings.Current.Launch.Memory.MaxMemAlloc);
+        Assert.Null(settings.Current.Launch.Window.MinecraftWinWidth);
+        Assert.Equal(480, settings.Current.Launch.Window.MinecraftWinHeight);
     }
 
     [Fact]
@@ -477,6 +544,52 @@ public class InstanceTests : IDisposable
         var instance = new MinecraftInstance(Settings(), new AbsolutePath(_root));
         Assert.False(Variant.AsBool(instance.Settings.Get("OverrideMemory")));
         Assert.Equal(4096, Variant.AsInt(instance.Settings.Get("MaxMemAlloc"))); // user layer
+    }
+
+    [Fact]
+    public void Conversion_Renames_A_Thin_DotMinecraft_GameRoot()
+    {
+        // the game directory settles by a rename, not by a store, as the directory enters
+        // Flint's layout (docs/reform/LAYERING.md section 8): only .minecraft exists, so it
+        // becomes minecraft — the game content moves with it
+        File.WriteAllLines(_cfgPath, ["[General]", "name=Rename Inst"]);
+        Directory.CreateDirectory(Path.Combine(_root, ".minecraft", "saves"));
+        File.WriteAllText(Path.Combine(_root, ".minecraft", "options.txt"), "keepMe=1\n");
+
+        Assert.True(TestLegacyConversion.ConvertOne(new AbsolutePath(_root)));
+
+        Assert.False(Directory.Exists(Path.Combine(_root, ".minecraft")));
+        Assert.True(File.Exists(Path.Combine(_root, "minecraft", "options.txt")));
+        Assert.True(Directory.Exists(Path.Combine(_root, "minecraft", "saves")));
+    }
+
+    [Fact]
+    public void Conversion_Keeps_A_Duplicated_GameRoot_And_Reports_It()
+    {
+        // both names present: minecraft is already the game directory, so nothing moves and
+        // the .minecraft copy is left in place — but the duplication is reported
+        File.WriteAllLines(_cfgPath, ["[General]", "name=Both Inst"]);
+        Directory.CreateDirectory(Path.Combine(_root, ".minecraft"));
+        File.WriteAllText(Path.Combine(_root, ".minecraft", "dot.txt"), "dot");
+        Directory.CreateDirectory(Path.Combine(_root, "minecraft"));
+        File.WriteAllText(Path.Combine(_root, "minecraft", "plain.txt"), "plain");
+
+        var sink = new TestLogSink();
+        var factory = LoggerFactory.Create(builder => builder.AddProvider(sink));
+        try
+        {
+            Assert.True(LegacyInstanceConversion.ConvertOne(new AbsolutePath(_root),
+                new InstanceEnvironment(null, TestValidation.Validation, factory)));
+
+            Assert.True(File.Exists(Path.Combine(_root, ".minecraft", "dot.txt")));
+            Assert.True(File.Exists(Path.Combine(_root, "minecraft", "plain.txt")));
+            Assert.True(sink.Has(LogLevel.Warning, typeof(LegacyInstanceConversion).FullName!, "minecraft"),
+                "the duplicated game directory must be reported");
+        }
+        finally
+        {
+            factory.Dispose();
+        }
     }
 
     [Fact]

@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 FlintLauncher Contributors
 //
 // Tests: the configuration-record rules (docs/VALIDATION.md section 4.2) — the user layer
-// (FlintConfigFile) and the instance layer (InstanceConfigFile) bind a rule to a set value
+// (FlintConfigFile) and the instance layer (InstanceSettingsFile) bind a rule to a set value
 // only (unset/null passes), the resolved defaults satisfy every rule, and each failure
 // reports its camelCase member path.
 
@@ -43,7 +43,7 @@ public class FlintConfigValidationTests : IDisposable
     [Fact]
     public void An_All_Unset_Instance_Layer_Passes_Every_Rule()
     {
-        var outcome = Validation.Validate(InstanceConfigFile.Default());
+        var outcome = Validation.Validate(InstanceSettingsFile.Default());
 
         Assert.True(outcome.Succeeded);
         Assert.Empty(outcome.Failures);
@@ -119,7 +119,7 @@ public class FlintConfigValidationTests : IDisposable
     {
         // the instance layer is a raw layer: it cannot see the values it inherits, so the
         // pair is compared over the resolved user layer only
-        var outcome = Validation.Validate(new InstanceConfigFile
+        var outcome = Validation.Validate(new InstanceSettingsFile
         {
             Launch = new InstanceLaunchConfig
             {
@@ -133,7 +133,7 @@ public class FlintConfigValidationTests : IDisposable
     [Fact]
     public void Instance_Memory_Accepts_The_Limits()
     {
-        var outcome = Validation.Validate(new InstanceConfigFile
+        var outcome = Validation.Validate(new InstanceSettingsFile
         {
             Launch = new InstanceLaunchConfig
             {
@@ -147,7 +147,7 @@ public class FlintConfigValidationTests : IDisposable
     [Fact]
     public void Instance_MinMemAlloc_Outside_8_To_1048576_Fails()
     {
-        var outcome = Validation.Validate(new InstanceConfigFile
+        var outcome = Validation.Validate(new InstanceSettingsFile
         {
             Launch = new InstanceLaunchConfig
             {
@@ -161,7 +161,7 @@ public class FlintConfigValidationTests : IDisposable
     [Fact]
     public void Instance_MaxMemAlloc_Outside_8_To_1048576_Fails()
     {
-        var outcome = Validation.Validate(new InstanceConfigFile
+        var outcome = Validation.Validate(new InstanceSettingsFile
         {
             Launch = new InstanceLaunchConfig
             {
@@ -408,7 +408,7 @@ public class FlintConfigValidationTests : IDisposable
     [Fact]
     public void Instance_Window_Size_Of_1_Passes()
     {
-        var outcome = Validation.Validate(new InstanceConfigFile
+        var outcome = Validation.Validate(new InstanceSettingsFile
         {
             Launch = new InstanceLaunchConfig
             {
@@ -422,7 +422,7 @@ public class FlintConfigValidationTests : IDisposable
     [Fact]
     public void Instance_Window_Size_Below_1_Fails_Both_Members()
     {
-        var outcome = Validation.Validate(new InstanceConfigFile
+        var outcome = Validation.Validate(new InstanceSettingsFile
         {
             Launch = new InstanceLaunchConfig
             {

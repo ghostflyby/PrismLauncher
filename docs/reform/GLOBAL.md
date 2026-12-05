@@ -1,7 +1,6 @@
 # 全局设计总纲（架构革新 · global）
 
-状态：**决议已定**（G1–G4，2026-10-02）；基建与装配序列为统一迁移批次的约束性输入。
-输入：[CONFIG.md](CONFIG.md) / [STATE.md](STATE.md) / [DATA.md](DATA.md) / [CACHE.md](CACHE.md) 四决议 + 2026-10-02 全局联动讨论。本文是统一迁移批次设计的总纲；四份聚类文档的决议原文不动。
+输入：[CONFIG.md](CONFIG.md) / [STATE.md](STATE.md) / [DATA.md](DATA.md) / [CACHE.md](CACHE.md) 四决议与 [LAYERING.md](LAYERING.md)。本文是统一迁移批次设计的总纲；文件集合与装配序列以 LAYERING.md 的目标布局和迁移章节为准。
 
 ---
 
@@ -41,7 +40,7 @@
 
 | 基建 | 内容 |
 |---|---|
-| **TypedJsonFile\<T\>** | 强类型 JSON 文件基建：load-or-default + record 合并 + 原子写 + `stateVersion` 演进。覆盖：flint.json、groups 文件、instance.json、instance-state.json、launcher-state.json、migration/\*.json（secrets.json 在 FileSecretStore 内部同机制）。全部源生成注册 FlintJsonContext，AOT 冒烟清单集中管理 |
+| **TypedJsonFile\<T\>** | 强类型 JSON 文件基建：load-or-default + record 合并 + 原子写 + `stateVersion` 演进。覆盖：flint.json（两份）、groups 文件、instance.json、settings.json（两份）、playtime.json、launcher-state.json、migration/\*.json（secrets.json 在 FileSecretStore 内部同机制）。存储记录源生成注册进 Core 的 `StoreJsonContext`，缩进写出（[LAYERING.md](LAYERING.md) §6）；AOT 冒烟清单集中管理 |
 | **ResolveInstance 单一入口** | D2 链（inode→uuid→dirname）的唯一实现点；**全部**端点（含 worlds/screenshots/mods/skins 内容端点）禁直接 `GetInstanceById`——列入代码审查清单 |
 | **统一测试夹具** | 五根临时目录盖章助手（TestFlintPaths），替代 E6 删除的裸夹具兜底；与静态残余清理（collections 14 例清单）、PortAllocator 协作 |
 | **装配序列** | 见 §2，顺序即依赖 |
@@ -53,17 +52,17 @@
 3. **secrets init**（data/secrets.json，0600）
 4. **state 装载**（launcher-state.json + migration 决定记录读）——先于 config 导入，因为导入要向 state 摘键（C9）
 5. **flint-legacy 迁移探测/执行**（G2，eager 一次）
-6. **config 加载/INI 导入**（flint.json ← flint.cfg ← prismlauncher.cfg/polymc.cfg/multimc.cfg|mmc.cfg 双名；三键重定向 secrets；gate=C7 折叠）
+6. **config 加载 → launcher 自身布局演进 → INI 导入**（演进自动运行、先于 INI 投影，[LAYERING.md](LAYERING.md) §8；导入链 flint.json ← flint.cfg ← prismlauncher.cfg/polymc.cfg/multimc.cfg|mmc.cfg 双名；三键重定向 secrets；gate=C7 折叠）
 7. **InstanceGroupModel 装配**（config groups + state hidden，G4）
 8. **store/cache 挂载表注册 + 账本 `Load()`**（E6 回归上游形态）
-9. **data 装配**：accounts（0600）→ instances 发现（D2 inode 索引）→ IconPool（IconsDir，D5）→ skins（SkinsDir，D6）
+9. **data 装配**：accounts（0600）→ 实例目录演进（[LAYERING.md](LAYERING.md) §8，先于发现）→ instances 发现（D2 inode 索引）→ IconPool（IconsDir，D5）→ skins（SkinsDir，D6）
 10. **API**（v1，G3）
 
 ## 3. 连线清单（统一批次内的具体接线）
 
 - `JavaDir` 设置语义随 E2 指向 store；`JavaRoot` 锚从 data 移 store（JavaInstallList/JavaUtils/LaunchServices 接线）。
 - dirs 组收拾：CentralModsDir 死（D8）、IconsDir/SkinsDir 由模型遵守（D5/D6）、DownloadsDir 保持本机。
-- instance-state.json 与 launcher-state.json 共用 TypedJsonFile 的 `stateVersion` 演进（D4/S5 对齐）。
+- `playtime.json` 与 `launcher-state.json` 共用 TypedJsonFile 的 `stateVersion` 演进（D4/S5 对齐）。
 - 全部实例端点切 ResolveInstance；rename 流程简化落地（D3：去 LoadList 重载与手工搬组）。
 - `--data-dir` 语义收窄波及 WebHostBuilder 的解析与全部测试旗标用法。
 - 旧文档落停：docs/MAPPING.md、UI-API-MAPPING.md 的相应条目随批次更新（news 删除、settings 强类型、/store 新面）。
@@ -71,4 +70,4 @@
 ## 4. 开放点（归统一迁移批次实施设计）
 
 - home 布局子目录名即 `X/{config,data,store,cache,state}`（本文明示）；`FLINT_HOME` env 名。
-- 各聚类文档既有开放点继续有效：base 表裁剪与 `/store/status` schema（CACHE §3）、groups 文件命名与 GroupFilePath 去留（DATA §3 / C8）、instance.cfg↔instance.json 双轨判定（C5/D4）、migration 记录 bytes 口径（STATE §4）。
+- 各聚类文档既有开放点继续有效：base 表裁剪（CACHE §3）、GroupFilePath 去留（DATA §3 / C8）、`/settings` 视图的来源层报告（CONFIG §3）、migration 记录 bytes 口径（STATE §4）。

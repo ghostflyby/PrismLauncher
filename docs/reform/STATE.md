@@ -1,7 +1,6 @@
 # State 聚类设计（架构革新 · state）
 
-状态：**决议已定**（2026-10-02）。
-事实输入：[FILE-LAYOUT-ANALYSIS.md](FILE-LAYOUT-ANALYSIS.md)（§1 现状清单、§3 XDG 映射）+ 2026-10-02 讨论；承接 config 决议的收容对象（CONFIG.md C8 hidden、C9 伪配置、C4 过渡参照）。
+事实输入：[FILE-LAYOUT-ANALYSIS.md](archive/FILE-LAYOUT-ANALYSIS.md)（§1 现状清单、§3 XDG 映射）；承接 config 决议的收容对象（CONFIG.md C8 hidden、C9 伪配置、C4 过渡参照）。
 
 ---
 
@@ -9,11 +8,11 @@
 
 | # | 决议 |
 |---|---|
-| **S1** | **state root 独立可注入**（C1 五根之一，E1 修订）：`--state-dir` / `FLINT_STATE_DIR`，平台默认由 `FlintPaths` 吸收——Linux `$XDG_STATE_HOME/flint`；macOS state → `~/Library/Application Support/Flint/state`、logs 例外走 `~/Library/Logs/Flint`（平台惯例优先）；Windows `%LOCALAPPDATA%/Flint/state`（机器本地，不 roaming）。 |
-| **S2** | **api-token 零落盘，宿主注入**：优先级 `--api-token`/`FLINT_API_TOKEN`（宿主全权负责客户端取 token）→ 缺省裸跑 = 临时生成（进程内持有，启动时 Information 打一行，**不写任何文件**；用户 2026-10-02 确认可行）。`--no-auth` 保留为宿主显式选择的回环信任模式。现存 `<dataDir>/api-token` 统一批次删除，不做兼容读取。语义：token 生命周期 = 进程生命周期，宿主重启即轮换；核心不拥有凭据文件（accounts 归 secret store、API 凭据归宿主）。 |
+| **S1** | **state root 独立可注入**（C1 五根之一）：`--state-dir` / `FLINT_STATE_DIR`，平台默认由 `FlintPaths` 吸收——Linux `$XDG_STATE_HOME/flint`；macOS state → `~/Library/Application Support/Flint/state`、logs 例外走 `~/Library/Logs/Flint`（平台惯例优先）；Windows `%LOCALAPPDATA%/Flint/state`（机器本地，不 roaming）。 |
+| **S2** | **api-token 零落盘，宿主注入**：优先级 `--api-token`/`FLINT_API_TOKEN`（宿主全权负责客户端取 token）→ 缺省裸跑 = 临时生成（进程内持有，启动时 Information 打一行，**不写任何文件**；用户确认可行）。`--no-auth` 保留为宿主显式选择的回环信任模式。现存 `<dataDir>/api-token` 统一批次删除，不做兼容读取。语义：token 生命周期 = 进程生命周期，宿主重启即轮换；核心不拥有凭据文件（accounts 归 secret store、API 凭据归宿主）。 |
 | **S3** | **nomigrate 空标记 → 迁移决定记录**：`<state-root>/migration/<source>.json`，schema `{ source, decision: "imported"|"declined", at, mode: "cow"|"move"|"copy", instances, bytes }`。`DataMigration.Decide` 改读记录；统一批次读到旧 `<source>_nomigrate.txt` → 生成 `declined@unknown` 记录并删除旧文件。收益：可审计、API 可展示上次迁移结果。 |
 | **S4** | **logs = logger 后端锚点，不进状态模型**：`RollingFileLoggerProvider` 锚点从 `dataDir/logs` 改 `StateRoot/logs`（macOS 落 `~/Library/Logs/Flint`）。滚动 5 代、逐行 flush、`--log-level` 全部不动。logs 是诊断输出，不是状态存储的业务成员。 |
-| **S5** | **launcher-state.json 单文件强类型**：收容 C9 伪配置 + C8 hidden + java 探测缓存（见 §2 schema）。无分层、变更即时原子写、源生成 record 注册进 FlintJsonContext（AOT 红线）。**java 探测缓存从五个全局设置键互覆盖改为路径键控 map**——顺带修掉"同机多 JVM 只记得最后一个"的真缺陷，同路径免重扫。 |
+| **S5** | **launcher-state.json 单文件强类型**：收容 C9 伪配置 + C8 hidden + java 探测缓存（见 §2 schema）。无分层、变更即时原子写、源生成 record 注册进 Core 的 `StoreJsonContext`，缩进写出（AOT 红线，[LAYERING.md](LAYERING.md) §6）。其中的总游玩时间（TotalPlayTime/TotalPlayTimeMigrated）是可同步数据，留在本机的 state 文件里只是过渡，落位待设计（[LAYERING.md](LAYERING.md) §9）。**java 探测缓存从五个全局设置键互覆盖改为路径键控 map**——顺带修掉"同机多 JVM 只记得最后一个"的真缺陷，同路径免重扫。 |
 | **S6** | **取舍原则**：少量 kv + 小集合 → 单文件（launcher-state.json）；有生命周期/会增长的实体 → 每实体一文件（migration/*.json）。状态**不分层**（全为进程/机器级）；实例级运行时数据（lastLaunchTime/totalTimePlayed）归实例自己，data 聚类议题。state-root 整体注入即满足集成前提，不做文件级替换。 |
 | **S7** | **顺手修**（并入统一批次）：`PrismImport.cs:213` 硬编码 `SetDoNotMigrate(…, "prism")` → 传实际源名（candidates 已支持 polymc/multimc，现状无害、属待修隐患）。 |
 

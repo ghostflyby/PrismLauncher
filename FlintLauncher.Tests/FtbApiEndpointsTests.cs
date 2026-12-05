@@ -160,16 +160,17 @@ public class FtbApiEndpointsTests : IDisposable
         Assert.Equal("FTB API Import", created.GetProperty("name").GetString());
 
         // the committed instance carries the version payload's files: sha1-verified direct
-        // downloads below .minecraft/<path>/<name>, the CurseForge-only file resolved
-        // through the Flame layer and the server-only file skipped
+        // downloads below minecraft/<path>/<name> (every installer creates minecraft/), the
+        // CurseForge-only file resolved through the Flame layer and the server-only file
+        // skipped
         var staging = Path.Combine(host.DataDir, "instances", id);
         Assert.Equal(fixture.ModBytes,
-            await File.ReadAllBytesAsync(Path.Combine(staging, ".minecraft", "mods", "testmod.jar")));
+            await File.ReadAllBytesAsync(Path.Combine(staging, "minecraft", "mods", "testmod.jar")));
         Assert.Equal(fixture.ConfigBytes,
-            await File.ReadAllBytesAsync(Path.Combine(staging, ".minecraft", "config", "test.cfg")));
+            await File.ReadAllBytesAsync(Path.Combine(staging, "minecraft", "config", "test.cfg")));
         Assert.Equal(_cfBytes,
-            await File.ReadAllBytesAsync(Path.Combine(staging, ".minecraft", "mods", "cfmod.jar")));
-        Assert.False(File.Exists(Path.Combine(staging, ".minecraft", "mods", "servermod.jar")));
+            await File.ReadAllBytesAsync(Path.Combine(staging, "minecraft", "mods", "cfmod.jar")));
+        Assert.False(File.Exists(Path.Combine(staging, "minecraft", "mods", "servermod.jar")));
 
         // components: net.minecraft + the forge modloader target
         using var doc = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(staging, "mmc-pack.json")));
@@ -289,7 +290,7 @@ public class FtbApiEndpointsTests : IDisposable
         // the override built a derived client; the shared one keeps its (bogus) base URL
         Assert.Equal("http://127.0.0.1:9", deadClient.Options.BaseUrl);
         Assert.True(File.Exists(Path.Combine(host.DataDir, "instances", "Test FTB Pack",
-            ".minecraft", "mods", "testmod.jar")));
+            "minecraft", "mods", "testmod.jar")));
     }
 
     [Fact]

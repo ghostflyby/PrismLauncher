@@ -52,22 +52,40 @@ public sealed class PrismImportCompletion(
             // a remount failure must not break the task terminal event
         }
 
+        var evolved = false;
         try
         {
-            // the config projection over what the import landed: the secret trio →
-            // ISecretStore, the state keys → LauncherStateStore, the rest → flint.json
-            // (merge semantics — a value the user already wrote wins over the INI). A run
-            // seals the candidate view's one-shot record: the chain file stays on disk and
-            // would otherwise be re-proposed forever.
-            if (FlintConfigImporter.Import(paths, config, secrets, state) is { ImportedIni: not null } import)
-            {
-                FlintMigration.SealConfigDecision(migrationDecisions);
-                ReportRefused(import.Rejected);
-            }
+            // the launcher layout evolves before the projection: the INI merge reads the
+            // raw layer's absence, which a still-resolved flint.json cannot speak — a
+            // failed evolution short-circuits the projection (and its seal), the chain
+            // file stays on disk, and the next start (or manual run) retries the pass
+            ReportRefused(FlintLayeringEvolution.Run(config, migrationDecisions));
+            evolved = true;
         }
         catch
         {
-            // a projection failure must not break the task terminal event
+            // an evolution failure must not break the task terminal event
+        }
+
+        if (evolved)
+        {
+            try
+            {
+                // the config projection over what the import landed: the secret trio →
+                // ISecretStore, the state keys → LauncherStateStore, the rest → the config
+                // files (merge semantics — a value that is already set wins over the INI).
+                // A run seals the candidate view's one-shot record: the chain file stays
+                // on disk and would otherwise be re-proposed forever.
+                if (FlintConfigImporter.Import(paths, config, secrets, state) is { ImportedIni: not null } import)
+                {
+                    FlintMigration.SealConfigDecision(migrationDecisions);
+                    ReportRefused(import.Rejected);
+                }
+            }
+            catch
+            {
+                // a projection failure must not break the task terminal event
+            }
         }
 
         try

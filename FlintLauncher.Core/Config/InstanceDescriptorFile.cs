@@ -1,26 +1,35 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // SPDX-FileCopyrightText: 2026 FlintLauncher Contributors
 //
-// The instance.json record domain — Identity / Launch / Managed / Export / Misc — the
-// same domain split as the core config. One file per instance directory next
-// to the untouched mmc-pack.json + patches/ (read-compat) and the machine-local
-// instance-state.json (the runtime time trio lives there, not here).
+// The instance.json record domain — the descriptor root plus the pre-layering reader
+// root, over the shared Identity / Managed / Export / Launch / Misc domain records. One
+// file per instance directory next to the untouched mmc-pack.json + patches/
+// (read-compat) and playtime.json (the runtime time trio lives there, not here).
 //
-// Layering shape: every MEMBER is NULLABLE — null means "not set at this layer,
-// inherit from the user layer (flint.json) below". The gate booleans of the old instance.cfg
-// (OverrideMemory & co) DEGENERATE to "is any member of the domain non-null";
-// the reader is <see cref="InstanceConfigKeys"/>, which resolves each key as
-// instance-layer ?? user-layer and derives the gates. There are no property defaults on
-// layered members on purpose: the user layer (flint.json's record defaults) is the single
-// default source. Instance-ONLY keys (Identity, JoinServer*, Export, …) have no lower layer;
-// their defaults stay where the C++ RegisterSetting calls had them — the Setting
-// registrations in BaseInstance/MinecraftInstance (Setting.Get falls back to them).
+// Layering shape: the DESCRIPTOR record is the data of an instance (identity, type,
+// managed pack, linked instances, export metadata; docs/reform/LAYERING.md sections 3
+// and 4) plus the format version stamp of section 8. Its former config members (the
+// Launch families and the Misc scalars) live in the settings files, which
+// <see cref="InstanceSettingsStore" /> reads and whose record reuses the
+// Launch/Console/GameTime domain records unchanged. The gate booleans of the old
+// instance.cfg (OverrideMemory & co) degenerate to "any member of the family non-null
+// at the instance layer" and are stored in no file; the reader is
+// <see cref="InstanceConfigKeys" />. Every layered member stays NULLABLE (null = not
+// set), and no layered member carries a property default: the user layer's record
+// defaults are the single default source.
+//
+// The LEGACY record is the pre-layering instance.json — descriptor data and instance
+// config in one file — kept as the read side of the instance evolution
+// (docs/reform/LAYERING.md section 8). Nothing writes it anymore: a descriptor write
+// serializes the slim record, and the descriptor store preserves a pre-layering file's
+// source beside itself when a write rewrites it, so the members stay readable until
+// the evolution has carried them over.
 //
 // uuid belongs to Identity (identity is not state) and is the addressing chain's persistent
 // handle; the INI import carries a Prism instance.cfg's uuid over VERBATIM so references
 // survive the format switch.
 //
-// All types are registered into FlintJsonContext (AOT red line: a missing root registration
+// All types are registered into StoreJsonContext (AOT red line: a missing root registration
 // is a runtime failure, not a compile error).
 
 using System.ComponentModel.DataAnnotations;
@@ -30,18 +39,57 @@ using Microsoft.Extensions.Validation;
 
 namespace FlintLauncher.Core.Config;
 
-/// <summary>The instance.json root. One object with a camelCase member per domain;
-/// absent scalar members inherit from the user layer or the registered defaults.</summary>
+/// <summary>The instance.json root — the instance data descriptor: identity, type, managed
+/// pack, linked instances and export metadata (docs/reform/LAYERING.md sections 3 and 4),
+/// plus the format version stamp of section 8. One object with a camelCase member per
+/// domain; the config members of the pre-layering shape are not here anymore.</summary>
 [ValidatableType]
-public sealed record InstanceConfigFile
+public sealed record InstanceDescriptorFile
 {
-    /// <summary>The fresh-instance shape: every scalar unset, every domain constructed.</summary>
-    public static InstanceConfigFile Default() => new();
+    /// <summary>The descriptor format version Flint writes; a descriptor whose bytes do not
+    /// carry it is a pre-layering source (the instance evolution's gate).</summary>
+    public const int CurrentVersion = 1;
+
+    /// <summary>The fresh shape: every scalar unset, every domain constructed, no version
+    /// stamp — a fresh payload stays unstamped until its store's first write lands one.</summary>
+    public static InstanceDescriptorFile Default() => new();
+
+    public InstanceIdentityConfig Identity { get; init; } = new();
+    public InstanceManagedConfig Managed { get; init; } = new();
+    public InstanceExportConfig Export { get; init; } = new();
+
+    /// <summary>The format discriminator ("OneSix" is the only instantiable type; "" and
+    /// unset inherit the OneSix default, unknown types load as NullInstance). Defaults to
+    /// OneSix through its Setting registration.</summary>
+    public string? InstanceType { get; init; }
+
+    /// <summary>The persisted reference form is the instance uuid. This layer stores the
+    /// list VERBATIM — the INI import lands whatever the Prism cfg carried (dirnames), and
+    /// the conversion to uuids is the discovery-side pass (InstanceList
+    /// ConvertLinkedInstanceReferences after each LoadList; unresolvable entries are retried
+    /// the next round, like the group-file members). The C++ stored the same list as a JSON
+    /// string — here it is a real array.</summary>
+    public IReadOnlyList<string>? LinkedInstances { get; init; }
+
+    /// <summary>The descriptor format version; absent from the bytes (null) marks a
+    /// pre-layering descriptor. No property initializer on purpose: a defaulted member
+    /// would erase the absence signal the instance evolution gates on.</summary>
+    public int? FormatVersion { get; init; }
+}
+
+/// <summary>The pre-layering instance.json root — the descriptor data and the instance
+/// config of section 3 in one record. The read side of the instance evolution
+/// (docs/reform/LAYERING.md section 8); nothing writes it anymore.</summary>
+[ValidatableType]
+public sealed record LegacyInstanceConfigFile
+{
+    /// <summary>The shape every legacy file loads as: every scalar unset, every domain constructed.</summary>
+    public static LegacyInstanceConfigFile Default() => new();
 
     public InstanceIdentityConfig Identity { get; init; } = new();
     public InstanceLaunchConfig Launch { get; init; } = new();
     public InstanceManagedConfig Managed { get; init; } = new();
-    public InstanceExportConfig Export { get; init; } = new();
+    public LegacyInstanceExportConfig Export { get; init; } = new();
     public InstanceMiscConfig Misc { get; init; } = new();
 }
 
@@ -61,8 +109,10 @@ public sealed record InstanceIdentityConfig
     public List<ShortcutData>? Shortcuts { get; init; }
 }
 
-/// <summary>The layered launch settings (the override families): java / memory / window /
-/// commands / env / performance / nativeLib.</summary>
+/// <summary>The launch settings (the override families): java / memory / window /
+/// commands / env / performance / nativeLib. The settings record reuses this record
+/// unchanged — these are the settings files' members; the legacy reader record keeps the
+/// domain for the pre-layering reads.</summary>
 public sealed record InstanceLaunchConfig
 {
     public InstanceJavaConfig Java { get; init; } = new();
@@ -159,9 +209,24 @@ public sealed record InstanceManagedConfig
     public string? Url { get; init; }
 }
 
-/// <summary>Modpack-export metadata (the Export family) plus the selected profiler — all
-/// instance-only keys (no global layer).</summary>
+/// <summary>Modpack-export metadata (the Export family) — instance data.</summary>
 public sealed record InstanceExportConfig
+{
+    public string? Name { get; init; }
+    public string? Version { get; init; }
+    public string? Summary { get; init; }
+    public string? Author { get; init; }
+    public bool? OptionalFiles { get; init; }
+
+    /// <summary>Unset = "not configured" (the C++ registered it without a default).</summary>
+    public int? RecommendedRam { get; init; }
+}
+
+/// <summary>The pre-layering Export domain: the export members plus the profiler, which
+/// rode inside the export record until the settings split moved it to
+/// <see cref="InstanceSettingsFile.Profiler" /> — the legacy reader keeps the member so
+/// the instance evolution can carry the value over.</summary>
+public sealed record LegacyInstanceExportConfig
 {
     public string? Name { get; init; }
     public string? Version { get; init; }
@@ -175,10 +240,11 @@ public sealed record InstanceExportConfig
     public string? Profiler { get; init; }
 }
 
-/// <summary>Everything instance-layer that is neither Identity nor one of the Launch
-/// families: the console/game-time override families, the miscellaneous gate pair
-/// (CloseAfterLaunch/QuitAfterGameStop), OnlineFixes (OverrideLegacySettings), the mod
-/// loader list (OverrideModDownloadLoaders) and the instance-only keys.</summary>
+/// <summary>The pre-layering Misc domain: the config half (console/game-time families,
+/// the miscellaneous scalars) moved to <see cref="InstanceSettingsFile" />, and the
+/// descriptor half (InstanceType, LinkedInstances) moved to the
+/// <see cref="InstanceDescriptorFile" /> root — the members keep their pre-layering byte
+/// positions here for the legacy reader, which the instance evolution reads.</summary>
 public sealed record InstanceMiscConfig
 {
     // ---- layered override families (null member = inherit)

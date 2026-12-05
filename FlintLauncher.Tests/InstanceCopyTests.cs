@@ -6,8 +6,10 @@
 // upstream MainWindow::on_actionCopyInstance_triggered flow (dialog -> task -> staging).
 // the source here is Prism format (instance.cfg, read-only); the copy's metadata fixups
 // run through the typed adapter, so the staged folder commits as Flint format (instance.json
-// + instance-state.json) while the copied cfg stays untouched on disk.
+// + settings.json + playtime.json) while the copied cfg stays untouched on disk.
 
+using System.Text.Json;
+using FlintLauncher.Core;
 using FlintLauncher.Core.Config;
 using FlintLauncher.Core.Instances;
 using FlintLauncher.Core.IO;
@@ -37,6 +39,8 @@ public class InstanceCopyTests : IDisposable
             "InstanceType=OneSix",
             "name=Source",
             "totalTimePlayed=1234",
+            "OverrideWindow=true",
+            "MinecraftWinWidth=1280",
         ]);
         // the migration pass a Prism-format source goes through before the list sees it
         TestLegacyConversion.Convert(new AbsolutePath(_instancesDir));
@@ -48,6 +52,12 @@ public class InstanceCopyTests : IDisposable
         Directory.CreateDirectory(Path.Combine(gameRoot, "mods"));
         File.WriteAllText(Path.Combine(gameRoot, "mods", "somemod.jar"), "mod");
         File.WriteAllText(Path.Combine(gameRoot, "options.txt"), "option=value");
+
+        // launcher-owned non-roaming content: the whole-directory copy has no .local
+        // exclusion (docs/reform/LAYERING.md section 9 keeps that open), so the natives
+        // folder of a running launch rides along
+        Directory.CreateDirectory(Path.Combine(_sourceDir, ".local", "natives"));
+        File.WriteAllText(Path.Combine(_sourceDir, ".local", "natives", "liblwjgl.dylib"), "natives");
     }
 
     public void Dispose()
@@ -145,9 +155,26 @@ public class InstanceCopyTests : IDisposable
         Assert.True(File.Exists(Path.Combine(copiedDir, "minecraft", "saves", "World One", "level.dat")));
         Assert.True(File.Exists(Path.Combine(copiedDir, "minecraft", "mods", "somemod.jar")));
         Assert.True(File.Exists(Path.Combine(copiedDir, "minecraft", "options.txt")));
-        // the copied source cfg rides along untouched; the copy's OWN layer is instance.json
+        Assert.True(File.Exists(Path.Combine(copiedDir, ".local", "natives", "liblwjgl.dylib")));
+        // the copied source cfg rides along untouched; the copy's OWN layer is the Flint
+        // file set: descriptor + the converted settings + playtime
         Assert.True(File.Exists(Path.Combine(copiedDir, "instance.cfg")));
         Assert.True(File.Exists(Path.Combine(copiedDir, "instance.json")));
+
+        // the copy's descriptor is the source's, directory copy included — it carries the
+        // source's format version stamp (the conversion stamped the source when it
+        // materialized instance.json; an unstamped source would carry an unstamped copy,
+        // and the instance evolution owns that case)
+        var copiedDescriptor = JsonSerializer.Deserialize(
+            await File.ReadAllTextAsync(Path.Combine(copiedDir, "instance.json")),
+            StoreJsonContext.Default.InstanceDescriptorFile);
+        Assert.NotNull(copiedDescriptor);
+        Assert.Equal(1, copiedDescriptor.FormatVersion);
+        var copiedSettings = JsonSerializer.Deserialize(
+            await File.ReadAllTextAsync(Path.Combine(copiedDir, "settings.json")),
+            StoreJsonContext.Default.InstanceSettingsFile);
+        Assert.NotNull(copiedSettings);
+        Assert.Equal(1280, copiedSettings.Launch.Window.MinecraftWinWidth);
 
         // reload from disk through the list: id = folder name, new uuid, new name/icon
         list.LoadList();
@@ -160,9 +187,9 @@ public class InstanceCopyTests : IDisposable
         Assert.Equal("Copied", list.GetInstanceGroup("Source Copy"));
 
         // keepPlaytime=true: the copied playtime survives (the source's read-only cfg seed
-        // was carried into the copy's instance-state.json)
-        var copyState = await File.ReadAllTextAsync(Path.Combine(copiedDir, "instance-state.json"));
-        Assert.Contains("1234", copyState);
+        // was carried into the copy's playtime.json)
+        var copyPlaytime = await File.ReadAllTextAsync(Path.Combine(copiedDir, "playtime.json"));
+        Assert.Contains("1234", copyPlaytime);
     }
 
     [Fact]
@@ -180,12 +207,18 @@ public class InstanceCopyTests : IDisposable
         // the copied cfg still carries the source's number (read-compat, never rewritten)…
         Assert.Contains("totalTimePlayed=1234",
             await File.ReadAllTextAsync(Path.Combine(copyDir, "instance.cfg")));
-        // …but the authoritative state file is zeroed
+        // …but the authoritative playtime.json is zeroed
         var copy = new MinecraftInstance(
             new InstanceJsonSettingsObject(new AbsolutePath(copyDir), _global.Environment),
             new AbsolutePath(copyDir));
         Assert.Equal(0, copy.TotalTimePlayed());
         Assert.Equal(0, copy.LastTimePlayed());
+        var stored = JsonSerializer.Deserialize(
+            await File.ReadAllTextAsync(Path.Combine(copyDir, "playtime.json")),
+            StoreJsonContext.Default.InstancePlaytimeFile);
+        Assert.NotNull(stored);
+        Assert.Equal(0, stored.TotalTimePlayed);
+        Assert.Equal(0, stored.LastTimePlayed);
     }
 
     [Fact]

@@ -14,7 +14,6 @@ using FlintLauncher.Core.Launch;
 using FlintLauncher.Core.Launch.Steps;
 using FlintLauncher.Core.Net;
 using FlintLauncher.Core.State;
-using FlintLauncher.Web;
 using JdkFind;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -29,7 +28,8 @@ namespace FlintLauncher.Tests;
 /// StubSet is a typed store Set; the instance stack reads this store as its user layer.</summary>
 public class GlobalLaunchSettingsStub
 {
-    /// <summary>The fixture's typed user-layer store (flint.json under the fixture config root).</summary>
+    /// <summary>The fixture's typed user-layer store (the flint.json pair under the
+    /// fixture config root).</summary>
     public FlintConfigStore Store { get; }
 
     public GlobalLaunchSettingsStub()
@@ -38,7 +38,7 @@ public class GlobalLaunchSettingsStub
         Directory.CreateDirectory(configDir);
         Store = new FlintConfigStore(
             new AbsolutePath(Path.Combine(configDir, "flint.json")),
-            FlintJsonContext.Default.FlintConfigFile, TestValidation.Validation,
+            new AbsolutePath(Path.Combine(configDir, ".local", "flint.json")), TestValidation.Validation,
             NullLoggerFactory.Instance.CreateLogger<FlintConfigStore>());
 
         StubSet("ShowGameTime", true);
@@ -88,19 +88,21 @@ public class GlobalLaunchSettingsStub
     public void StubSet(string id, object? value) => Store.Set(id, value);
 
     /// <summary>Puts a snapshot the write path refuses in front of the store the way a
-    /// hand-edited file does: written to disk, then adopted by a reload (a loaded violation
-    /// is kept).</summary>
+    /// hand-edited file pair does: the store's own split lands each member in the file its
+    /// placement owns, then a reload adopts them (a loaded violation is kept). Writing only
+    /// the roamable file would leave the non-roaming members shadowed by the seeded
+    /// .local/flint.json.</summary>
     public void StubLoadRaw(FlintConfigFile snapshot)
     {
-        new TypedJsonFile<FlintConfigFile>(Store.FilePath, FlintJsonContext.Default.FlintConfigFile).Save(snapshot);
+        var (roamable, local) = Store.Split(snapshot);
+        new TypedJsonFile<FlintConfigFile>(Store.FilePath, StoreJsonContext.Default.FlintConfigFile).Save(roamable);
+        new TypedJsonFile<FlintConfigFile>(Store.LocalFilePath, StoreJsonContext.Default.FlintConfigFile).Save(local);
         Store.Reload();
     }
 
-    /// <summary>The typed instance environment over this store (the instance.json stack).</summary>
+    /// <summary>The typed instance environment over this store (the instance settings stack).</summary>
     public InstanceEnvironment Environment =>
-        new(Store.Monitor, FlintJsonContext.Default.InstanceConfigFile,
-            FlintJsonContext.Default.InstanceStateFile, TestValidation.Validation,
-            NullLoggerFactory.Instance);
+        new(Store.Monitor, TestValidation.Validation, NullLoggerFactory.Instance);
 
     public static implicit operator InstanceEnvironment(
         GlobalLaunchSettingsStub stub) => stub.Environment;
@@ -138,9 +140,7 @@ public sealed class LaunchFixture : IDisposable
     {
         Directory.CreateDirectory(Root);
         Http = NetPrimaryHandler.CreateClient();
-        State = new LauncherStateStore(
-            _paths.Paths.StateRoot / "launcher-state.json",
-            FlintJsonContext.Default.LauncherState);
+        State = new LauncherStateStore(_paths.Paths.StateRoot / "launcher-state.json");
         MetaCache = HttpMetaCache.ForRoots(_paths.Paths, Http);
     }
 
@@ -237,12 +237,11 @@ public sealed class LaunchFixture : IDisposable
         }
 
         // the typed instance layer: the adapter over the fixture root folds the
-        // fixture's user-layer store (Global) with the instance's own instance.json
+        // fixture's user-layer store (Global) with the instance's own settings/descriptor
         var instance = new MinecraftInstance(
             new InstanceJsonSettingsObject(
                 new AbsolutePath(instanceRoot), new InstanceEnvironment(
-                    Global.Store.Monitor, FlintJsonContext.Default.InstanceConfigFile,
-                    FlintJsonContext.Default.InstanceStateFile, TestValidation.Validation,
+                    Global.Store.Monitor, TestValidation.Validation,
                     NullLoggerFactory.Instance)),
             new AbsolutePath(instanceRoot),
             // the ctor-injected store root (InstanceList does the same in the host): the

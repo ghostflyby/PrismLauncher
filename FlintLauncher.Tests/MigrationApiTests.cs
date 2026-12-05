@@ -585,8 +585,10 @@ public class MigrationApiTests
         Assert.Equal("mr-token",
             settings.GetProperty("groups").GetProperty("api").GetProperty("ModrinthToken").GetString());
 
-        // the import wrote flint.json (the one-shot seal) and the secrets stayed OUT of it
-        var configText = await File.ReadAllTextAsync(Path.Combine(host.HomeDir, "config", "flint.json"));
+        // the import wrote its values (the one-shot seal) and the secrets stayed OUT of
+        // the config files — the chain's config keys are all non-roaming, so they landed
+        // in .local/flint.json
+        var configText = await File.ReadAllTextAsync(Path.Combine(host.HomeDir, "data", ".local", "flint.json"));
         Assert.DoesNotContain("hunter2", configText);
         Assert.DoesNotContain("mr-token", configText);
 

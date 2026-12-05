@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: 2022-2026 Prism Launcher Contributors
 //
 // Port of launcher/minecraft/gameoptions/GameOptions.{h,cpp}: the model behind the instance
-// "Game Options" page — a flat <key>:<value> view of an instance's .minecraft/options.txt.
+// "Game Options" page — a flat <key>:<value> view of an instance's minecraft/options.txt.
 //
 // Format semantics kept byte-compatible with the C++:
 //  - Lines are split on '\n' only (a trailing '\r' stays part of the value, exactly like

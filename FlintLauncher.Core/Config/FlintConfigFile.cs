@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 FlintLauncher Contributors
 //
 // The flint.json record domain full set: one record per
-// domain, all of them registered into FlintJsonContext (AOT red line — a missing root
+// domain, all of them registered into StoreJsonContext (AOT red line — a missing root
 // registration is a runtime failure, not a compile error).
 //
 // Layering shape: the DOMAIN members are non-null — a payload that omits a domain takes
@@ -123,7 +123,6 @@ public sealed record FlintConfigFile
             IgnoreJavaWizard = false,
             AutomaticJavaSwitch = true,
             AutomaticJavaDownload = true,
-            AutomaticJava = true,
         },
         Dirs = new DirsConfig
         {
@@ -387,11 +386,6 @@ public sealed record JavaConfig
     public bool? IgnoreJavaWizard { get; init; }
     public bool? AutomaticJavaSwitch { get; init; }
     public bool? AutomaticJavaDownload { get; init; }
-
-    /// <summary>Legacy wire key only (never a C++ global): the java group exposes it and
-    /// AutoInstallJava consults the instance-level flag; the C++ derive their defaults from
-    /// the empty JavaPath. Default true matches the wire table it replaces.</summary>
-    public bool? AutomaticJava { get; init; }
 }
 
 /// <summary>Directory layout plus the downloads-drop folder. CentralModsDir is GONE (a

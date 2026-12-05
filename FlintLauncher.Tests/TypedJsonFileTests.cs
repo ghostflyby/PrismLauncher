@@ -3,7 +3,7 @@
 //
 // TypedJsonFile<T> infrastructure tests: load-or-default, the record-merge
 // hook, atomic writes, and the stateVersion evolution gate. The sample record uses a
-// test-local source-generated context — production consumers pass FlintJsonContext's
+// test-local source-generated context — production consumers pass StoreJsonContext's
 // JsonTypeInfo the same way.
 
 using System.Text.Json.Serialization;
@@ -205,6 +205,40 @@ public class TypedJsonFileTests : IDisposable
 
         Assert.Equal(9, seenVersion);
         Assert.Equal("demoted", loaded.Name);
+    }
+
+    [Fact]
+    public void Evolution_Gate_OrNull_Yields_Null_For_An_Absent_File()
+    {
+        var evolveCalled = false;
+        var loaded = File().LoadEvolvedOrNull(() => new SampleState { StateVersion = 2 },
+            (_, payload) =>
+            {
+                evolveCalled = true;
+                return payload;
+            });
+
+        Assert.Null(loaded);
+        Assert.False(evolveCalled);
+    }
+
+    [Fact]
+    public void Evolution_Gate_OrNull_Gates_A_Present_Payload_The_Same_Way()
+    {
+        Directory.CreateDirectory(_dir);
+        System.IO.File.WriteAllText(FilePath(), """{"stateVersion":1,"name":"legacy","counter":9}""");
+
+        var loaded = File().LoadEvolvedOrNull(() => new SampleState { StateVersion = 2 },
+            (onDiskVersion, payload) => new SampleState
+            {
+                StateVersion = 2,
+                Name = $"{payload.Name}@v{onDiskVersion}",
+                Counter = payload.Counter,
+            });
+
+        Assert.NotNull(loaded);
+        Assert.Equal("legacy@v1", loaded.Name);
+        Assert.Equal(9, loaded.Counter);
     }
 }
 

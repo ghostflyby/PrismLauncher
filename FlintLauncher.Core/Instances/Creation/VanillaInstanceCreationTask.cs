@@ -12,7 +12,7 @@
 //    ("1.20.1", the loader uid, the loader version).
 //  - downloadFiles() is not ported: it drives createUpdateTask() (the update pipeline)
 //    and a GUI error dialog; creation succeeds without fetching game files.
-//  - the staged instance is created through the typed instance.json adapter — new
+//  - the staged instance is created through the typed settings adapter — new
 //    instances are Flint format from birth (no instance.cfg is written).
 
 using FlintLauncher.Core.Config;

@@ -18,7 +18,6 @@ using FlintLauncher.Core.Settings;
 using FlintLauncher.ExternalApi.Flame;
 using FlintLauncher.ExternalApi.Modrinth;
 using FlintLauncher.ExternalApi.Paste;
-using FlintLauncher.Web;
 using FlintLauncher.Web.Services;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -38,7 +37,7 @@ public class CoverageFixCoreTests
         var dir = Path.Combine(Path.GetTempPath(), $"flint-config-{Guid.NewGuid():N}");
         Directory.CreateDirectory(dir);
         return new FlintConfigStore(new AbsolutePath(Path.Combine(dir, "flint.json")),
-            FlintJsonContext.Default.FlintConfigFile, TestValidation.Validation,
+            new AbsolutePath(Path.Combine(dir, ".local", "flint.json")), TestValidation.Validation,
             NullLoggerFactory.Instance.CreateLogger<FlintConfigStore>());
     }
 
@@ -58,6 +57,9 @@ public class CoverageFixCoreTests
         Assert.True(Variant.AsBool(store.Get("AutomaticJavaSwitch")));
         Assert.True(Variant.AsBool(store.Get("AutomaticJavaDownload")));
         Assert.False(Variant.AsBool(store.Get("IgnoreJavaWizard")));
+        // the flag itself is an instance key (docs/reform/LAYERING.md section 3) — never
+        // a launcher setting
+        Assert.Null(FlintConfigKeys.Resolve("AutomaticJava"));
         // the runtime-state keys (UserAskedAboutAutomaticJavaDownload, the java probe
         // quintet, LastOfflinePlayerName, TotalPlayTime*) are NOT settings anymore —
         // launcher-state.json owns them (see LauncherStateStoreTests)
@@ -109,12 +111,12 @@ public class CoverageFixCoreTests
         Assert.Equal("", Variant.AsString(store.Get("PastebinCustomAPIBase")));
 
         // every registry key resolves (FlintConfigKeys) and the store round-trips a write
-        // into flint.json (the authoritative global source)
+        // into the file its placement owns (LowMemWarning is machine-bound memory)
         store.Set("LowMemWarning", false);
         Assert.False(Variant.AsBool(store.Get("LowMemWarning")));
-        Assert.True(store.FilePath.ExistsFile());
-        var reloaded = new FlintConfigStore(store.FilePath, FlintJsonContext.Default.FlintConfigFile,
-            TestValidation.Validation, NullLoggerFactory.Instance.CreateLogger<FlintConfigStore>());
+        Assert.True(store.LocalFilePath.ExistsFile());
+        var reloaded = new FlintConfigStore(store.FilePath, store.LocalFilePath, TestValidation.Validation,
+            NullLoggerFactory.Instance.CreateLogger<FlintConfigStore>());
         Assert.NotNull(reloaded.Current.Memory.LowMemWarning);
         Assert.False(reloaded.Current.Memory.LowMemWarning.Value);
     }
@@ -205,10 +207,9 @@ public class CoverageFixCoreTests
             var retry = new RetryHandler { InnerHandler = primary };
 
             var config = new FlintConfigStore(new AbsolutePath(Path.Combine(dataDir, "flint.json")),
-                FlintJsonContext.Default.FlintConfigFile, TestValidation.Validation,
+                new AbsolutePath(Path.Combine(dataDir, ".local", "flint.json")), TestValidation.Validation,
                 NullLoggerFactory.Instance.CreateLogger<FlintConfigStore>());
-            var secrets = new FileSecretStore(new AbsolutePath(Path.Combine(dataDir, "secrets.json")),
-                FlintJsonContext.Default.SecretsFile);
+            var secrets = new FileSecretStore(new AbsolutePath(Path.Combine(dataDir, "secrets.json")));
             config.Set("ProxyType", "HTTP");
             config.Set("ProxyAddr", "10.1.2.3");
             config.Set("ProxyPort", 8118);

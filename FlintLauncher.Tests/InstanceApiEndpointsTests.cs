@@ -125,6 +125,29 @@ public class InstanceApiRuleWireTests
         await AssertInvalidRequestAsync(shapelessOverrides, "overrides");
     }
 
+    [Fact]
+    public async Task Instance_Settings_AutomaticJava_Keeps_Working_Through_The_Instance_Registry()
+    {
+        // the flag is an instance key (docs/reform/LAYERING.md section 3): it retired from
+        // the launcher java group, the instance settings PUT/GET is its home and unaffected
+        await using var host = await FlintApiHost.StartAsync();
+        var create = await host.PostAsync("/api/v1/instances/vanilla",
+            new { name = "Auto Java", mcVersion = "1.20.1" });
+        create.EnsureSuccessStatusCode();
+        var id = JsonDocument.Parse(await create.Content.ReadAsStringAsync())
+            .RootElement.GetProperty("id").GetString();
+        Assert.NotNull(id);
+        var path = $"/api/v1/instances/{Uri.EscapeDataString(id)}/settings";
+
+        var put = await host.PutAsync(path,
+            new { overrides = new Dictionary<string, object> { ["AutomaticJava"] = true } });
+        Assert.Equal(HttpStatusCode.NoContent, put.StatusCode);
+
+        var settings = JsonDocument.Parse(await (await host.GetAsync(path)).Content
+            .ReadAsStringAsync()).RootElement;
+        Assert.Equal(JsonValueKind.True, settings.GetProperty("AutomaticJava").ValueKind);
+    }
+
     private static async Task AssertInvalidRequestAsync(HttpResponseMessage response, string member)
     {
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);

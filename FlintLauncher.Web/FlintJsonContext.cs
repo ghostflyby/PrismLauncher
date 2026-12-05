@@ -3,21 +3,20 @@
 
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using FlintLauncher.Core.Config;
 using FlintLauncher.Core.Json;
 using FlintLauncher.Core.Migration;
-using FlintLauncher.Core.Secrets;
-using FlintLauncher.Core.State;
 using FlintLauncher.Core.Store;
 using FlintLauncher.Web.Endpoints;
 using FlintLauncher.Web.Models;
-using JdkFind;
 
 namespace FlintLauncher.Web;
 
 // NOTE: JsonElement/JsonNode(-derived) values are natively supported by System.Text.Json
 // (no reflection), so they are deliberately NOT registered here — registering them trips
 // SYSLIB1030/1031.
+// NOTE: the store records are deliberately NOT registered here — this is the wire context
+// and writes compact; the TypedJsonFile roots take their registrations from Core's
+// StoreJsonContext, which writes the stores indented (docs/reform/LAYERING.md section 6).
 
 [JsonSourceGenerationOptions(WriteIndented = false, PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
     Converters = [typeof(AbsolutePathJsonConverter)])]
@@ -155,55 +154,6 @@ namespace FlintLauncher.Web;
 [JsonSerializable(typeof(PrismImportPlanItem))]
 // migration layer (the manual flint run): pending view
 [JsonSerializable(typeof(FlintMigrationCandidatesResponse))]
-// migration decision records — TypedJsonFile root
-[JsonSerializable(typeof(MigrationDecisionRecord))]
 // store completeness: the derived {complete, missing[], bytes} report
 [JsonSerializable(typeof(StoreStatusReport))]
-// launcher-state.json — TypedJsonFile roots
-[JsonSerializable(typeof(LauncherState))]
-[JsonSerializable(typeof(PlaytimeState))]
-[JsonSerializable(typeof(JavaDetectState))]
-[JsonSerializable(typeof(JavaDetectEntry))]
-[JsonSerializable(typeof(JavaExecutable))]
-[JsonSerializable(typeof(UiState))]
-// secrets.json — TypedJsonFile root
-[JsonSerializable(typeof(SecretsFile))]
-// flint.json — TypedJsonFile root: the record domain full set.
-// A missing root here is a RUNTIME 500, not a compile error (AOT red line)
-[JsonSerializable(typeof(FlintConfigFile))]
-[JsonSerializable(typeof(LauncherConfig))]
-[JsonSerializable(typeof(ConsoleConfig))]
-[JsonSerializable(typeof(GameTimeConfig))]
-[JsonSerializable(typeof(WindowConfig))]
-[JsonSerializable(typeof(MemoryConfig))]
-[JsonSerializable(typeof(PerformanceConfig))]
-[JsonSerializable(typeof(NativeLibConfig))]
-[JsonSerializable(typeof(CommandsConfig))]
-[JsonSerializable(typeof(MinecraftMiscConfig))]
-[JsonSerializable(typeof(ModDownloadConfig))]
-[JsonSerializable(typeof(JavaConfig))]
-[JsonSerializable(typeof(DirsConfig))]
-[JsonSerializable(typeof(LanguageConfig))]
-[JsonSerializable(typeof(MirrorConfig))]
-[JsonSerializable(typeof(ProxyConfig))]
-[JsonSerializable(typeof(ApiConfig))]
-[JsonSerializable(typeof(ToolsConfig))]
-// instance.json — TypedJsonFile root: the record domain full set. A missing root
-// here is a RUNTIME 500, not a compile error (AOT red line)
-[JsonSerializable(typeof(InstanceConfigFile))]
-[JsonSerializable(typeof(InstanceIdentityConfig))]
-[JsonSerializable(typeof(InstanceLaunchConfig))]
-[JsonSerializable(typeof(InstanceJavaConfig))]
-[JsonSerializable(typeof(InstanceMemoryConfig))]
-[JsonSerializable(typeof(InstanceWindowConfig))]
-[JsonSerializable(typeof(InstanceCommandsConfig))]
-[JsonSerializable(typeof(InstancePerformanceConfig))]
-[JsonSerializable(typeof(InstanceNativeLibConfig))]
-[JsonSerializable(typeof(InstanceManagedConfig))]
-[JsonSerializable(typeof(InstanceExportConfig))]
-[JsonSerializable(typeof(InstanceMiscConfig))]
-[JsonSerializable(typeof(InstanceConsoleConfig))]
-[JsonSerializable(typeof(InstanceGameTimeConfig))]
-// instance-state.json — TypedJsonFile root (the per-instance runtime time trio)
-[JsonSerializable(typeof(InstanceStateFile))]
 internal sealed partial class FlintJsonContext : JsonSerializerContext;

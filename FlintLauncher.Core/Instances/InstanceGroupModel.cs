@@ -89,7 +89,7 @@ public sealed class GroupFormatVersionConverter : JsonConverter<int>
         writer.WriteNumberValue(value);
 }
 
-[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
+[JsonSourceGenerationOptions(WriteIndented = true, PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
     DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
 [JsonSerializable(typeof(GroupFileJson))]
 public sealed partial class GroupJsonContext : JsonSerializerContext;

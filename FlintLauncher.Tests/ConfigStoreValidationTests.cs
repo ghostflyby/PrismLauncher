@@ -12,7 +12,6 @@ using System.Text.Json;
 using FlintLauncher.Core.Config;
 using FlintLauncher.Core.Migration;
 using FlintLauncher.Core.Validation;
-using FlintLauncher.Web;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -27,6 +26,8 @@ public class ConfigStoreValidationTests : IDisposable
     private readonly AbsolutePath _dir = Temporary.SystemTempDirectory() / $"flint-storeval-{Guid.NewGuid():N}";
 
     private AbsolutePath ConfigPath => _dir / "flint.json";
+
+    private AbsolutePath LocalConfigPath => _dir / ".local" / "flint.json";
 
     public ConfigStoreValidationTests() => _dir.CreateDirectory();
 
@@ -52,7 +53,7 @@ public class ConfigStoreValidationTests : IDisposable
             using var subscription = store.Monitor.OnChange(_ => commits++);
 
             store.Set("MinMemAlloc", 2048);
-            var persisted = ConfigPath.ReadAllText();
+            var persisted = LocalConfigPath.ReadAllText(); // the placement file the write landed in
             Assert.Equal(1, commits);
 
             var exception = Assert.Throws<ValidationFailedException>(() => store.Set("MinMemAlloc", 4));
@@ -60,7 +61,7 @@ public class ConfigStoreValidationTests : IDisposable
 
             // the snapshot, the file and the change faces keep their previous state
             Assert.Equal(2048, store.Current.Memory.MinMemAlloc);
-            Assert.Equal(persisted, ConfigPath.ReadAllText());
+            Assert.Equal(persisted, LocalConfigPath.ReadAllText());
             Assert.Equal(1, commits);
             Assert.Empty(Warnings(sink, typeof(FlintConfigStore).FullName!));
         }
@@ -79,8 +80,8 @@ public class ConfigStoreValidationTests : IDisposable
         var factory = LoggerFactory.Create(builder => builder.AddProvider(sink));
         try
         {
-            var store = new FlintConfigStore(ConfigPath, FlintJsonContext.Default.FlintConfigFile,
-                TestValidation.Validation, factory.CreateLogger<FlintConfigStore>());
+            var store = new FlintConfigStore(ConfigPath, LocalConfigPath, TestValidation.Validation,
+                factory.CreateLogger<FlintConfigStore>());
 
             // the violating value stays — loads keep, they never refuse
             Assert.Equal(4, store.Current.Memory.MinMemAlloc);
@@ -103,9 +104,12 @@ public class ConfigStoreValidationTests : IDisposable
         {
             store.Set("RequestTimeout", 60);
 
-            ConfigPath.WriteAllText("""{"memory":{"minMemAlloc":4},"launcher":{"requestTimeout":120}}""");
+            // the violating member is a roamable one: a non-roaming member edited into the
+            // roamable file is a stale copy — the fold lets the non-roaming file win
+            ConfigPath.WriteAllText(
+                """{"launcher":{"numberOfConcurrentTasks":0,"requestTimeout":120}}""");
             Assert.True(store.Reload());
-            Assert.Equal(4, store.Current.Memory.MinMemAlloc);
+            Assert.Equal(0, store.Current.Launcher.NumberOfConcurrentTasks);
             Assert.Equal(120, store.Current.Launcher.RequestTimeout);
             Assert.Single(Warnings(sink, typeof(FlintConfigStore).FullName!));
 
@@ -127,8 +131,8 @@ public class ConfigStoreValidationTests : IDisposable
         var factory = LoggerFactory.Create(builder => builder.AddProvider(sink));
         try
         {
-            var store = new FlintConfigStore(ConfigPath, FlintJsonContext.Default.FlintConfigFile,
-                TestValidation.Validation, factory.CreateLogger<FlintConfigStore>());
+            var store = new FlintConfigStore(ConfigPath, LocalConfigPath, TestValidation.Validation,
+                factory.CreateLogger<FlintConfigStore>());
 
             // a write the violation is not part of goes through, and the inherited
             // violation stays in the payload (kept at the load, docs/VALIDATION.md section 1)
@@ -147,6 +151,9 @@ public class ConfigStoreValidationTests : IDisposable
     }
 
     // ---------------------------------------- the instance layer (from the environment)
+    // the member rules of the instance config bind to the settings record now — the
+    // descriptor record carries the data members only — so the instance faces below run
+    // over the settings store
 
     [Fact]
     public void Instance_Update_Refuses_A_Rule_Breaking_Value_And_Keeps_The_File()
@@ -154,49 +161,26 @@ public class ConfigStoreValidationTests : IDisposable
         var sink = new TestLogSink();
         var root = _dir / "inst";
         root.CreateDirectory();
-        var (store, factory) = NewInstanceStore(sink, root);
+        var (store, factory) = NewInstanceSettingsStore(sink, root);
         try
         {
-            store.Update(current => current with
+            store.Update(roamable => roamable, local => local with
             {
-                Launch = current.Launch with { Memory = new InstanceMemoryConfig { MinMemAlloc = 2048 } },
+                Launch = local.Launch with { Memory = new InstanceMemoryConfig { MinMemAlloc = 2048 } },
             });
-            var persisted = (root / "instance.json").ReadAllText();
+            var persisted = (root / ".local" / "settings.json").ReadAllText();
 
-            var exception = Assert.Throws<ValidationFailedException>(() => store.Update(current => current with
-            {
-                Launch = current.Launch with { Memory = new InstanceMemoryConfig { MinMemAlloc = 4 } },
-            }));
+            var exception = Assert.Throws<ValidationFailedException>(() => store.Update(
+                roamable => roamable,
+                local => local with
+                {
+                    Launch = local.Launch with { Memory = new InstanceMemoryConfig { MinMemAlloc = 4 } },
+                }));
             Assert.Equal(["launch.memory.minMemAlloc"], exception.Failures.Select(static f => f.Member));
 
             // the payload and the file keep their previous state
             Assert.Equal(2048, store.Current.Launch.Memory.MinMemAlloc);
-            Assert.Equal(persisted, (root / "instance.json").ReadAllText());
-        }
-        finally
-        {
-            factory.Dispose();
-        }
-    }
-
-    [Fact]
-    public void Instance_Loaded_Rule_Breaking_Payload_Is_Kept_And_Warns_Once()
-    {
-        var sink = new TestLogSink();
-        var root = _dir / "inst-loaded";
-        root.CreateDirectory();
-        (root / "instance.json").WriteAllText("""{"launch":{"memory":{"minMemAlloc":4}}}""");
-
-        var (store, factory) = NewInstanceStore(sink, root);
-        try
-        {
-            // the violating value stays — loads keep, they never refuse
-            Assert.Equal(4, store.Current.Launch.Memory.MinMemAlloc);
-
-            var warning = Assert.Single(Warnings(sink, typeof(InstanceConfigStore).FullName!));
-            Assert.Contains("launch.memory.minMemAlloc", warning.Message);
-            // the range failure is reported once: the pair rule does not re-run it
-            Assert.Contains("breaks 1 configuration rule(s)", warning.Message);
+            Assert.Equal(persisted, (root / ".local" / "settings.json").ReadAllText());
         }
         finally
         {
@@ -212,24 +196,18 @@ public class ConfigStoreValidationTests : IDisposable
         var userDir = _dir / "user";
         userDir.CreateDirectory();
         (userDir / "flint.json").WriteAllText("""{"memory":{"minMemAlloc":4}}""");
-        var user = new FlintConfigStore(userDir / "flint.json", FlintJsonContext.Default.FlintConfigFile,
+        var user = new FlintConfigStore(userDir / "flint.json", userDir / ".local" / "flint.json",
             TestValidation.Validation, factory.CreateLogger<FlintConfigStore>());
-        var environment = new InstanceEnvironment(user.Monitor, FlintJsonContext.Default.InstanceConfigFile,
-            FlintJsonContext.Default.InstanceStateFile, TestValidation.Validation, factory);
+        var environment = new InstanceEnvironment(user.Monitor, TestValidation.Validation, factory);
 
         // the user layer kept its violation: an instance that sets no memory side decides no
-        // pair of its own, and one that sets a side does not re-run the member rules over the
-        // inherited value — neither is reported
+        // pair of its own and is not reported for the user layer's value — the violation
+        // stays where it belongs (the user store warned once)
         var inheriting = _dir / "inst-user-violation";
         inheriting.CreateDirectory();
-        _ = new InstanceConfigStore(inheriting, environment);
+        _ = new InstanceSettingsStore(inheriting, environment);
 
-        var overriding = _dir / "inst-user-violation-override";
-        overriding.CreateDirectory();
-        (overriding / "instance.json").WriteAllText("""{"launch":{"memory":{"maxMemAlloc":2048}}}""");
-        _ = new InstanceConfigStore(overriding, environment);
-
-        Assert.Empty(Warnings(sink, typeof(InstanceConfigStore).FullName!));
+        Assert.Empty(Warnings(sink, typeof(InstanceSettingsStore).FullName!));
         Assert.Single(Warnings(sink, typeof(FlintConfigStore).FullName!));
     }
 
@@ -239,25 +217,28 @@ public class ConfigStoreValidationTests : IDisposable
         var sink = new TestLogSink();
         var root = _dir / "inst-inherited";
         root.CreateDirectory();
-        (root / "instance.json").WriteAllText("""{"launch":{"memory":{"minMemAlloc":4}}}""");
+        (root / ".local").CreateDirectory();
+        (root / ".local" / "settings.json").WriteAllText("""{"launch":{"memory":{"minMemAlloc":4}}}""");
 
-        var (store, factory) = NewInstanceStore(sink, root);
+        var (store, factory) = NewInstanceSettingsStore(sink, root);
         try
         {
             // a write the violation is not part of goes through, and the inherited
-            // violation stays in the payload (kept at the load, docs/VALIDATION.md section 1)
-            store.Update(current => current with { Identity = current.Identity with { Notes = "kept" } });
+            // violation stays in the payload and its file (kept at the load,
+            // docs/VALIDATION.md section 1)
+            store.Update(roamable => roamable with { QuitAfterGameStop = true }, local => local);
             Assert.Equal(4, store.Current.Launch.Memory.MinMemAlloc);
-            Assert.Equal("kept", store.Current.Identity.Notes);
-            Assert.Contains("\"minMemAlloc\":4", (root / "instance.json").ReadAllText());
+            Assert.Equal(true, store.Current.QuitAfterGameStop);
+            Assert.Equal(4, JsonDocument.Parse((root / ".local" / "settings.json").ReadAllText())
+                .RootElement.GetProperty("launch").GetProperty("memory").GetProperty("minMemAlloc").GetInt32());
 
             // the repair write clears the inherited violation; the load warned once
-            store.Update(current => current with
+            store.Update(roamable => roamable, local => local with
             {
-                Launch = current.Launch with { Memory = current.Launch.Memory with { MinMemAlloc = 512 } },
+                Launch = local.Launch with { Memory = local.Launch.Memory with { MinMemAlloc = 512 } },
             });
             Assert.Equal(512, store.Current.Launch.Memory.MinMemAlloc);
-            Assert.Single(Warnings(sink, typeof(InstanceConfigStore).FullName!));
+            Assert.Single(Warnings(sink, typeof(InstanceSettingsStore).FullName!));
         }
         finally
         {
@@ -270,7 +251,7 @@ public class ConfigStoreValidationTests : IDisposable
     {
         // a parsable-but-out-of-range legacy value is not imported (docs/VALIDATION.md
         // section 6): its member stays unset, the rest of the layer lands through the
-        // store, and the conversion names the value it dropped
+        // settings store, and the conversion names the value it dropped
         var root = _dir / "inst-cfg";
         root.CreateDirectory();
         File.WriteAllText((root / "instance.cfg").Value,
@@ -282,18 +263,9 @@ public class ConfigStoreValidationTests : IDisposable
         Assert.Equal("MinMemAlloc", refused.Key);
         Assert.Equal("4", refused.Value);
 
-        var sink = new TestLogSink();
-        var (store, factory) = NewInstanceStore(sink, root);
-        try
-        {
-            Assert.Null(store.Current.Launch.Memory.MinMemAlloc);
-            Assert.Equal(8192, store.Current.Launch.Memory.MaxMemAlloc);
-            Assert.Empty(Warnings(sink, typeof(InstanceConfigStore).FullName!));
-        }
-        finally
-        {
-            factory.Dispose();
-        }
+        var settings = new InstanceSettingsStore(root, TestInstanceEnvironment.Default());
+        Assert.Null(settings.Current.Launch.Memory.MinMemAlloc);
+        Assert.Equal(8192, settings.Current.Launch.Memory.MaxMemAlloc);
     }
 
     [Fact]
@@ -301,25 +273,26 @@ public class ConfigStoreValidationTests : IDisposable
     {
         var root = _dir / "inst-pair";
         root.CreateDirectory();
-        var store = new InstanceConfigStore(root, new TestGlobalSettings());
+        var store = new InstanceSettingsStore(root, new TestGlobalSettings());
 
         // the layer decides the pair the game launches with: the maximum comes from the
         // user layer, and the pair rule names it
-        var exception = Assert.Throws<ValidationFailedException>(() => store.Update(current => current with
-        {
-            Launch = current.Launch with { Memory = new InstanceMemoryConfig { MinMemAlloc = 6144 } },
-        }));
+        var exception = Assert.Throws<ValidationFailedException>(() => store.Update(roamable => roamable,
+            current => current with
+            {
+                Launch = current.Launch with { Memory = new InstanceMemoryConfig { MinMemAlloc = 6144 } },
+            }));
         Assert.Equal(["launch.memory.maxMemAlloc"], exception.Failures.Select(static f => f.Member));
-        Assert.False((root / "instance.json").ExistsFile());
+        Assert.False((root / ".local" / "settings.json").ExistsFile());
 
-        store.Update(current => current with
+        store.Update(roamable => roamable, current => current with
         {
             Launch = current.Launch with { Memory = new InstanceMemoryConfig { MinMemAlloc = 2048 } },
         });
 
         // the maximum alone would sit below the minimum: one write carrying both sides
         // lands the pair
-        store.Update(current => current with
+        store.Update(roamable => roamable, current => current with
         {
             Launch = current.Launch with { Memory = new() { MinMemAlloc = 512, MaxMemAlloc = 1024 } },
         });
@@ -344,7 +317,7 @@ public class ConfigStoreValidationTests : IDisposable
         Assert.Equal("MinMemAlloc", refused.Key);
         Assert.Equal("6144", refused.Value);
 
-        var converted = new InstanceConfigStore(root, user);
+        var converted = new InstanceSettingsStore(root, user);
         Assert.Null(converted.Current.Launch.Memory.MinMemAlloc);
         Assert.Equal(2048, converted.Current.Launch.Memory.MaxMemAlloc);
     }
@@ -354,18 +327,17 @@ public class ConfigStoreValidationTests : IDisposable
     private (FlintConfigStore Store, ILoggerFactory Factory) NewStore(TestLogSink sink)
     {
         var factory = LoggerFactory.Create(builder => builder.AddProvider(sink));
-        var store = new FlintConfigStore(ConfigPath, FlintJsonContext.Default.FlintConfigFile,
-            TestValidation.Validation, factory.CreateLogger<FlintConfigStore>());
+        var store = new FlintConfigStore(ConfigPath, LocalConfigPath, TestValidation.Validation,
+            factory.CreateLogger<FlintConfigStore>());
         return (store, factory);
     }
 
-    private (InstanceConfigStore Store, ILoggerFactory Factory) NewInstanceStore(TestLogSink sink,
+    private (InstanceSettingsStore Store, ILoggerFactory Factory) NewInstanceSettingsStore(TestLogSink sink,
         AbsolutePath root)
     {
         var factory = LoggerFactory.Create(builder => builder.AddProvider(sink));
-        var environment = new InstanceEnvironment(null, FlintJsonContext.Default.InstanceConfigFile,
-            FlintJsonContext.Default.InstanceStateFile, TestValidation.Validation, factory);
-        return (new InstanceConfigStore(root, environment), factory);
+        var environment = new InstanceEnvironment(null, TestValidation.Validation, factory);
+        return (new InstanceSettingsStore(root, environment), factory);
     }
 
     private static List<TestLogSink.Entry> Warnings(TestLogSink sink, string category) =>
@@ -383,7 +355,8 @@ public class SettingsWriteRefusalApiTests
         await using var host = await FlintApiHost.StartAsync();
         var store = host.Services.GetRequiredService<FlintConfigStore>();
         store.Set("ProxyPort", 8080);
-        var configPath = Path.Combine(host.HomeDir, "config", "flint.json");
+        // the proxy tuple is non-roaming: the write landed in the .local file
+        var configPath = Path.Combine(host.HomeDir, "data", ".local", "flint.json");
         var persisted = await File.ReadAllTextAsync(configPath);
 
         var put = await host.PutAsync("/api/v1/settings", new

@@ -2,13 +2,15 @@
 // SPDX-FileCopyrightText: 2026 FlintLauncher Contributors
 //
 // Tests for the typed instance settings stack (the SettingsObject shape over
-// flint.json -> instance.json): fold resolution, the derived gates, the passthrough
-// pair, persistence through instance.json and the state-trio routing. The former
-// The C++ INISettingsObject surface is not ported (Flint never writes an INI).
+// flint.json -> settings.json + .local/settings.json + instance.json): fold resolution,
+// the derived gates, the passthrough pair, the per-key placement routing, persistence and
+// the state-trio routing. The former C++ INISettingsObject surface is not ported (Flint
+// never writes an INI).
 
+using System.Text.Json;
+using FlintLauncher.Core;
 using FlintLauncher.Core.Config;
 using FlintLauncher.Core.Settings;
-using FlintLauncher.Web;
 using Microsoft.Extensions.Logging.Abstractions;
 using TruePath;
 using TruePath.SystemIo;
@@ -36,9 +38,12 @@ public class SettingsObjectTests : IDisposable
 
     private AbsolutePath JsonPath => _root / "instance.json";
 
+    private AbsolutePath SettingsPath => _root / "settings.json";
+
+    private AbsolutePath LocalSettingsPath => _root / ".local" / "settings.json";
+
     private InstanceJsonSettingsObject Settings(FlintConfigStore? user = null) =>
-        new(_root, new InstanceEnvironment(user?.Monitor, FlintJsonContext.Default.InstanceConfigFile,
-            FlintJsonContext.Default.InstanceStateFile, TestValidation.Validation,
+        new(_root, new InstanceEnvironment(user?.Monitor, TestValidation.Validation,
             NullLoggerFactory.Instance));
 
     /// <summary>A user layer with one non-default member (the fold's lower layer).</summary>
@@ -50,20 +55,24 @@ public class SettingsObjectTests : IDisposable
     }
 
     [Fact]
-    public void RegisterSetGetReset_PersistsToInstanceJson()
+    public void RegisterSetGetReset_PersistsToTheSettingsFileOfItsPlacement()
     {
         var settings = Settings();
         settings.RegisterSetting("MaxMemAlloc", 4096);
 
         Assert.Equal(4096, Variant.AsInt(settings.Get("MaxMemAlloc"))); // user-layer default
 
+        // memory is machine-bound (docs/reform/LAYERING.md section 3): .local/settings.json
         Assert.True(settings.Set("MaxMemAlloc", 8192));
         Assert.Equal(8192, Variant.AsInt(settings.Get("MaxMemAlloc")));
-        Assert.Contains("8192", JsonPath.ReadAllText()); // instance.json, not INI
+        Assert.True(LocalSettingsPath.ExistsFile());
+        Assert.False(SettingsPath.ExistsFile());
+        Assert.Equal(8192, SettingsFileOf(LocalSettingsPath).Launch.Memory.MaxMemAlloc);
         Assert.False((_root / "instance.cfg").ExistsFile());
 
         settings.Reset("MaxMemAlloc");
         Assert.Equal(4096, Variant.AsInt(settings.Get("MaxMemAlloc")));
+        Assert.Null(SettingsFileOf(LocalSettingsPath).Launch.Memory.MaxMemAlloc);
     }
 
     [Fact]
@@ -90,7 +99,7 @@ public class SettingsObjectTests : IDisposable
     }
 
     [Fact]
-    public void Gates_AreDerivedFromSetMembers()
+    public void Gates_AreDerivedFromSetMembers_And_Clear_Whole_To_The_Settings_Files()
     {
         var settings = Settings();
         settings.RegisterSetting("OverrideMemory", false);
@@ -105,10 +114,17 @@ public class SettingsObjectTests : IDisposable
         settings.Set("MaxMemAlloc", 1024);
         Assert.True(Variant.AsBool(settings.Get("OverrideMemory")));
 
-        // gate-write false clears the family back to inheritance
+        // gate-write false clears the family back to inheritance — one commit of the file
+        // the family lives in (docs/reform/LAYERING.md section 1)
         settings.Set("OverrideMemory", false);
         Assert.False(Variant.AsBool(settings.Get("OverrideMemory")));
         Assert.Equal(4096, Variant.AsInt(settings.Get("MaxMemAlloc")));
+        Assert.Null(SettingsFileOf(LocalSettingsPath).Launch.Memory.MaxMemAlloc);
+
+        // a fresh adapter reloads the cleared family: nothing left to override with
+        var reloaded = Settings();
+        reloaded.RegisterSetting("OverrideMemory", false);
+        Assert.False(Variant.AsBool(reloaded.Get("OverrideMemory")));
     }
 
     [Fact]
@@ -124,6 +140,13 @@ public class SettingsObjectTests : IDisposable
         Assert.Equal(20000, Variant.AsInt(settings.Get("ConsoleMaxLines")));
         settings.Set("ConsoleMaxLines", 77);
         Assert.Equal(20000, Variant.AsInt(settings.Get("ConsoleMaxLines")));
+
+        // the dropped write lands in no instance file — not the descriptor, not the
+        // settings pair, not the trio's home
+        Assert.False(JsonPath.ExistsFile());
+        Assert.False(SettingsPath.ExistsFile());
+        Assert.False(LocalSettingsPath.ExistsFile());
+        Assert.False((_root / "playtime.json").ExistsFile());
     }
 
     [Fact]
@@ -151,7 +174,7 @@ public class SettingsObjectTests : IDisposable
     }
 
     [Fact]
-    public void StateTrio_RoutesToInstanceStateFile()
+    public void StateTrio_RoutesToPlaytimeFile()
     {
         var settings = Settings();
         settings.RegisterSetting("lastLaunchTime", 0L);
@@ -163,11 +186,11 @@ public class SettingsObjectTests : IDisposable
         settings.Set("totalTimePlayed", 3600L);
         settings.Set("lastTimePlayed", 120L);
 
-        // the trio NEVER lands in instance.json — it is instance-state.json
+        // the trio NEVER lands in instance.json — it is playtime.json
         Assert.False(JsonPath.ExistsFile());
-        Assert.True((_root / "instance-state.json").ExistsFile());
+        Assert.True((_root / "playtime.json").ExistsFile());
 
-        // a fresh adapter reloads the trio from the state file
+        // a fresh adapter reloads the trio from the playtime file
         var reloaded = Settings();
         reloaded.RegisterSetting("lastLaunchTime", 0L);
         reloaded.RegisterSetting("lastTimePlayed", 0L);
@@ -197,12 +220,47 @@ public class SettingsObjectTests : IDisposable
         Assert.Equal("Legacy", Variant.AsString(settings.Get("name")));
         Assert.True(JsonPath.ExistsFile());
         Assert.Contains("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", JsonPath.ReadAllText());
-        Assert.Contains("1280", JsonPath.ReadAllText());
+        // the converted config lands in its placement's file (docs/reform/LAYERING.md
+        // section 3): the window family roams
+        Assert.True(SettingsPath.ExistsFile());
+        Assert.Equal(1280, SettingsFileOf(SettingsPath).Launch.Window.MinecraftWinWidth);
 
-        // writes update instance.json; the cfg stays read-only forever
+        // writes update the file their key's placement owns; the cfg stays read-only forever
         var cfgBefore = (_root / "instance.cfg").ReadAllText();
         settings.Set("notes", "now flint");
         Assert.Contains("now flint", JsonPath.ReadAllText());
+        settings.RegisterSetting("MinecraftWinHeight", 480);
+        settings.Set("MinecraftWinHeight", 720);
+        Assert.Equal(720, SettingsFileOf(SettingsPath).Launch.Window.MinecraftWinHeight);
         Assert.Equal(cfgBefore, (_root / "instance.cfg").ReadAllText());
     }
+
+    [Fact]
+    public void A_Fresh_Instance_s_First_Write_Stamps_The_Descriptor_And_Lands_No_Settings_File()
+    {
+        // a fresh instance has no settings.json until its first config write (docs/reform/
+        // LAYERING.md section 8): creation only lands the descriptor — stamped with the
+        // current format version by the descriptor store's first write
+        var settings = Settings();
+        settings.RegisterSetting("name", "Unnamed Instance");
+        settings.RegisterSetting("notes", "");
+
+        settings.Set("name", "Fresh Inst");
+
+        Assert.True(JsonPath.ExistsFile());
+        using (var doc = JsonDocument.Parse(JsonPath.ReadAllText()))
+        {
+            Assert.Equal(1, doc.RootElement.GetProperty("formatVersion").GetInt32());
+            Assert.Equal("Fresh Inst", doc.RootElement.GetProperty("identity").GetProperty("name").GetString());
+        }
+
+        Assert.False(SettingsPath.ExistsFile());
+        Assert.False(LocalSettingsPath.ExistsFile());
+    }
+
+    /// <summary>The settings file parsed at the store's own record (the files are indented
+    /// typed JSON — the assertions here stay at parse level).</summary>
+    private static InstanceSettingsFile SettingsFileOf(AbsolutePath path) =>
+        JsonSerializer.Deserialize(path.ReadAllText(), StoreJsonContext.Default.InstanceSettingsFile)
+        ?? throw new InvalidOperationException($"'{path.Value}' did not parse");
 }
