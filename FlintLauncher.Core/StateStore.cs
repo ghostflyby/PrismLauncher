@@ -60,13 +60,13 @@ public sealed class StateFormat<T> where T : class
 }
 
 // the store is the factory: the Options infrastructure never creates T itself
-/// <summary>One state file and its atomic updates. <see cref="Current"/> is the state the
-/// file last read as — the default while none was read — and it changes only when a write
-/// lands or an outside edit is read. Updates run one at a time in the order they were given,
-/// on a thread of the store's own; the task an update returns completes when its write is on
-/// the storage device. An edit made outside the store is read before an update maps the
-/// state; a file that went missing or no longer reads leaves the state as it is, and the
-/// next update re-creates it from the state.</summary>
+/// <summary>One state file and its atomic updates. A store comes from <see cref="CreateAsync"/>
+/// and exists once its file was read. <see cref="Current"/> is the state the file last read
+/// as and changes only when a write lands or an outside edit is read. Updates run one at a
+/// time in the order they were given, on a thread of the store's own; the task an update
+/// returns completes when its write is on the storage device. An edit made outside the store
+/// is read before an update maps the state; a file that went missing or no longer reads
+/// leaves the state as it is, and the next update re-creates it from the state.</summary>
 /// <typeparam name="T">The state record.</typeparam>
 [UnconditionalSuppressMessage("Trimming", "IL2091",
     Justification = "the store is the registered IOptionsFactory and never activates T")]
@@ -74,7 +74,6 @@ public sealed class StateStore<T> : IOptionsFactory<T>, IOptionsChangeTokenSourc
 {
     private readonly StateStoreOptions<T> _options;
     private readonly IValidateOptions<T>[] _validators;
-    private readonly TaskCompletionSource _loaded = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     private readonly Channel<Func<CancellationToken, Task>> _queue = Channel.CreateUnbounded<
         Func<CancellationToken, Task>>(
@@ -88,30 +87,36 @@ public sealed class StateStore<T> : IOptionsFactory<T>, IOptionsChangeTokenSourc
     private int _consumerRunning;
     private int _pending;
 
-    /// <summary>Builds the store; the state file is read on the store's own thread, so the
-    /// constructor does no IO.</summary>
-    public StateStore(StateStoreOptions<T> options, IEnumerable<IValidateOptions<T>>? validators = null)
+    private StateStore(StateStoreOptions<T> options, IValidateOptions<T>[] validators)
     {
         _options = options;
-        _validators = validators?.ToArray() ?? [];
+        _validators = validators;
         _current = options.Default();
-        Queue(async _ =>
-        {
-            try
-            {
-                _bytes = await DurableFile.ReadAsync(options.Path);
-                if (await ReadStateAsync() is { } state)
-                {
-                    Land(state);
-                }
+    }
 
-                _loaded.TrySetResult();
-            }
-            catch (Exception e)
-            {
-                _loaded.TrySetException(e);
-            }
-        });
+    /// <summary>Reads the state file and returns the store over it: the state the file
+    /// carries is <see cref="Current"/> when the factory returns. A missing file, or one that
+    /// does not read as the record, leaves the default in its place.</summary>
+    /// <param name="options">The state file, its default and its format.</param>
+    /// <param name="validators">The rules a write must not break.</param>
+    /// <exception cref="Exception">The read threw; no store exists.</exception>
+    public static async Task<StateStore<T>> CreateAsync(
+        StateStoreOptions<T> options, IEnumerable<IValidateOptions<T>>? validators = null)
+    {
+        var store = new StateStore<T>(options, validators?.ToArray() ?? []);
+        await store.Enqueue(_ => store.ReadFileAsync(), CancellationToken.None);
+        return store;
+    }
+
+    private async Task<byte[]?> ReadFileAsync()
+    {
+        _bytes = await DurableFile.ReadAsync(_options.Path);
+        if (await ReadStateAsync() is { } state)
+        {
+            Land(state);
+        }
+
+        return _bytes;
     }
 
     /// <summary>The state file.</summary>
@@ -120,9 +125,6 @@ public sealed class StateStore<T> : IOptionsFactory<T>, IOptionsChangeTokenSourc
     /// <summary>The state the file last read as; it changes only when a write lands or an
     /// outside edit is read.</summary>
     public T Current => Volatile.Read(ref _current);
-
-    /// <summary>Completes when the store has read its file the first time.</summary>
-    public Task Loaded => _loaded.Task;
 
     /// <summary>Whether a thread of the store is running its jobs right now; one exists only
     /// while jobs wait.</summary>

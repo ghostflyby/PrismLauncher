@@ -25,8 +25,8 @@ public sealed class StateStoreTests : IDisposable
         catch (DirectoryNotFoundException) { }
     }
 
-    private StateStore<InstancePlaytimeFile> NewStore() =>
-        new(new StateStoreOptions<InstancePlaytimeFile>
+    private Task<StateStore<InstancePlaytimeFile>> NewStoreAsync() =>
+        StateStore<InstancePlaytimeFile>.CreateAsync(new StateStoreOptions<InstancePlaytimeFile>
         {
             Path = _dir / "playtime.json",
             Default = () => new InstancePlaytimeFile(),
@@ -36,8 +36,7 @@ public sealed class StateStoreTests : IDisposable
     [Fact]
     public async Task The_Consumer_Ends_Once_The_Queue_Is_Drained_And_The_Next_Job_Starts_Another()
     {
-        var store = NewStore();
-        await store.Loaded;
+        var store = await NewStoreAsync();
         await IdleAsync(store);
         Assert.False(store.ConsumerIsRunning);
 
@@ -61,8 +60,7 @@ public sealed class StateStoreTests : IDisposable
         var before = Process.GetCurrentProcess().Threads.Count;
         for (var i = 0; i < 200; i++)
         {
-            var store = NewStore();
-            await store.Loaded;
+            var store = await NewStoreAsync();
             await store.UpdateAsync(state => state with { TotalTimePlayed = i });
             await IdleAsync(store);
         }

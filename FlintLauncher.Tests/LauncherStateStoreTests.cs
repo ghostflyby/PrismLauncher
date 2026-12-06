@@ -30,12 +30,8 @@ public class LauncherStateStoreTests : IDisposable
 
     private string StateFile => Path.Combine(_dir, "launcher-state.json");
 
-    private async Task<LauncherStateStore> StoreAsync()
-    {
-        var store = new LauncherStateStore(new AbsolutePath(StateFile));
-        await store.Loaded;
-        return store;
-    }
+    private Task<LauncherStateStore> StoreAsync() =>
+        LauncherStateStore.CreateAsync(new AbsolutePath(StateFile));
 
     [Fact]
     public async Task Missing_File_Yields_The_Schema_Default()

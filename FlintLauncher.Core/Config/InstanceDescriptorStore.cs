@@ -22,38 +22,47 @@ public sealed class InstanceDescriptorStore
     private readonly FlintValidation _validation;
     private readonly ILogger _logger;
     private readonly AbsolutePath _preLayeringEvidencePath;
-    private readonly Task _loaded;
 
-    /// <summary>Builds the store for one instance.json; the validation engine and the logger
-    /// come from the instance environment (docs/VALIDATION.md section 4.3). A loaded payload
-    /// that breaks a rule is kept, and one warning is logged once the file was read
-    /// (docs/VALIDATION.md section 1: writes refuse, loads keep).</summary>
-    public InstanceDescriptorStore(AbsolutePath instanceRoot, InstanceEnvironment environment)
+    private InstanceDescriptorStore(AbsolutePath filePath, AbsolutePath preLayeringEvidencePath,
+        StateStore<InstanceDescriptorFile> store, InstanceEnvironment environment)
     {
-        FilePath = instanceRoot / "instance.json";
+        FilePath = filePath;
+        _preLayeringEvidencePath = preLayeringEvidencePath;
+        _store = store;
         _validation = environment.Validation;
         _logger = environment.LoggerFactory.CreateLogger<InstanceDescriptorStore>();
-        _preLayeringEvidencePath = new AbsolutePath(FilePath.Value + ".pre-layering");
+    }
 
+    /// <summary>Reads one instance.json and returns the store over it; the validation engine
+    /// and the logger come from the instance environment (docs/VALIDATION.md section 4.3). A
+    /// loaded payload that breaks a rule is kept, and one warning is logged before the factory
+    /// returns (docs/VALIDATION.md section 1: writes refuse, loads keep).</summary>
+    public static async Task<InstanceDescriptorStore> CreateAsync(AbsolutePath instanceRoot, InstanceEnvironment environment)
+    {
+        var filePath = instanceRoot / "instance.json";
+        var evidencePath = new AbsolutePath(filePath.Value + ".pre-layering");
         var json = StateFormat<InstanceDescriptorFile>.Json(StoreJsonContext.Default.InstanceDescriptorFile);
-        _store = new StateStore<InstanceDescriptorFile>(new StateStoreOptions<InstanceDescriptorFile>
+        var store = await StateStore<InstanceDescriptorFile>.CreateAsync(new StateStoreOptions<InstanceDescriptorFile>
         {
-            Path = FilePath,
+            Path = filePath,
             Default = InstanceDescriptorFile.Default,
             Format = new StateFormat<InstanceDescriptorFile>
             {
                 Read = json.Read,
                 Write = async (staging, state) =>
                 {
-                    await PreservePreLayeringSourceAsync(json.Read);
+                    await PreservePreLayeringSourceAsync(filePath, evidencePath, json.Read);
                     await json.Write(staging, state);
                 },
             },
-            Validate = (candidate, current) => IntroducedFailures(candidate, current) is { Length: > 0 } failures
-                ? failures
-                : null,
+            Validate = (candidate, current) =>
+                IntroducedFailures(environment.Validation, candidate, current) is { Length: > 0 } failures
+                    ? failures
+                    : null,
         });
-        _loaded = WarnWhenLoadedAsync();
+        var descriptor = new InstanceDescriptorStore(filePath, evidencePath, store, environment);
+        descriptor.WarnWhenViolating(descriptor.Current);
+        return descriptor;
     }
 
     /// <summary>The instance.json path (the descriptor's only home and write target).</summary>
@@ -69,10 +78,6 @@ public sealed class InstanceDescriptorStore
     /// immutable — mutate through <see cref="UpdateAsync"/>.</summary>
     public InstanceDescriptorFile Current => _store.Current;
 
-    /// <summary>Completes when the store has read its file the first time and a kept rule
-    /// violation was warned about.</summary>
-    public Task Loaded => _loaded;
-
     /// <summary>The descriptor's rules: the member rules of the record.</summary>
     internal ValidationOutcome Validate(InstanceDescriptorFile layer) => _validation.Validate(layer);
 
@@ -84,7 +89,7 @@ public sealed class InstanceDescriptorStore
     /// <summary>Atomic update of the file. <paramref name="transform"/> receives the payload
     /// the file carries — an outside edit since the last read is read first — and may run
     /// more than once when the file changes before the result lands. A write that introduces
-    /// a rule violation is refused (docs/VALIDATION.md section 1). A store constructed over
+    /// a rule violation is refused (docs/VALIDATION.md section 1). A store created over
     /// a missing instance.json stamps its first write, and a write over a pre-layering file
     /// preserves the file's source beside it first.</summary>
     /// <returns>The payload that landed, once its write is on disk.</returns>
@@ -113,34 +118,22 @@ public sealed class InstanceDescriptorStore
     /// place.</summary>
     /// <exception cref="IOException">The copy could not be taken; the write is refused so
     /// the source is never destroyed without its evidence.</exception>
-    private async Task PreservePreLayeringSourceAsync(Func<AbsolutePath, Task<InstanceDescriptorFile?>> read)
+    private static async Task PreservePreLayeringSourceAsync(AbsolutePath filePath, AbsolutePath evidencePath,
+        Func<AbsolutePath, Task<InstanceDescriptorFile?>> read)
     {
-        if (await DurableFile.ReadAsync(FilePath) is not { } source ||
-            await DurableFile.ReadAsync(_preLayeringEvidencePath) is not null)
+        if (await DurableFile.ReadAsync(filePath) is not { } source ||
+            await DurableFile.ReadAsync(evidencePath) is not null)
         {
             return;
         }
 
         // a version stamp means the current shape: no pre-layering members to lose
-        if (await read(FilePath) is { FormatVersion: not null })
+        if (await read(filePath) is { FormatVersion: not null })
         {
             return;
         }
 
-        await File.WriteAllBytesAsync(_preLayeringEvidencePath.Value, source);
-    }
-
-    private async Task WarnWhenLoadedAsync()
-    {
-        try
-        {
-            await _store.Loaded;
-            WarnWhenViolating(Current);
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
-            _logger.LogWarning(e, "{Path} could not be read", FilePath.Value);
-        }
+        await File.WriteAllBytesAsync(evidencePath.Value, source);
     }
 
     /// <summary>One warning for a loaded payload that breaks a rule — the data stays (the
@@ -162,6 +155,7 @@ public sealed class InstanceDescriptorStore
     /// carry. A violation inherited from the loaded payload is not the write's doing —
     /// refusing it would lock the store against the design in docs/VALIDATION.md section 1,
     /// where kept loads stay usable and repairable.</summary>
-    private ValidationFailure[] IntroducedFailures(InstanceDescriptorFile candidate, InstanceDescriptorFile current) =>
-        Validate(candidate).Failures.Except(Validate(current).Failures).ToArray();
+    private static ValidationFailure[] IntroducedFailures(
+        FlintValidation validation, InstanceDescriptorFile candidate, InstanceDescriptorFile current) =>
+        validation.Validate(candidate).Failures.Except(validation.Validate(current).Failures).ToArray();
 }

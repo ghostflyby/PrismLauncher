@@ -30,12 +30,7 @@ public class GameOptionsTests : IDisposable
     }
 
     /// <summary>The options over <paramref name="path"/>, read.</summary>
-    private static async Task<GameOptions> LoadAsync(AbsolutePath path)
-    {
-        var options = new GameOptions(path);
-        await options.Loaded;
-        return options;
-    }
+    private static Task<GameOptions> LoadAsync(AbsolutePath path) => GameOptions.CreateAsync(path);
 
     // ---------------------------------------------------------------- load
 

@@ -95,9 +95,14 @@ public sealed class InstanceGroupModel
         StateFormat<GroupFileJson>.Json(GroupJsonContext.Default.GroupFileJson);
 
     private readonly Lock _lock = new();
+    private readonly AbsolutePath _canonicalFile;
     private readonly IReadOnlyList<AbsolutePath> _legacyFiles;
     private readonly Func<LauncherStateStore?> _stateProvider;
-    private readonly StateStore<GroupFileJson> _file;
+    private readonly SemaphoreSlim _fileGate = new(1, 1);
+
+    // the group file's store, created on first use: the model is built with its list, and a
+    // list constructs synchronously
+    private StateStore<GroupFileJson>? _file;
 
     // the store's state until a file reads: the load tells "nothing parsed yet" by it
     private readonly GroupFileJson _noFile = new(GroupFormatVersion, new Dictionary<string, GroupBodyJson>(), null);
@@ -117,14 +122,32 @@ public sealed class InstanceGroupModel
     public InstanceGroupModel(AbsolutePath canonicalFile, IReadOnlyList<AbsolutePath> legacyFiles,
         Func<LauncherStateStore?> stateProvider)
     {
+        _canonicalFile = canonicalFile;
         _legacyFiles = legacyFiles;
         _stateProvider = stateProvider;
-        _file = new StateStore<GroupFileJson>(new StateStoreOptions<GroupFileJson>
+    }
+
+    private async Task<StateStore<GroupFileJson>> FileAsync(CancellationToken cancellationToken)
+    {
+        await _fileGate.WaitAsync(cancellationToken);
+        try
         {
-            Path = canonicalFile,
-            Default = () => _noFile,
-            Format = Format,
-        });
+            // the unset state is not written over a missing file: a write that changes
+            // nothing must not create one
+            _file ??= await StateStore<GroupFileJson>.CreateAsync(new StateStoreOptions<GroupFileJson>
+            {
+                Path = _canonicalFile,
+                Default = () => _noFile,
+                Format = Format,
+                MaterializeDefault = false,
+            });
+        }
+        finally
+        {
+            _fileGate.Release();
+        }
+
+        return _file;
     }
 
     // ------------------------------------------------------------------- read accessors
@@ -137,7 +160,7 @@ public sealed class InstanceGroupModel
         {
             lock (_lock)
             {
-                var file = _file.Current;
+                var file = Volatile.Read(ref _file)?.Current ?? _noFile;
                 if (!ReferenceEquals(file, _membersSource))
                 {
                     _members = MembersOf(file);
@@ -193,8 +216,9 @@ public sealed class InstanceGroupModel
         Func<IReadOnlyDictionary<string, string>, (IReadOnlyDictionary<string, string> Next, TResult Result)> mutate,
         CancellationToken cancellationToken = default)
     {
+        var store = await FileAsync(cancellationToken);
         TResult result = default!;
-        await _file.UpdateAsync(file =>
+        await store.UpdateAsync(file =>
         {
             var members = MembersOf(file);
             var (updated, reported) = mutate(members);
@@ -352,18 +376,20 @@ public sealed class InstanceGroupModel
             _collapsed = collapsed;
         }
 
+        var store = await FileAsync(cancellationToken);
+
         // a file that was missing may have appeared since the last read
-        await _file.ReloadAsync(cancellationToken);
+        await store.ReloadAsync(cancellationToken);
         GroupFileJson file;
         var migratingLegacyGroups = false;
-        if (!ReferenceEquals(_file.Current, _noFile))
+        if (!ReferenceEquals(store.Current, _noFile))
         {
-            file = _file.Current;
+            file = store.Current;
         }
         else
         {
             // there, but not the record: the next attempt reads it again
-            if (_file.Exists)
+            if (store.Exists)
             {
                 return false;
             }
@@ -421,7 +447,7 @@ public sealed class InstanceGroupModel
         if (migratingLegacyGroups)
         {
             // the definitions move to the canonical file, without their flags
-            await _file.UpdateAsync(_ => ToFile(members), cancellationToken);
+            await store.UpdateAsync(_ => ToFile(members), cancellationToken);
         }
         else if (fileCarriedHidden && State is not null)
         {
@@ -430,7 +456,7 @@ public sealed class InstanceGroupModel
             // leftover of a pre-fix resurrect cycle that would keep re-seeding otherwise.
             try
             {
-                await _file.UpdateAsync(WithoutHidden, cancellationToken);
+                await store.UpdateAsync(WithoutHidden, cancellationToken);
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
@@ -474,8 +500,9 @@ public sealed class InstanceGroupModel
         CancellationToken cancellationToken = default)
     {
         _resolver = uuidResolver;
+        var store = await FileAsync(cancellationToken);
         var resolved = false;
-        await _file.UpdateAsync(file =>
+        await store.UpdateAsync(file =>
         {
             resolved = false;
             if (file.Groups is not { } groups)

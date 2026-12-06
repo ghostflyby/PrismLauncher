@@ -80,9 +80,8 @@ public class ConfigStoreValidationTests : IDisposable
         var factory = LoggerFactory.Create(builder => builder.AddProvider(sink));
         try
         {
-            var store = new FlintConfigStore(ConfigPath, LocalConfigPath, TestValidation.Validation,
+            var store = await FlintConfigStore.CreateAsync(ConfigPath, LocalConfigPath, TestValidation.Validation,
                 factory.CreateLogger<FlintConfigStore>());
-            await store.Loaded;
 
             // the violating value stays — loads keep, they never refuse
             Assert.Equal(4, store.Current.Memory.MinMemAlloc);
@@ -132,7 +131,7 @@ public class ConfigStoreValidationTests : IDisposable
         var factory = LoggerFactory.Create(builder => builder.AddProvider(sink));
         try
         {
-            var store = new FlintConfigStore(ConfigPath, LocalConfigPath, TestValidation.Validation,
+            var store = await FlintConfigStore.CreateAsync(ConfigPath, LocalConfigPath, TestValidation.Validation,
                 factory.CreateLogger<FlintConfigStore>());
 
             // a write the violation is not part of goes through, and the inherited
@@ -195,7 +194,7 @@ public class ConfigStoreValidationTests : IDisposable
         var userDir = _dir / "user";
         userDir.CreateDirectory();
         (userDir / "flint.json").WriteAllText("""{"memory":{"minMemAlloc":4}}""");
-        var user = new FlintConfigStore(userDir / "flint.json", userDir / ".local" / "flint.json",
+        var user = await FlintConfigStore.CreateAsync(userDir / "flint.json", userDir / ".local" / "flint.json",
             TestValidation.Validation, factory.CreateLogger<FlintConfigStore>());
         var environment = new InstanceEnvironment(user.Monitor, TestValidation.Validation, factory);
 
@@ -204,9 +203,7 @@ public class ConfigStoreValidationTests : IDisposable
         // stays where it belongs (the user store warned once)
         var inheriting = _dir / "inst-user-violation";
         inheriting.CreateDirectory();
-        var settings = new InstanceSettingsStore(inheriting, environment);
-        await user.Loaded;
-        await settings.Loaded;
+        var settings = await InstanceSettingsStore.CreateAsync(inheriting, environment);
 
         Assert.Empty(Warnings(sink, typeof(InstanceSettingsStore).FullName!));
         Assert.Single(Warnings(sink, typeof(FlintConfigStore).FullName!));
@@ -264,8 +261,7 @@ public class ConfigStoreValidationTests : IDisposable
         Assert.Equal("MinMemAlloc", refused.Key);
         Assert.Equal("4", refused.Value);
 
-        var settings = new InstanceSettingsStore(root, TestInstanceEnvironment.Default());
-        await settings.Loaded;
+        var settings = await InstanceSettingsStore.CreateAsync(root, TestInstanceEnvironment.Default());
         Assert.Null(settings.Current.Launch.Memory.MinMemAlloc);
         Assert.Equal(8192, settings.Current.Launch.Memory.MaxMemAlloc);
     }
@@ -275,7 +271,7 @@ public class ConfigStoreValidationTests : IDisposable
     {
         var root = _dir / "inst-pair";
         root.CreateDirectory();
-        var store = new InstanceSettingsStore(root, new TestGlobalSettings());
+        var store = await InstanceSettingsStore.CreateAsync(root, new TestGlobalSettings());
 
         // the layer decides the pair the game launches with: the maximum comes from the
         // user layer, and the pair rule names it
@@ -318,8 +314,7 @@ public class ConfigStoreValidationTests : IDisposable
         Assert.Equal("MinMemAlloc", refused.Key);
         Assert.Equal("6144", refused.Value);
 
-        var converted = new InstanceSettingsStore(root, user);
-        await converted.Loaded;
+        var converted = await InstanceSettingsStore.CreateAsync(root, user);
         Assert.Null(converted.Current.Launch.Memory.MinMemAlloc);
         Assert.Equal(2048, converted.Current.Launch.Memory.MaxMemAlloc);
     }
@@ -329,8 +324,9 @@ public class ConfigStoreValidationTests : IDisposable
     private (FlintConfigStore Store, ILoggerFactory Factory) NewStore(TestLogSink sink)
     {
         var factory = LoggerFactory.Create(builder => builder.AddProvider(sink));
-        var store = new FlintConfigStore(ConfigPath, LocalConfigPath, TestValidation.Validation,
-            factory.CreateLogger<FlintConfigStore>());
+        // the fixture's synchronous gateway: the files are read when the store is returned
+        var store = FlintConfigStore.CreateAsync(ConfigPath, LocalConfigPath, TestValidation.Validation,
+            factory.CreateLogger<FlintConfigStore>()).GetAwaiter().GetResult();
         return (store, factory);
     }
 
@@ -339,7 +335,7 @@ public class ConfigStoreValidationTests : IDisposable
     {
         var factory = LoggerFactory.Create(builder => builder.AddProvider(sink));
         var environment = new InstanceEnvironment(null, TestValidation.Validation, factory);
-        return (new InstanceSettingsStore(root, environment), factory);
+        return (InstanceSettingsStore.CreateAsync(root, environment).GetAwaiter().GetResult(), factory);
     }
 
     private static List<TestLogSink.Entry> Warnings(TestLogSink sink, string category) =>

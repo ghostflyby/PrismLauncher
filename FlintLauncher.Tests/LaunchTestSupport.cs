@@ -33,10 +33,6 @@ public class GlobalLaunchSettingsStub
     /// fixture config root).</summary>
     public FlintConfigStore Store { get; }
 
-    /// <summary>Completes when the seeded files were read; until then the store serves the
-    /// record defaults.</summary>
-    public Task Loaded => Store.Loaded;
-
     public GlobalLaunchSettingsStub()
     {
         Store = TestGlobalSettings.CreateStore(TestGlobalSettings.SeededSnapshot(Seeds));
@@ -144,7 +140,9 @@ public sealed class LaunchFixture : IDisposable
     {
         Directory.CreateDirectory(Root);
         Http = NetPrimaryHandler.CreateClient();
-        State = new LauncherStateStore(_paths.Paths.StateRoot / "launcher-state.json");
+        // the fixture's constructor cannot await: the read completes before the state is used
+        State = LauncherStateStore.CreateAsync(_paths.Paths.StateRoot / "launcher-state.json")
+            .GetAwaiter().GetResult();
         MetaCache = HttpMetaCache.ForRoots(_paths.Paths, Http);
     }
 
@@ -224,7 +222,6 @@ public sealed class LaunchFixture : IDisposable
     public async Task<MinecraftInstance> CreateInstance(string? patchJson = DefaultPatchJson,
         AbsolutePath? storeRoot = null)
     {
-        await Global.Loaded;
         var instanceRoot = Path.Combine(Root, "inst");
         Directory.CreateDirectory(instanceRoot);
         if (patchJson is not null)
@@ -244,7 +241,7 @@ public sealed class LaunchFixture : IDisposable
         // the typed instance layer: the adapter over the fixture root folds the
         // fixture's user-layer store (Global) with the instance's own settings/descriptor
         var instance = new MinecraftInstance(
-            new InstanceJsonSettingsObject(
+            await InstanceJsonSettingsObject.CreateAsync(
                 new AbsolutePath(instanceRoot), new InstanceEnvironment(
                     Global.Store.Monitor, TestValidation.Validation,
                     NullLoggerFactory.Instance)),

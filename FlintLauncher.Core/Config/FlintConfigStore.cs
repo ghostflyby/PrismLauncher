@@ -51,57 +51,72 @@ public sealed class FlintConfigStore : IOptionsFactory<FlintConfigFile>, IOption
     private readonly ILogger<FlintConfigStore> _logger;
     private readonly DetachedPasses _watched = new();
     private readonly Lock _foldLock = new();
-    private readonly Task _loaded;
     private CancellationTokenSource _changeSource = new();
     private FlintConfigFile _current;
 
-    /// <summary>Builds the store over two files: the roamable <paramref name="roamablePath"/>
-    /// (flint.json in the config root) and the non-roaming <paramref name="localPath"/>
-    /// (.local/flint.json under the data root). A missing file contributes nothing (the raw
-    /// unset state); the payloads are folded over a fresh default before they become
-    /// <see cref="Current"/>. A loaded snapshot that breaks a rule is kept, and one warning
-    /// is logged once the files were read (docs/VALIDATION.md section 1: writes refuse,
-    /// loads keep).</summary>
-    public FlintConfigStore(AbsolutePath roamablePath, AbsolutePath localPath, FlintValidation validation,
-        ILogger<FlintConfigStore> logger)
+    private FlintConfigStore(StateStore<FlintConfigFile> roamableFile, StateStore<FlintConfigFile> localFile,
+        FlintValidation validation, ILogger<FlintConfigStore> logger)
     {
         _validation = validation;
         _logger = logger;
-
-        // a blank payload over a missing file is that missing file: materializing it would
-        // read as "this install carries its own config"
-        _roamableFile = Track(roamablePath, ConfigPlacement.Roamable);
-        _localFile = Track(localPath, ConfigPlacement.Local);
+        _roamableFile = roamableFile;
+        _localFile = localFile;
         _current = Fold();
         ChangeToken.OnChange(() => _roamableFile.GetChangeToken(), TakeOver);
         ChangeToken.OnChange(() => _localFile.GetChangeToken(), TakeOver);
         Monitor = new OptionsMonitor<FlintConfigFile>(this, [this], new OptionsCache<FlintConfigFile>());
-        _loaded = WarnWhenLoadedAsync();
     }
 
-    // the candidate is judged as the fold over the other file
-    private StateStore<FlintConfigFile> Track(AbsolutePath path, ConfigPlacement placement) =>
-        new(new StateStoreOptions<FlintConfigFile>
+    /// <summary>Reads two files and returns the store over them: the roamable
+    /// <paramref name="roamablePath"/> (flint.json in the config root) and the non-roaming
+    /// <paramref name="localPath"/> (.local/flint.json under the data root). A missing file
+    /// contributes nothing (the raw unset state); the payloads are folded over a fresh default
+    /// before they become <see cref="Current"/>. A loaded snapshot that breaks a rule is kept,
+    /// and one warning is logged before the factory returns (docs/VALIDATION.md section 1:
+    /// writes refuse, loads keep).</summary>
+    public static async Task<FlintConfigStore> CreateAsync(AbsolutePath roamablePath, AbsolutePath localPath,
+        FlintValidation validation, ILogger<FlintConfigStore> logger)
+    {
+        // a blank payload over a missing file is that missing file: materializing it would
+        // read as "this install carries its own config"
+        var files = new Files();
+        var roamable = Track(files, roamablePath, ConfigPlacement.Roamable, validation);
+        var local = Track(files, localPath, ConfigPlacement.Local, validation);
+        files.Roamable = await roamable;
+        files.Local = await local;
+        var store = new FlintConfigStore(files.Roamable, files.Local, validation, logger);
+        store.WarnWhenViolating(store.Current);
+        return store;
+    }
+
+    // each file's rules judge a write as the fold over the other file, so both stores are
+    // known to the options a file is created with
+    private sealed class Files
+    {
+        public StateStore<FlintConfigFile> Roamable = null!;
+        public StateStore<FlintConfigFile> Local = null!;
+
+        public StateStore<FlintConfigFile>? Other(ConfigPlacement placement) =>
+            placement == ConfigPlacement.Local ? Roamable : Local;
+    }
+
+    private static Task<StateStore<FlintConfigFile>> Track(Files files, AbsolutePath path,
+        ConfigPlacement placement, FlintValidation validation) =>
+        StateStore<FlintConfigFile>.CreateAsync(new StateStoreOptions<FlintConfigFile>
         {
             Path = path,
             Default = () => new FlintConfigFile(),
             Format = Json,
             MaterializeDefault = false,
-            Validate = (next, current) => IntroducedFailures(
-                Fold(placement, next, Other(placement).Current), Fold(placement, current, Other(placement).Current)),
+            Validate = (next, current) => IntroducedFailures(validation,
+                Fold(placement, next, files.Other(placement)?.Current),
+                Fold(placement, current, files.Other(placement)?.Current)),
         });
-
-    private StateStore<FlintConfigFile> Other(ConfigPlacement placement) =>
-        placement == ConfigPlacement.Local ? _roamableFile : _localFile;
 
     /// <summary>The current resolved config snapshot. Treat as immutable — mutate through
     /// <see cref="UpdateAsync(ConfigPlacement, Func{FlintConfigFile, FlintConfigFile}, CancellationToken)"/>
     /// or <see cref="SetAsync"/>.</summary>
     public FlintConfigFile Current => Volatile.Read(ref _current);
-
-    /// <summary>Completes when both files were read the first time and a kept rule
-    /// violation was warned about.</summary>
-    public Task Loaded => _loaded;
 
     /// <summary>The Options read face over this store: <c>CurrentValue</c> is the snapshot
     /// as of the last write or reload, <c>OnChange</c> hears every one of them. Consumers
@@ -240,15 +255,6 @@ public sealed class FlintConfigStore : IOptionsFactory<FlintConfigFile>, IOption
         return true;
     }
 
-    private async Task WarnWhenLoadedAsync()
-    {
-        await Task.WhenAll(_roamableFile.Loaded, _localFile.Loaded);
-
-        // a file may have landed before the store's change callbacks were registered
-        TakeOver();
-        WarnWhenViolating(Current);
-    }
-
     /// <summary>Opts the store into the watcher-driven live model: an external edit of
     /// either file (an editor, a sync client) reloads through the space's serialized
     /// reconcile instead of waiting for the next process start. The watched roots are the
@@ -350,10 +356,11 @@ public sealed class FlintConfigStore : IOptionsFactory<FlintConfigFile>, IOption
     /// carry. A violation inherited from the loaded payload is not the write's doing:
     /// refusing it would lock the store against the design in docs/VALIDATION.md section 1,
     /// where kept loads stay usable and repairable.</summary>
-    private ValidationFailure[]? IntroducedFailures(FlintConfigFile candidate, FlintConfigFile current)
+    private static ValidationFailure[]? IntroducedFailures(
+        FlintValidation validation, FlintConfigFile candidate, FlintConfigFile current)
     {
-        var introduced = _validation.Validate(candidate).Failures
-            .Except(_validation.Validate(current).Failures)
+        var introduced = validation.Validate(candidate).Failures
+            .Except(validation.Validate(current).Failures)
             .ToArray();
         return introduced.Length > 0 ? introduced : null;
     }

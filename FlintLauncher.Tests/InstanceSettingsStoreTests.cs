@@ -36,8 +36,10 @@ public class InstanceSettingsStoreTests : IDisposable
     }
 
     private InstanceSettingsStore NewStore(FlintConfigStore? user = null) =>
-        new(_root, new InstanceEnvironment(user?.Monitor, TestValidation.Validation,
-            NullLoggerFactory.Instance));
+        // the fixture's synchronous gateway: the files are read when the store is returned
+        InstanceSettingsStore.CreateAsync(_root, new InstanceEnvironment(user?.Monitor, TestValidation.Validation,
+                NullLoggerFactory.Instance))
+            .GetAwaiter().GetResult();
 
     private static InstanceSettingsFile FileOf(AbsolutePath path) =>
         JsonSerializer.Deserialize(path.ReadAllText(), StoreJsonContext.Default.InstanceSettingsFile)
@@ -102,7 +104,7 @@ public class InstanceSettingsStoreTests : IDisposable
         var settings = NewStore();
         await settings.UpdateAsync(InstancePlacement.Roamable, roamable => roamable with { GlobalDataPacksEnabled = true });
 
-        var descriptor = new InstanceDescriptorStore(_root, new InstanceEnvironment(null,
+        var descriptor = await InstanceDescriptorStore.CreateAsync(_root, new InstanceEnvironment(null,
             TestValidation.Validation, NullLoggerFactory.Instance));
         await descriptor.UpdateAsync(current => current with
         {
@@ -222,9 +224,8 @@ public class InstanceSettingsStoreTests : IDisposable
         (_root / ".local" / "settings.json").WriteAllText("""{"launch":{"memory":{"minMemAlloc":4}}}""");
         try
         {
-            var store = new InstanceSettingsStore(_root, new InstanceEnvironment(null,
+            var store = await InstanceSettingsStore.CreateAsync(_root, new InstanceEnvironment(null,
                 TestValidation.Validation, factory));
-            await store.Loaded;
 
             // the violating value stays — loads keep, they never refuse
             Assert.Equal(4, store.Current.Launch.Memory.MinMemAlloc);

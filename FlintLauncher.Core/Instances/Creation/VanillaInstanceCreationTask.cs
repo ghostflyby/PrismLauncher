@@ -46,7 +46,7 @@ public sealed class VanillaCreationTask : InstanceTask
         // a fresh Flint instance writes instance.json (the typed adapter) — the staged
         // folder commits as Flint format
         var instance = new MinecraftInstance(
-            new InstanceJsonSettingsObject(StagingPath, Environment ?? throw new InvalidOperationException(
+            await InstanceJsonSettingsObject.CreateAsync(StagingPath, Environment ?? throw new InvalidOperationException(
                 "InstanceTask requires SetParentEnvironment before execution.")),
             StagingPath);
         await instance.InitializeAsync();

@@ -42,7 +42,9 @@ public class InstanceTests : IDisposable
     private string PlaytimePath => Path.Combine(_root, "playtime.json");
 
     private InstanceJsonSettingsObject Settings() =>
-        new(new AbsolutePath(_root), TestInstanceEnvironment.Default(_global.Store));
+        // the fixture's synchronous gateway: the files are read when the adapter is returned
+        InstanceJsonSettingsObject.CreateAsync(new AbsolutePath(_root), TestInstanceEnvironment.Default(_global.Store))
+            .GetAwaiter().GetResult();
 
     private async Task<MinecraftInstance> CreateInstanceAsync() =>
         await InitializeAsync(new MinecraftInstance(Settings(), new AbsolutePath(_root)));
@@ -527,11 +529,11 @@ public class InstanceTests : IDisposable
         // the old AsInt coercion MinMemAlloc would read 0, a value the instance rules
         // refuse at every later store write), the readable members landed in the
         // settings files, the identity in instance.json
-        var descriptor = new InstanceDescriptorStore(new AbsolutePath(_root), TestInstanceEnvironment.Default());
-        await descriptor.Loaded;
+        var descriptor = await InstanceDescriptorStore.CreateAsync(new AbsolutePath(_root),
+            TestInstanceEnvironment.Default());
         Assert.Equal("Garbage Inst", descriptor.Current.Identity.Name);
-        var settings = new InstanceSettingsStore(new AbsolutePath(_root), TestInstanceEnvironment.Default());
-        await settings.Loaded;
+        var settings = await InstanceSettingsStore.CreateAsync(new AbsolutePath(_root),
+            TestInstanceEnvironment.Default());
         Assert.Null(settings.Current.Launch.Memory.MinMemAlloc);
         Assert.Equal(2048, settings.Current.Launch.Memory.MaxMemAlloc);
         Assert.Null(settings.Current.Launch.Window.MinecraftWinWidth);

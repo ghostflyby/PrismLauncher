@@ -1059,13 +1059,10 @@ public class InstanceList : INotifyCollectionChanged, INotifyPropertyChanged, IR
         // the typed layer stack over the instance's settings/descriptor/playtime files
         // (discovery only lists converted directories — the legacy conversion pass
         // materialized instance.json)
-        var instanceSettings = new InstanceJsonSettingsObject(instanceRoot, environment);
+        var instanceSettings = await InstanceJsonSettingsObject.CreateAsync(instanceRoot, environment);
         // register the discriminator before dispatch (BaseInstance would only register it
         // inside the ctor, which the dispatch below decides)
         instanceSettings.RegisterSetting("InstanceType", "OneSix");
-
-        // the files are read on the stores' own threads: the discriminator waits for them
-        await instanceSettings.Loaded;
 
         // the format discriminator: instance.json InstanceType (default OneSix) or the
         // imported cfg value
@@ -1149,7 +1146,6 @@ public class InstanceList : INotifyCollectionChanged, INotifyPropertyChanged, IR
             return; // no state root to migrate into
         }
 
-        await LauncherState.Loaded;
         if (LauncherState.Current.Playtime.Migrated)
         {
             return;

@@ -43,8 +43,10 @@ public class SettingsObjectTests : IDisposable
     private AbsolutePath LocalSettingsPath => _root / ".local" / "settings.json";
 
     private InstanceJsonSettingsObject Settings(FlintConfigStore? user = null) =>
-        new(_root, new InstanceEnvironment(user?.Monitor, TestValidation.Validation,
-            NullLoggerFactory.Instance));
+        // the fixture's synchronous gateway: the files are read when the adapter is returned
+        InstanceJsonSettingsObject.CreateAsync(_root, new InstanceEnvironment(user?.Monitor, TestValidation.Validation,
+                NullLoggerFactory.Instance))
+            .GetAwaiter().GetResult();
 
     /// <summary>A user layer with one non-default member (the fold's lower layer).</summary>
     private async Task<FlintConfigStore> UserWithAsync(string key, object? value)
@@ -123,7 +125,6 @@ public class SettingsObjectTests : IDisposable
 
         // a fresh adapter reloads the cleared family: nothing left to override with
         var reloaded = Settings();
-        await reloaded.Loaded;
         reloaded.RegisterSetting("OverrideMemory", false);
         Assert.False(Variant.AsBool(reloaded.Get("OverrideMemory")));
     }
@@ -193,7 +194,6 @@ public class SettingsObjectTests : IDisposable
 
         // a fresh adapter reloads the trio from the playtime file
         var reloaded = Settings();
-        await reloaded.Loaded;
         reloaded.RegisterSetting("lastLaunchTime", 0L);
         reloaded.RegisterSetting("lastTimePlayed", 0L);
         reloaded.RegisterSetting("totalTimePlayed", 0L);
@@ -217,7 +217,6 @@ public class SettingsObjectTests : IDisposable
         // the migration pass materializes the instance layer before the store reads it
         await TestLegacyConversion.ConvertOneAsync(_root);
         var settings = Settings();
-        await settings.Loaded;
         settings.RegisterSetting("name", "Unnamed Instance");
         settings.RegisterSetting("notes", "");
         Assert.Equal("Legacy", Variant.AsString(settings.Get("name")));

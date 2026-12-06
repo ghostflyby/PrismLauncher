@@ -39,10 +39,6 @@ public abstract class SettingsObject
 
     protected bool DoSaveFlag { get; set; }
 
-    /// <summary>Completes when the store has read its files; until then every read resolves
-    /// over the defaults.</summary>
-    public virtual Task Loaded => Task.CompletedTask;
-
     public Setting? RegisterSetting(IReadOnlyList<string> synonyms, object? defVal = null)
     {
         if (synonyms.Count == 0 || Contains(synonyms[0]))

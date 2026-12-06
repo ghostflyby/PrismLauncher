@@ -43,12 +43,8 @@ public class InstancePlaytimeStoreTests : IDisposable
     private AbsolutePath PlaytimePath => InstanceRoot / "playtime.json";
     private AbsolutePath LegacyPath => InstanceRoot / "instance-state.json";
 
-    private async Task<InstancePlaytimeStore> NewStoreAsync()
-    {
-        var store = new InstancePlaytimeStore(InstanceRoot, TestInstanceEnvironment.Default());
-        await store.Loaded;
-        return store;
-    }
+    private Task<InstancePlaytimeStore> NewStoreAsync() =>
+        InstancePlaytimeStore.CreateAsync(InstanceRoot, TestInstanceEnvironment.Default());
 
     [Fact]
     public async Task FirstLoad_Absorbs_The_Legacy_Trio_And_Lands_It_Through_The_Write_Path()

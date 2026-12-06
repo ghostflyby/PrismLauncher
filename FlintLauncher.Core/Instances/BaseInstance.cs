@@ -258,11 +258,10 @@ public abstract class BaseInstance : INotifyPropertyChanged
     /// <summary>the instance uuid; null until generated.</summary>
     public string? Uuid { get; private set; }
 
-    /// <summary>Completes what the constructor cannot await: the settings are read first,
-    /// an instance without a uuid gets one, and a negative total playtime is reset.</summary>
+    /// <summary>Completes what the constructor cannot await: an instance without a uuid gets
+    /// one, and a negative total playtime is reset.</summary>
     public async Task InitializeAsync()
     {
-        await InstanceSettings.Loaded;
         var savedUuid = Variant.AsString(InstanceSettings.Get("uuid"));
         if (savedUuid.Length == 0)
         {

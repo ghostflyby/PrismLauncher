@@ -1070,7 +1070,7 @@ public sealed partial class AtLauncherPackInstallTask(
 
         // the staged instance is Flint format from birth (typed settings adapter)
         var instance = new MinecraftInstance(
-            new InstanceJsonSettingsObject(StagingPath, Environment ?? throw new InvalidOperationException(
+            await InstanceJsonSettingsObject.CreateAsync(StagingPath, Environment ?? throw new InvalidOperationException(
                 "InstanceTask requires SetParentEnvironment before execution.")),
             StagingPath);
         await instance.InitializeAsync();

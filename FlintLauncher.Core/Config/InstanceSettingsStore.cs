@@ -37,54 +37,74 @@ public sealed class InstanceSettingsStore
     private readonly FlintValidation _validation;
     private readonly ILogger _logger;
     private readonly Lock _foldLock = new();
-    private readonly Task _loaded;
     private InstanceSettingsFile _current;
 
-    /// <summary>Builds the store over the two settings files of an instance root. A missing
-    /// file contributes nothing (the raw unset state); the payloads are folded into
-    /// <see cref="Current" />. A loaded snapshot that breaks a rule is kept, and one warning
-    /// is logged once the files were read (docs/VALIDATION.md section 1: writes refuse,
-    /// loads keep).</summary>
-    public InstanceSettingsStore(AbsolutePath instanceRoot, InstanceEnvironment environment)
+    private InstanceSettingsStore(AbsolutePath filePath, AbsolutePath localFilePath, Files files,
+        InstanceEnvironment environment)
     {
-        FilePath = instanceRoot / "settings.json";
-        LocalFilePath = instanceRoot / ".local" / "settings.json";
+        FilePath = filePath;
+        LocalFilePath = localFilePath;
         _userConfig = environment.UserConfig;
         _validation = environment.Validation;
         _logger = environment.LoggerFactory.CreateLogger<InstanceSettingsStore>();
-
-        // a blank payload over a missing file is that missing file: the all-unset state is
-        // not written until a value of its placement lands
-        _roamableFile = Track(FilePath, InstancePlacement.Roamable);
-        _localFile = Track(LocalFilePath, InstancePlacement.Local);
+        _roamableFile = files.Roamable;
+        _localFile = files.Local;
         _current = Fold();
         ChangeToken.OnChange(() => _roamableFile.GetChangeToken(), TakeOver);
         ChangeToken.OnChange(() => _localFile.GetChangeToken(), TakeOver);
-        _loaded = WarnWhenLoadedAsync();
+        files.Store = this;
     }
 
-    // the candidate is judged as the fold over the other file
-    private StateStore<InstanceSettingsFile> Track(AbsolutePath path, InstancePlacement placement) =>
-        new(new StateStoreOptions<InstanceSettingsFile>
+    /// <summary>Reads the two settings files of an instance root and returns the store over
+    /// them. A missing file contributes nothing (the raw unset state); the payloads are folded
+    /// into <see cref="Current" />. A loaded snapshot that breaks a rule is kept, and one
+    /// warning is logged before the factory returns (docs/VALIDATION.md section 1: writes
+    /// refuse, loads keep).</summary>
+    public static async Task<InstanceSettingsStore> CreateAsync(AbsolutePath instanceRoot, InstanceEnvironment environment)
+    {
+        var filePath = instanceRoot / "settings.json";
+        var localFilePath = instanceRoot / ".local" / "settings.json";
+
+        // a blank payload over a missing file is that missing file: the all-unset state is
+        // not written until a value of its placement lands
+        var files = new Files();
+        var roamable = Track(files, filePath, InstancePlacement.Roamable);
+        var local = Track(files, localFilePath, InstancePlacement.Local);
+        files.Roamable = await roamable;
+        files.Local = await local;
+        var store = new InstanceSettingsStore(filePath, localFilePath, files, environment);
+        store.WarnWhenViolating(store.Current);
+        return store;
+    }
+
+    // each file's rules judge a write as the fold over the other file, so both file stores
+    // and the judging store are known to the options a file is created with
+    private sealed class Files
+    {
+        public StateStore<InstanceSettingsFile> Roamable = null!;
+        public StateStore<InstanceSettingsFile> Local = null!;
+        public InstanceSettingsStore? Store;
+
+        public StateStore<InstanceSettingsFile>? Other(InstancePlacement placement) =>
+            placement == InstancePlacement.Local ? Roamable : Local;
+    }
+
+    private static Task<StateStore<InstanceSettingsFile>> Track(Files files, AbsolutePath path,
+        InstancePlacement placement) =>
+        StateStore<InstanceSettingsFile>.CreateAsync(new StateStoreOptions<InstanceSettingsFile>
         {
             Path = path,
             Default = () => new InstanceSettingsFile(),
             Format = Json,
             MaterializeDefault = false,
-            Validate = (next, current) => IntroducedFailures(
-                Fold(placement, next, Other(placement).Current), Fold(placement, current, Other(placement).Current)),
+            Validate = (next, current) => files.Store?.IntroducedFailures(
+                Fold(placement, next, files.Other(placement)?.Current),
+                Fold(placement, current, files.Other(placement)?.Current)),
         });
-
-    private StateStore<InstanceSettingsFile> Other(InstancePlacement placement) =>
-        placement == InstancePlacement.Local ? _roamableFile : _localFile;
 
     /// <summary>The current resolved settings snapshot (the fold of both files). Treat as
     /// immutable — mutate through <see cref="UpdateAsync"/>.</summary>
     public InstanceSettingsFile Current => Volatile.Read(ref _current);
-
-    /// <summary>Completes when both files were read the first time and a kept rule
-    /// violation was warned about.</summary>
-    public Task Loaded => _loaded;
 
     /// <summary>The roamable file's path (settings.json in the instance root); the
     /// machine-bound sibling lives at <see cref="LocalFilePath" />.</summary>
@@ -332,15 +352,6 @@ public sealed class InstanceSettingsStore
             .Except(Rule(current).Failures)
             .ToArray();
         return introduced.Length > 0 ? introduced : null;
-    }
-
-    private async Task WarnWhenLoadedAsync()
-    {
-        await Task.WhenAll(_roamableFile.Loaded, _localFile.Loaded);
-
-        // a file may have landed before the store's change callbacks were registered
-        TakeOver();
-        WarnWhenViolating(Current);
     }
 
     /// <summary>One warning for a loaded snapshot that breaks a rule — the data stays (the

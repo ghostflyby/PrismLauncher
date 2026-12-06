@@ -411,7 +411,8 @@ public class ModrinthApiTests : IDisposable
 
         // ... then export the instance again (the staged instance is Flint format)
         var instance = new MinecraftInstance(
-            new InstanceJsonSettingsObject(new AbsolutePath(staging), _global.Environment), new AbsolutePath(staging));
+            await InstanceJsonSettingsObject.CreateAsync(new AbsolutePath(staging), _global.Environment),
+            new AbsolutePath(staging));
         var output = TempPath("exported.mrpack");
         await ModrinthPackExportTask.ExportAsync("Round Trip Pack", "1.0.0", "round trip", optionalFiles: true,
             instance, new AbsolutePath(output), _modrinth, _http, TestContext.Current.CancellationToken);

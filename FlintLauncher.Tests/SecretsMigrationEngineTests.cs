@@ -31,7 +31,9 @@ public class FileSecretStoreTests : IDisposable
     }
 
     private FileSecretStore Store() =>
-        new(new AbsolutePath(Path.Combine(_dir, "secrets.json")));
+        // the fixture's synchronous gateway: the file is read when the store is returned
+        FileSecretStore.CreateAsync(new AbsolutePath(Path.Combine(_dir, "secrets.json")))
+            .GetAwaiter().GetResult();
 
     private static ISecretStore AsInterface(FileSecretStore store) => store;
 
@@ -39,7 +41,6 @@ public class FileSecretStoreTests : IDisposable
     public async Task Get_Missing_Name_Is_Null()
     {
         var store = Store();
-        await store.Loaded;
         Assert.Null(store.Get("ModrinthToken"));
         Assert.False(File.Exists(Path.Combine(_dir, "secrets.json"))); // load-only never writes
     }
@@ -56,7 +57,6 @@ public class FileSecretStoreTests : IDisposable
 
         // a fresh instance over the same file sees the persisted value
         var fresh = Store();
-        await fresh.Loaded;
         Assert.Equal("n3w", fresh.Get("ProxyPass"));
     }
 

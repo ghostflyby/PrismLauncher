@@ -78,9 +78,9 @@ the home directory (`FlintConfigFile.cs:405`) — travels as if it were a choice
   file that disappears or stops reading after it was read: the next update re-creates it from
   the snapshot. A settings body lands file by file — the keys of one file are one update — and
   a refused file stops the body there ([VALIDATION.md](../VALIDATION.md)).
-- A store does no IO in its constructor: it reads its files on a thread of its own and serves
-  the defaults until its `Loaded` task completes. The host awaits every store's `Loaded`
-  before it serves a request.
+- A store comes from its async factory (`CreateAsync`), which returns it once its files were
+  read: every consumer holds a store that serves what is on disk, and the constructor does no
+  IO. The read runs on the store's own thread.
 - The launcher store raises one change token for both of its files: any key's write
   re-applies the network stack and the directory models.
 - The `/settings` groups are views over the stores. GET reads the resolved union — the two

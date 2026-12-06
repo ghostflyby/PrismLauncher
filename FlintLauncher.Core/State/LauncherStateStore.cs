@@ -10,29 +10,29 @@ public sealed class LauncherStateStore
 {
     private readonly StateStore<LauncherState> _store;
 
-    /// <summary>Builds the store for one state file. The on-disk record is folded over a
-    /// fresh default and version-gated before it becomes <see cref="Current"/>; until
-    /// <see cref="Loaded"/> completes, the default stands in.</summary>
-    public LauncherStateStore(AbsolutePath filePath)
+    private LauncherStateStore(StateStore<LauncherState> store) => _store = store;
+
+    /// <summary>Reads the state file and returns the store over it. The on-disk record is
+    /// folded over a fresh default and version-gated before it becomes <see cref="Current"/>;
+    /// a missing file leaves the default in its place.</summary>
+    public static async Task<LauncherStateStore> CreateAsync(AbsolutePath filePath)
     {
         // property initializers materialize the sub-records an older file omits, the merge
         // normalizes their inner scalars, the gate hands differing versions to Evolve
-        _store = new StateStore<LauncherState>(new StateStoreOptions<LauncherState>
+        var store = await StateStore<LauncherState>.CreateAsync(new StateStoreOptions<LauncherState>
         {
             Path = filePath,
             Default = CurrentDefault,
             Format = StateFormat<LauncherState>.Json(StoreJsonContext.Default.LauncherState),
             Evolve = payload => payload is null ? null : Evolve(payload.StateVersion, MergeOverDefault(payload)),
         });
+        return new LauncherStateStore(store);
     }
 
     /// <summary>The current snapshot. Treat as immutable — mutate through
     /// <see cref="UpdateAsync"/>; the reference swap is atomic and the sub-records are never
     /// edited in place.</summary>
     public LauncherState Current => _store.Current;
-
-    /// <summary>Completes when the store has read its file the first time.</summary>
-    public Task Loaded => _store.Loaded;
 
     public AbsolutePath FilePath => _store.FilePath;
 

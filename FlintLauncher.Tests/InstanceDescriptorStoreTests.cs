@@ -40,7 +40,10 @@ public class InstanceDescriptorStoreTests : IDisposable
     }
 
     private InstanceDescriptorStore NewStore() =>
-        new(_root, new InstanceEnvironment(null, TestValidation.Validation, NullLoggerFactory.Instance));
+        // the fixture's synchronous gateway: the file is read when the store is returned
+        InstanceDescriptorStore.CreateAsync(_root,
+            new InstanceEnvironment(null, TestValidation.Validation, NullLoggerFactory.Instance))
+            .GetAwaiter().GetResult();
 
     private static InstanceDescriptorFile FileOf(AbsolutePath path) =>
         JsonSerializer.Deserialize(path.ReadAllText(), StoreJsonContext.Default.InstanceDescriptorFile)
@@ -173,9 +176,8 @@ public class InstanceDescriptorStoreTests : IDisposable
         (_root / "instance.json").WriteAllText("""{"launch":{"memory":{"minMemAlloc":4}}}""");
         try
         {
-            var store = new InstanceDescriptorStore(_root,
+            var store = await InstanceDescriptorStore.CreateAsync(_root,
                 new InstanceEnvironment(null, TestValidation.Validation, factory));
-            await store.Loaded;
 
             Assert.Null(store.Current.FormatVersion);
             Assert.DoesNotContain(sink.Entries,

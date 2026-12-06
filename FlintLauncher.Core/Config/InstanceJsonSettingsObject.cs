@@ -28,19 +28,39 @@ using TruePath;
 
 namespace FlintLauncher.Core.Config;
 
-public sealed class InstanceJsonSettingsObject(AbsolutePath instanceRoot, InstanceEnvironment environment) : SettingsObject
+public sealed class InstanceJsonSettingsObject : SettingsObject
 {
-    private readonly IOptionsMonitor<FlintConfigFile>? _userConfig = environment.UserConfig;
+    private readonly IOptionsMonitor<FlintConfigFile>? _userConfig;
+
+    private InstanceJsonSettingsObject(InstanceDescriptorStore descriptor, InstanceSettingsStore settings,
+        InstancePlaytimeStore playtime, InstanceEnvironment environment)
+    {
+        _userConfig = environment.UserConfig;
+        DescriptorStore = descriptor;
+        SettingsStore = settings;
+        PlaytimeStore = playtime;
+    }
+
+    /// <summary>Reads the files of an instance root and returns the settings object over
+    /// them: instance.json, settings.json with .local/settings.json, and playtime.json.</summary>
+    public static async Task<InstanceJsonSettingsObject> CreateAsync(AbsolutePath instanceRoot, InstanceEnvironment environment)
+    {
+        var descriptor = InstanceDescriptorStore.CreateAsync(instanceRoot, environment);
+        var settings = InstanceSettingsStore.CreateAsync(instanceRoot, environment);
+        var playtime = InstancePlaytimeStore.CreateAsync(instanceRoot, environment);
+        await Task.WhenAll(descriptor, settings, playtime);
+        return new InstanceJsonSettingsObject(await descriptor, await settings, await playtime, environment);
+    }
 
     /// <summary>The typed instance.json store (the descriptor's data members).</summary>
-    public InstanceDescriptorStore DescriptorStore { get; } = new(instanceRoot, environment);
+    public InstanceDescriptorStore DescriptorStore { get; }
 
     /// <summary>The typed settings store over settings.json + .local/settings.json (the
     /// instance config, split by the registry's per-key placement).</summary>
-    public InstanceSettingsStore SettingsStore { get; } = new(instanceRoot, environment);
+    public InstanceSettingsStore SettingsStore { get; }
 
     /// <summary>The typed playtime.json store (the runtime time trio).</summary>
-    public InstancePlaytimeStore PlaytimeStore { get; } = new(instanceRoot, environment);
+    public InstancePlaytimeStore PlaytimeStore { get; }
 
     /// <summary>The live user-layer read face (flint.json) when one is wired, for hosts that
     /// hand the same stack onward — null on bare fixtures.</summary>
@@ -49,10 +69,6 @@ public sealed class InstanceJsonSettingsObject(AbsolutePath instanceRoot, Instan
     /// <summary>The live user layer (flint.json), or the record defaults when the host has no
     /// config store (bare fixtures) — matching the former unset-global behavior.</summary>
     public FlintConfigFile UserLayer => _userConfig?.CurrentValue ?? FlintConfigFile.Default();
-
-    /// <summary>Completes when the three stores have read their files; until then every
-    /// read resolves over the defaults.</summary>
-    public override Task Loaded => Task.WhenAll(DescriptorStore.Loaded, SettingsStore.Loaded, PlaytimeStore.Loaded);
 
     /// <summary>Persists one key to the one file its placement owns: a descriptor key to
     /// instance.json, a Roamable or Local key to the settings file its placement owns, the

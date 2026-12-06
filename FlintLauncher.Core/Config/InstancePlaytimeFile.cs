@@ -35,31 +35,36 @@ public sealed class InstancePlaytimeStore
     private readonly AbsolutePath _legacyPath;
     private readonly ILogger _logger;
 
-    // the trio of a pre-layering instance-state.json is taken once the file was read
-    private readonly Task _legacyTaken;
-
-    public InstancePlaytimeStore(AbsolutePath instanceRoot, InstanceEnvironment environment)
+    private InstancePlaytimeStore(AbsolutePath filePath, AbsolutePath legacyPath,
+        StateStore<InstancePlaytimeFile> store, ILogger logger)
     {
-        FilePath = instanceRoot / "playtime.json";
-        _legacyPath = instanceRoot / "instance-state.json";
-        _logger = environment.LoggerFactory.CreateLogger<InstancePlaytimeStore>();
-        _store = new StateStore<InstancePlaytimeFile>(new StateStoreOptions<InstancePlaytimeFile>
+        FilePath = filePath;
+        _legacyPath = legacyPath;
+        _store = store;
+        _logger = logger;
+    }
+
+    /// <summary>Reads playtime.json and returns the store over it. The trio of a pre-layering
+    /// instance-state.json beside it is taken before the factory returns.</summary>
+    public static async Task<InstancePlaytimeStore> CreateAsync(AbsolutePath instanceRoot, InstanceEnvironment environment)
+    {
+        var filePath = instanceRoot / "playtime.json";
+        var store = await StateStore<InstancePlaytimeFile>.CreateAsync(new StateStoreOptions<InstancePlaytimeFile>
         {
-            Path = FilePath,
+            Path = filePath,
             Default = CurrentDefault,
             Format = StateFormat<InstancePlaytimeFile>.Json(StoreJsonContext.Default.InstancePlaytimeFile),
             Evolve = payload => payload is null ? null : Evolve(payload.StateVersion, payload),
         });
-        _legacyTaken = AbsorbLegacyFileAsync();
+        var playtime = new InstancePlaytimeStore(filePath, instanceRoot / "instance-state.json", store,
+            environment.LoggerFactory.CreateLogger<InstancePlaytimeStore>());
+        await playtime.AbsorbLegacyFileAsync();
+        return playtime;
     }
 
     /// <summary>The current snapshot. Treat as immutable — mutate through
     /// <see cref="UpdateAsync"/>.</summary>
     public InstancePlaytimeFile Current => _store.Current;
-
-    /// <summary>Completes when the store has read its file and the trio of a pre-layering
-    /// instance-state.json beside it was taken.</summary>
-    public Task Loaded => Task.WhenAll(_store.Loaded, _legacyTaken);
 
     public AbsolutePath FilePath { get; }
 
@@ -76,7 +81,6 @@ public sealed class InstancePlaytimeStore
     /// the retry to the next start.</summary>
     private async Task AbsorbLegacyFileAsync()
     {
-        await _store.Loaded;
         if (Exists)
         {
             return;

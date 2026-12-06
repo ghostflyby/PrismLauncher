@@ -36,9 +36,10 @@ public class CoverageFixCoreTests
     {
         var dir = Path.Combine(Path.GetTempPath(), $"flint-config-{Guid.NewGuid():N}");
         Directory.CreateDirectory(dir);
-        return new FlintConfigStore(new AbsolutePath(Path.Combine(dir, "flint.json")),
+        // the fixture's synchronous gateway: the files are read when the store is returned
+        return FlintConfigStore.CreateAsync(new AbsolutePath(Path.Combine(dir, "flint.json")),
             new AbsolutePath(Path.Combine(dir, ".local", "flint.json")), TestValidation.Validation,
-            NullLoggerFactory.Instance.CreateLogger<FlintConfigStore>());
+            NullLoggerFactory.Instance.CreateLogger<FlintConfigStore>()).GetAwaiter().GetResult();
     }
 
     // ---------------------------------------------------------------- defaults
@@ -115,9 +116,8 @@ public class CoverageFixCoreTests
         await store.SetAsync("LowMemWarning", false);
         Assert.False(Variant.AsBool(store.Get("LowMemWarning")));
         Assert.True(store.LocalFilePath.ExistsFile());
-        var reloaded = new FlintConfigStore(store.FilePath, store.LocalFilePath, TestValidation.Validation,
+        var reloaded = await FlintConfigStore.CreateAsync(store.FilePath, store.LocalFilePath, TestValidation.Validation,
             NullLoggerFactory.Instance.CreateLogger<FlintConfigStore>());
-        await reloaded.Loaded;
         Assert.NotNull(reloaded.Current.Memory.LowMemWarning);
         Assert.False(reloaded.Current.Memory.LowMemWarning.Value);
     }
@@ -207,10 +207,10 @@ public class CoverageFixCoreTests
             var primary = new NetPrimaryHandler();
             var retry = new RetryHandler { InnerHandler = primary };
 
-            var config = new FlintConfigStore(new AbsolutePath(Path.Combine(dataDir, "flint.json")),
+            var config = await FlintConfigStore.CreateAsync(new AbsolutePath(Path.Combine(dataDir, "flint.json")),
                 new AbsolutePath(Path.Combine(dataDir, ".local", "flint.json")), TestValidation.Validation,
                 NullLoggerFactory.Instance.CreateLogger<FlintConfigStore>());
-            var secrets = new FileSecretStore(new AbsolutePath(Path.Combine(dataDir, "secrets.json")));
+            var secrets = await FileSecretStore.CreateAsync(new AbsolutePath(Path.Combine(dataDir, "secrets.json")));
             await config.SetAsync("ProxyType", "HTTP");
             await config.SetAsync("ProxyAddr", "10.1.2.3");
             await config.SetAsync("ProxyPort", 8118);

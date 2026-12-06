@@ -32,7 +32,6 @@ public class RealDataSmokeTests
         // real data dir); the real global INI is not imported here — the defaults suffice
         // for the shape assertions below
         var user = TestGlobalSettings.CreateStore();
-        await user.Loaded;
         var environment = new InstanceEnvironment(user.Monitor,
             TestValidation.Validation, NullLoggerFactory.Instance);
 
@@ -76,7 +75,7 @@ public class RealDataSmokeTests
                 found++;
                 var instancePath = new AbsolutePath(mirror);
                 var instance = new MinecraftInstance(
-                    new InstanceJsonSettingsObject(instancePath, environment), instancePath);
+                    await InstanceJsonSettingsObject.CreateAsync(instancePath, environment), instancePath);
                 await instance.InitializeAsync();
                 Assert.Equal("OneSix", instance.InstanceType());
                 Assert.False(string.IsNullOrEmpty(instance.Uuid));

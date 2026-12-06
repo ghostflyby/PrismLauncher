@@ -90,7 +90,7 @@ public class InstanceCopyTask : InstanceTask
         // copyFinished(): the copy's instance layer is rewritten through a generic (null
         // type) instance shell over the typed adapter — the staged folder commits as Flint
         // format (instance.json), whatever format the source was
-        var instanceSettings = new InstanceJsonSettingsObject(
+        var instanceSettings = await InstanceJsonSettingsObject.CreateAsync(
             StagingPath, Environment ?? throw new InvalidOperationException(
                 "InstanceTask requires SetParentEnvironment before execution."));
         BaseInstance inst = new NullInstance(instanceSettings, StagingPath);

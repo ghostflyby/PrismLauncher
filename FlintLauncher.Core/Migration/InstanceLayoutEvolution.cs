@@ -93,13 +93,11 @@ public static class InstanceLayoutEvolution
             return false;
         }
 
-        // the trio has no further commit in this pass: the handle is awaited for its
+        // the trio has no further commit in this pass: the store is created for its
         // legacy absorb only, which lands before the commits below
-        var playtime = new InstancePlaytimeStore(instanceDir, environment);
-        var settings = new InstanceSettingsStore(instanceDir, environment);
-        var descriptor = new InstanceDescriptorStore(instanceDir, environment);
-        await settings.Loaded;
-        await playtime.Loaded;
+        await InstancePlaytimeStore.CreateAsync(instanceDir, environment);
+        var settings = await InstanceSettingsStore.CreateAsync(instanceDir, environment);
+        var descriptor = await InstanceDescriptorStore.CreateAsync(instanceDir, environment);
 
         // the pre-layering source is the descriptor itself — unless an ordinary write
         // already rewrote it at the slim shape, in which case the source survives as the

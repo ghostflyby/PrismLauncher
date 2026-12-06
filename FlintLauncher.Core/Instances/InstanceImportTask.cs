@@ -272,7 +272,7 @@ public sealed partial class InstanceImportTask(
         await LegacyInstanceConversion.ConvertOneAsync(StagingPath, environment);
 
         var instance = new NullInstance(
-            new InstanceJsonSettingsObject(StagingPath, environment), StagingPath);
+            await InstanceJsonSettingsObject.CreateAsync(StagingPath, environment), StagingPath);
         await instance.InitializeAsync();
 
         // reset time played on import... because packs.

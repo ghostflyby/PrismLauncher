@@ -41,8 +41,9 @@ public class FlintLayeringEvolutionTests : IDisposable
     }
 
     private FlintConfigStore NewStore() =>
-        new(ConfigPath, LocalConfigPath, TestValidation.Validation,
-            NullLoggerFactory.Instance.CreateLogger<FlintConfigStore>());
+        // the fixture's synchronous gateway: the files are read when the store is returned
+        FlintConfigStore.CreateAsync(ConfigPath, LocalConfigPath, TestValidation.Validation,
+            NullLoggerFactory.Instance.CreateLogger<FlintConfigStore>()).GetAwaiter().GetResult();
 
     private MigrationDecisionStore NewDecisions() =>
         new(_dir / "state" / "migration");
@@ -99,7 +100,6 @@ public class FlintLayeringEvolutionTests : IDisposable
         Assert.False(local.GetProperty("dirs").TryGetProperty("downloadsDir", out _));
 
         // the resolved view is unchanged and the seal stands
-        await store.Loaded;
         Assert.Equal(2048, store.Current.Memory.MinMemAlloc);
         Assert.Equal("LastLaunch", store.Current.Launcher.InstSortMode);
         Assert.Equal(FlintConfigFile.Default().Memory.MaxMemAlloc, store.Current.Memory.MaxMemAlloc);
@@ -174,7 +174,6 @@ public class FlintLayeringEvolutionTests : IDisposable
         var decisions = NewDecisions();
         Assert.Empty(await FlintLayeringEvolution.RunAsync(store, decisions));
 
-        await store.Loaded;
         Assert.Equal(2048, Parsed(LocalConfigPath).GetProperty("memory").GetProperty("minMemAlloc").GetInt32());
         Assert.Equal(2048, store.Current.Memory.MinMemAlloc);
         Assert.Equal("LastLaunch", Parsed(ConfigPath).GetProperty("launcher").GetProperty("instSortMode").GetString());

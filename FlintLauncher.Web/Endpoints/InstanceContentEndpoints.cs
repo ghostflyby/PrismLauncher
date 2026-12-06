@@ -754,8 +754,7 @@ public static class InstanceContentEndpoints
                     return ApiJson.NotFound("instance_not_found", $"no launchable instance '{id}'");
                 }
 
-                var options = new GameOptions((instance.GameRoot / "options.txt"));
-                await options.Loaded;
+                var options = await GameOptions.CreateAsync(instance.GameRoot / "options.txt");
                 return Results.Ok(options.Contents.Select(item =>
                     new GameOptionView(item.Key, item.Value)).ToArray());
             }
@@ -780,7 +779,7 @@ public static class InstanceContentEndpoints
                 // yet on a fresh instance (the C++ game folder appears on first launch)
                 var gameRoot = instance.GameRoot;
                 gameRoot.CreateDirectory();
-                var options = new GameOptions(gameRoot / "options.txt");
+                var options = await GameOptions.CreateAsync(gameRoot / "options.txt");
                 try
                 {
                     await options.UpdateAsync(items => request.Options.Aggregate(items,

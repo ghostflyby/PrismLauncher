@@ -168,7 +168,7 @@ public sealed class ModrinthCreationTask : InstanceTask
 
         // the staged instance is Flint format from birth (typed settings adapter)
         var newInstance = new MinecraftInstance(
-            new InstanceJsonSettingsObject(StagingPath, Environment ??
+            await InstanceJsonSettingsObject.CreateAsync(StagingPath, Environment ??
                                                         throw new InvalidOperationException(
                                                             "InstanceTask requires SetParentEnvironment before execution.")),
             StagingPath);

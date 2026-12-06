@@ -58,9 +58,6 @@ public static class FlintConfigImporter
             return ImportResult.Idle;
         }
 
-        // a stored secret outranks the INI: the store is read before it is asked
-        await secrets.Loaded;
-
         var ini = new IniFile();
         if (!ini.LoadFile(iniPath))
         {

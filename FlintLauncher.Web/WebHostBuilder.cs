@@ -173,11 +173,11 @@ public static class WebHostBuilder
 
             // secrets: <data>/secrets.json (0600) — the secret trio (ProxyPass,
             // ModrinthToken, FlameKeyOverride) reads and writes here
-            secrets = new FileSecretStore(paths.SecretsFile);
+            secrets = await FileSecretStore.CreateAsync(paths.SecretsFile);
 
             // state load: launcher-state.json (the migration projection writes state keys
             // into it when the user triggers it)
-            state = new LauncherStateStore(paths.LauncherStateFile);
+            state = await LauncherStateStore.CreateAsync(paths.LauncherStateFile);
 
             // per-source migration decision records: <state>/migration/<source>.json
             migrationDecisions = new MigrationDecisionStore(paths.MigrationDir);
@@ -220,10 +220,15 @@ public static class WebHostBuilder
         builder.Services.AddSingleton(http);
         // the container-service-backed roots (docs/VALIDATION.md section 4.4): factories
         // that resolve FlintValidation and the loggers from sp — those exist only through
-        // the container's options pipeline, so the singletons cannot be built before Build()
-        builder.Services.AddSingleton(sp => new FlintConfigStore(paths.ConfigFile, paths.DataLocalConfigFile,
-            sp.GetRequiredService<FlintValidation>(),
-            sp.GetRequiredService<ILoggerFactory>().CreateLogger<FlintConfigStore>()));
+        // the container's options pipeline, so the singletons cannot be built before Build().
+        // The config store's files are read asynchronously, so the holder carries the store
+        // the registrations below hand out; it is filled once the host is built and the
+        // assembly statements read the files
+        var configStore = new ConfigStoreHolder();
+        builder.Services.AddSingleton(configStore);
+        builder.Services.AddSingleton<FlintConfigStore>(sp =>
+            sp.GetRequiredService<ConfigStoreHolder>().Store ??
+            throw new InvalidOperationException("the config store is read before the host is built"));
         // the Options faces over the same store: the closed registrations win over the
         // host's open-generic ones, so IOptions/IOptionsSnapshot/IOptionsMonitor of the user
         // layer all hand the store's record (no binder, no Activator) and follow its changes
@@ -314,13 +319,12 @@ public static class WebHostBuilder
         SkinsLibrary skins;
         try
         {
-            // resolution runs the factories in the dependency order: config → dir settings
-            // → instances (their environment rides the store's monitor) → icons/skins
-            config = app.Services.GetRequiredService<FlintConfigStore>();
-
-            // every store reads its files on a thread of its own: the assembly waits for the
-            // reads before anything runs over the loaded values
-            await Task.WhenAll(config.Loaded, secrets.Loaded, state.Loaded);
+            // the dependency order: config → dir settings → instances (their environment
+            // rides the store's monitor) → icons/skins
+            config = await FlintConfigStore.CreateAsync(paths.ConfigFile, paths.DataLocalConfigFile,
+                app.Services.GetRequiredService<FlintValidation>(),
+                loggerFactory.CreateLogger<FlintConfigStore>());
+            configStore.Store = config;
 
             // the launcher's own layout evolves automatically at start
             // (docs/reform/LAYERING.md section 8), before anything reads the config
@@ -673,5 +677,12 @@ public static class WebHostBuilder
             _ => raw.Trim(),
         };
         return Enum.TryParse<LogLevel>(raw, ignoreCase: true, out var level) ? level : LogLevel.Information;
+    }
+
+    /// <summary>Carries the config store from the assembly statements to the registrations,
+    /// which resolve it only after the host is built.</summary>
+    private sealed class ConfigStoreHolder
+    {
+        public FlintConfigStore? Store { get; set; }
     }
 }

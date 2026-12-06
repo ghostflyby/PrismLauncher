@@ -29,10 +29,6 @@ internal sealed class TestGlobalSettings
 {
     public FlintConfigStore Store { get; }
 
-    /// <summary>Completes when the seeded files were read; until then the store serves the
-    /// record defaults.</summary>
-    public Task Loaded => Store.Loaded;
-
     public TestGlobalSettings()
     {
         Store = CreateStore(Seeded());
@@ -119,7 +115,7 @@ internal sealed class TestGlobalSettings
     /// <summary>A throwaway user-layer store: a fresh flint.json pair at the record defaults,
     /// or — given a seed — the seed landed as the two files of its placements before the
     /// store reads them.</summary>
-    public static FlintConfigStore CreateStore(FlintConfigFile? seed = null)
+    public static async Task<FlintConfigStore> CreateStoreAsync(FlintConfigFile? seed = null)
     {
         var dir = Temporary.SystemTempDirectory() / $"flint-user-{Guid.NewGuid():N}";
         var roamable = dir / "flint.json";
@@ -131,9 +127,14 @@ internal sealed class TestGlobalSettings
             new TypedJsonFile<FlintConfigFile>(local, StoreJsonContext.Default.FlintConfigFile).Save(localFile);
         }
 
-        return new(roamable, local, TestValidation.Validation,
+        return await FlintConfigStore.CreateAsync(roamable, local, TestValidation.Validation,
             NullLoggerFactory.Instance.CreateLogger<FlintConfigStore>());
     }
+
+    /// <summary>The synchronous gateway for fixtures whose constructor cannot await: the
+    /// store is read when this returns.</summary>
+    public static FlintConfigStore CreateStore(FlintConfigFile? seed = null) =>
+        CreateStoreAsync(seed).GetAwaiter().GetResult();
 
     // Split is the store's own; it reads nothing, so one blank store serves every seed
     private static readonly FlintConfigStore Splitter = CreateStore();
@@ -210,6 +211,8 @@ internal static class TestLauncherState
         }
 
         Dirs.Add(dir);
-        return new(new AbsolutePath(Path.Combine(dir, "launcher-state.json")));
+        // the fixture's synchronous gateway: the read completes before the store is handed out
+        return LauncherStateStore.CreateAsync(new AbsolutePath(Path.Combine(dir, "launcher-state.json")))
+            .GetAwaiter().GetResult();
     }
 }

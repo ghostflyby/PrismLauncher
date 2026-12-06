@@ -346,7 +346,7 @@ public class InstanceLayoutEvolutionTests : IDisposable
         dir.CreateDirectory();
         (dir / "instance.json").WriteAllText(LegacyWholeJson);
 
-        var store = new InstanceDescriptorStore(dir,
+        var store = await InstanceDescriptorStore.CreateAsync(dir,
             new InstanceEnvironment(null, TestValidation.Validation, NullLoggerFactory.Instance));
         await store.UpdateAsync(current => current with { Identity = current.Identity with { Name = "Renamed" } });
         Assert.True(store.PreLayeringSourcePath.ExistsFile());

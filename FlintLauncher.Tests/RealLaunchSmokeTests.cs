@@ -120,7 +120,7 @@ public class RealLaunchSmokeTests
         // instance.cfg imports in memory; nothing materializes)
         var instanceRootPath = new AbsolutePath(instanceDir);
         var instance = new MinecraftInstance(
-            new InstanceJsonSettingsObject(instanceRootPath, global.Environment),
+            await InstanceJsonSettingsObject.CreateAsync(instanceRootPath, global.Environment),
             instanceRootPath);
         _ = instance.Settings;
         var reload = await instance.GetPackProfile().ReloadAsync(NetMode.Offline);

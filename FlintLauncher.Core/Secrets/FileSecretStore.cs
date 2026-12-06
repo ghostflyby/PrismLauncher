@@ -15,10 +15,6 @@ namespace FlintLauncher.Core.Secrets;
 /// <summary>Named secret read/write.</summary>
 public interface ISecretStore
 {
-    /// <summary>Completes when the store has read its storage; until then <see cref="Get"/>
-    /// answers from what was read so far.</summary>
-    Task Loaded { get; }
-
     /// <summary>The stored secret, or null when the name is unknown.</summary>
     string? Get(string name);
 
@@ -55,22 +51,24 @@ public sealed class FileSecretStore : ISecretStore
 {
     private readonly StateStore<SecretsFile> _store;
 
-    public FileSecretStore(AbsolutePath filePath)
+    private FileSecretStore(StateStore<SecretsFile> store) => _store = store;
+
+    /// <summary>Reads the secrets file and returns the store over it; a missing file leaves
+    /// no secret stored.</summary>
+    public static async Task<FileSecretStore> CreateAsync(AbsolutePath filePath)
     {
-        _store = new StateStore<SecretsFile>(new StateStoreOptions<SecretsFile>
+        var store = await StateStore<SecretsFile>.CreateAsync(new StateStoreOptions<SecretsFile>
         {
             Path = filePath,
             Default = () => new SecretsFile(),
             Format = StateFormat<SecretsFile>.Json(StoreJsonContext.Default.SecretsFile),
             UnixFileMode = UnixFileMode.UserRead | UnixFileMode.UserWrite,
         });
+        return new FileSecretStore(store);
     }
 
     /// <summary>The backing file (data-root/secrets.json for the host's instance).</summary>
     public AbsolutePath FilePath => _store.FilePath;
-
-    /// <inheritdoc />
-    public Task Loaded => _store.Loaded;
 
     /// <summary>The store behind this backend: what the Options read faces are registered
     /// over.</summary>

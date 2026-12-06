@@ -76,7 +76,7 @@ public class InstanceCopyTests : IAsyncLifetime
     private async Task<MinecraftInstance> CreateSourceAsync()
     {
         var source = new MinecraftInstance(
-            new InstanceJsonSettingsObject(new AbsolutePath(_sourceDir), _global.Environment),
+            await InstanceJsonSettingsObject.CreateAsync(new AbsolutePath(_sourceDir), _global.Environment),
             new AbsolutePath(_sourceDir));
         await source.InitializeAsync();
         return source;
@@ -218,7 +218,7 @@ public class InstanceCopyTests : IAsyncLifetime
             await File.ReadAllTextAsync(Path.Combine(copyDir, "instance.cfg")));
         // …but the authoritative playtime.json is zeroed
         var copy = new MinecraftInstance(
-            new InstanceJsonSettingsObject(new AbsolutePath(copyDir), _global.Environment),
+            await InstanceJsonSettingsObject.CreateAsync(new AbsolutePath(copyDir), _global.Environment),
             new AbsolutePath(copyDir));
         await copy.InitializeAsync();
         Assert.Equal(0, copy.TotalTimePlayed());

@@ -47,8 +47,9 @@ public class FlintConfigOptionsTests : IDisposable
     }
 
     private FlintConfigStore NewStore() =>
-        new(ConfigPath, LocalConfigPath, TestValidation.Validation,
-            NullLoggerFactory.Instance.CreateLogger<FlintConfigStore>());
+        // the fixture's synchronous gateway: the files are read when the store is returned
+        FlintConfigStore.CreateAsync(ConfigPath, LocalConfigPath, TestValidation.Validation,
+            NullLoggerFactory.Instance.CreateLogger<FlintConfigStore>()).GetAwaiter().GetResult();
 
     // ------------------------------------------------------------------ the monitor
 

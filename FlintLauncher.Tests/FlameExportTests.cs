@@ -105,7 +105,8 @@ public class FlameExportTests : IDisposable
         // the export reads the instance through the typed settings stack — the staged
         // instance is Flint format (instance.json), written by the import task itself
         var instance = new MinecraftInstance(
-            new InstanceJsonSettingsObject(new AbsolutePath(staging), _global.Environment), new AbsolutePath(staging));
+            await InstanceJsonSettingsObject.CreateAsync(new AbsolutePath(staging), _global.Environment),
+            new AbsolutePath(staging));
         var output = TempPath("exported.zip");
         var exportOptions = new FlamePackExportTask.Options
         {
@@ -197,7 +198,8 @@ public class FlameExportTests : IDisposable
         _server.FingerprintJson = """{"data":{"exactMatches":[]}}""";
 
         var instance = new MinecraftInstance(
-            new InstanceJsonSettingsObject(new AbsolutePath(staging), _global.Environment), new AbsolutePath(staging));
+            await InstanceJsonSettingsObject.CreateAsync(new AbsolutePath(staging), _global.Environment),
+            new AbsolutePath(staging));
         var output = TempPath("exported-unresolved.zip");
         var exportOptions = new FlamePackExportTask.Options
         {

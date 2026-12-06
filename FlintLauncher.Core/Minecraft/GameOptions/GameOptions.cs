@@ -52,23 +52,28 @@ public sealed class GameOptions : IReadOnlyList<GameOptionItem>
 
     private readonly StateStore<Payload> _store;
 
-    public GameOptions(AbsolutePath path)
+    private GameOptions(AbsolutePath path, StateStore<Payload> store)
     {
         Path = path;
-        _store = new StateStore<Payload>(new StateStoreOptions<Payload>
+        _store = store;
+    }
+
+    /// <summary>Reads the options file and returns the options over it; a missing file
+    /// leaves them empty and <see cref="IsLoaded"/> false.</summary>
+    public static async Task<GameOptions> CreateAsync(AbsolutePath path)
+    {
+        var store = await StateStore<Payload>.CreateAsync(new StateStoreOptions<Payload>
         {
             Path = path,
             Default = () => new Payload([], 0),
             Format = Format,
             MaterializeDefault = false,
         });
+        return new GameOptions(path, store);
     }
 
     /// <summary>The options.txt path (m_path).</summary>
     public AbsolutePath Path { get; }
-
-    /// <summary>Completes when the file was read the first time.</summary>
-    public Task Loaded => _store.Loaded;
 
     /// <summary>Port of isLoaded(): whether the file was there at the store's last
     /// read.</summary>

@@ -94,8 +94,7 @@ public static class LegacyInstanceConversion
         // retry self-healing. The seed rides the playtime store's ordinary write path (a
         // migration never writes a store file itself) and takes the trio only while the
         // store's file is still absent, so a retry never clobbers the seed it laid before.
-        var playtime = new InstancePlaytimeStore(instanceDir, environment);
-        await playtime.Loaded;
+        var playtime = await InstancePlaytimeStore.CreateAsync(instanceDir, environment);
         if (!playtime.Exists)
         {
             var state = new InstancePlaytimeFile();
@@ -117,8 +116,7 @@ public static class LegacyInstanceConversion
             await playtime.UpdateAsync(_ => state);
         }
 
-        var settings = new InstanceSettingsStore(instanceDir, environment);
-        await settings.Loaded;
+        var settings = await InstanceSettingsStore.CreateAsync(instanceDir, environment);
         var imported = InstanceIniImporter.Import(ini);
         var (layer, refused) = LegacyImportPruning.SettingsLayer(
             imported.Settings, ini, instanceDir.Value,
@@ -132,7 +130,7 @@ public static class LegacyInstanceConversion
         await settings.UpdateAsync(InstancePlacement.Local, _ => local);
         await settings.UpdateAsync(InstancePlacement.Roamable, _ => roamable);
 
-        var descriptor = new InstanceDescriptorStore(instanceDir, environment);
+        var descriptor = await InstanceDescriptorStore.CreateAsync(instanceDir, environment);
         // the cfg-only directory has no instance.json yet, so this materializing write
         // stamps the current descriptor version on its own (stamp-on-first-write) — an
         // explicit stamp after it would only re-save the identical bytes

@@ -63,7 +63,7 @@ public sealed class MigrationDecisionStore(AbsolutePath migrationDir)
     // what an undecided source carries: no record
     private static readonly MigrationDecisionRecord Undecided = new() { Source = "", Decision = "", At = "" };
 
-    private readonly ConcurrentDictionary<string, StateStore<MigrationDecisionRecord>> _stores =
+    private readonly ConcurrentDictionary<string, Task<StateStore<MigrationDecisionRecord>>> _stores =
         new(StringComparer.Ordinal);
 
     /// <summary>The directory the per-source record files live in
@@ -96,13 +96,29 @@ public sealed class MigrationDecisionStore(AbsolutePath migrationDir)
         Func<MigrationDecisionRecord?, MigrationDecisionRecord> transform, CancellationToken cancellationToken = default)
     {
         var path = RecordPath(source);
-        var store = _stores.GetOrAdd(source, _ => NewStore(path));
+        var store = await StoreForAsync(source, path);
         return await store.UpdateAsync(
             current => transform(ReferenceEquals(current, Undecided) ? null : current), cancellationToken);
     }
 
-    private static StateStore<MigrationDecisionRecord> NewStore(AbsolutePath path) =>
-        new(new StateStoreOptions<MigrationDecisionRecord> { Path = path, Default = () => Undecided, Format = Json });
+    // a creation that failed is not kept: the next update creates the store again
+    private Task<StateStore<MigrationDecisionRecord>> StoreForAsync(string source, AbsolutePath path)
+    {
+        while (true)
+        {
+            var created = _stores.GetOrAdd(source, _ => NewStoreAsync(path));
+            if (created.IsFaulted && _stores.TryRemove(KeyValuePair.Create(source, created)))
+            {
+                continue;
+            }
+
+            return created;
+        }
+    }
+
+    private static Task<StateStore<MigrationDecisionRecord>> NewStoreAsync(AbsolutePath path) =>
+        StateStore<MigrationDecisionRecord>.CreateAsync(
+            new StateStoreOptions<MigrationDecisionRecord> { Path = path, Default = () => Undecided, Format = Json });
 
     /// <summary>Writes (or replaces) the decision record for its source. The source name must
     /// be a bare file-name stem — the record file lives inside the migration directory.</summary>

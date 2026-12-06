@@ -97,7 +97,7 @@ public class ModelNotificationTests : IDisposable
     [Fact]
     public async Task BaseInstance_Setter_RaisesTypedINPC()
     {
-        var settings = new InstanceJsonSettingsObject(_root / "in-x", _global);
+        var settings = await InstanceJsonSettingsObject.CreateAsync(_root / "in-x", _global);
         var inst = new NullInstance(settings, _root / "in-x");
 
         var names = new List<string?>();
