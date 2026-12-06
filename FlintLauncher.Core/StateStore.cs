@@ -85,6 +85,8 @@ public sealed class StateStore<T> : IOptionsFactory<T>, IOptionsChangeTokenSourc
     private CancellationTokenSource _changeSource = new();
     private byte[]? _bytes;
     private T _current;
+    private int _consumerRunning;
+    private int _pending;
 
     /// <summary>Builds the store; the state file is read on the store's own thread, so the
     /// constructor does no IO.</summary>
@@ -93,7 +95,7 @@ public sealed class StateStore<T> : IOptionsFactory<T>, IOptionsChangeTokenSourc
         _options = options;
         _validators = validators?.ToArray() ?? [];
         _current = options.Default();
-        _queue.Writer.TryWrite(async _ =>
+        Queue(async _ =>
         {
             try
             {
@@ -110,7 +112,6 @@ public sealed class StateStore<T> : IOptionsFactory<T>, IOptionsChangeTokenSourc
                 _loaded.TrySetException(e);
             }
         });
-        new Thread(Consume) { IsBackground = true, Name = $"{typeof(T).Name} state store" }.Start();
     }
 
     /// <summary>The state file.</summary>
@@ -122,6 +123,10 @@ public sealed class StateStore<T> : IOptionsFactory<T>, IOptionsChangeTokenSourc
 
     /// <summary>Completes when the store has read its file the first time.</summary>
     public Task Loaded => _loaded.Task;
+
+    /// <summary>Whether a thread of the store is running its jobs right now; one exists only
+    /// while jobs wait.</summary>
+    internal bool ConsumerIsRunning => Volatile.Read(ref _consumerRunning) != 0;
 
     /// <summary>Whether the state file was there at the store's last read.</summary>
     public bool Exists => Volatile.Read(ref _bytes) is not null;
@@ -324,7 +329,7 @@ public sealed class StateStore<T> : IOptionsFactory<T>, IOptionsChangeTokenSourc
     private Task<TResult> Enqueue<TResult>(Func<CancellationToken, Task<TResult>> job, CancellationToken cancellationToken)
     {
         var completion = new TaskCompletionSource<TResult>(TaskCreationOptions.RunContinuationsAsynchronously);
-        _queue.Writer.TryWrite(async ct =>
+        Queue(async _ =>
         {
             try
             {
@@ -338,15 +343,58 @@ public sealed class StateStore<T> : IOptionsFactory<T>, IOptionsChangeTokenSourc
         return completion.Task;
     }
 
-    // one job at a time, in the order they were given; a background thread, so an idle store
-    // never keeps the process alive
+    // the job is counted once it is queued: the count is what the ending consumer re-checks
+    private void Queue(Func<CancellationToken, Task> job)
+    {
+        _queue.Writer.TryWrite(job);
+        Interlocked.Increment(ref _pending);
+        StartConsumer();
+    }
+
+    // one job at a time, in the order they are given. The consumer exists only while jobs
+    // wait: it ends once the queue is drained, and the next job starts another, so an idle
+    // store keeps no thread. The flag admits one consumer at a time; a job enqueued while
+    // the last consumer is ending is caught by the pending count after the flag is released.
+    private void StartConsumer()
+    {
+        if (Interlocked.CompareExchange(ref _consumerRunning, 1, 0) != 0)
+        {
+            return;
+        }
+
+        try
+        {
+            new Thread(Consume) { IsBackground = true, Name = $"{typeof(T).Name} state store" }.Start();
+        }
+        catch
+        {
+            Interlocked.Exchange(ref _consumerRunning, 0);
+            throw;
+        }
+    }
+
     private void Consume()
     {
-        while (_queue.Reader.WaitToReadAsync().AsTask().GetAwaiter().GetResult())
+        try
         {
             while (_queue.Reader.TryRead(out var job))
             {
-                job(CancellationToken.None).GetAwaiter().GetResult();
+                try
+                {
+                    job(CancellationToken.None).GetAwaiter().GetResult();
+                }
+                finally
+                {
+                    Interlocked.Decrement(ref _pending);
+                }
+            }
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _consumerRunning, 0);
+            if (Volatile.Read(ref _pending) != 0)
+            {
+                StartConsumer();
             }
         }
     }
