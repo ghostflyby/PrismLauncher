@@ -27,9 +27,11 @@ internal sealed class ModInstallTestEnv : IDisposable
 
     public MinecraftInstance CreateInstance(string mcVersion, ModLoaderType loader, string loaderVersion)
     {
-        // the typed instance adapter over the env root (instance.json)
+        // the typed instance adapter over the env root (instance.json); the fixture's setup is
+        // synchronous, so the read completes before the instance is handed out
         var instance = new MinecraftInstance(
-            new InstanceJsonSettingsObject(new AbsolutePath(_root), _global.Environment),
+            InstanceJsonSettingsObject.CreateAsync(new AbsolutePath(_root), _global.Environment)
+                .GetAwaiter().GetResult(),
             new AbsolutePath(_root));
         _ = instance.Settings; // force the specific-settings load, like the C++ first touch
         var profile = instance.GetPackProfile();

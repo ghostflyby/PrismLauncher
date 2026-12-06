@@ -40,7 +40,10 @@ public class InstanceDescriptorStoreTests : IDisposable
     }
 
     private InstanceDescriptorStore NewStore() =>
-        new(_root, new InstanceEnvironment(null, TestValidation.Validation, NullLoggerFactory.Instance));
+        // the fixture's synchronous gateway: the file is read when the store is returned
+        InstanceDescriptorStore.CreateAsync(_root,
+            new InstanceEnvironment(null, TestValidation.Validation, NullLoggerFactory.Instance))
+            .GetAwaiter().GetResult();
 
     private static InstanceDescriptorFile FileOf(AbsolutePath path) =>
         JsonSerializer.Deserialize(path.ReadAllText(), StoreJsonContext.Default.InstanceDescriptorFile)
@@ -49,14 +52,14 @@ public class InstanceDescriptorStoreTests : IDisposable
     // ------------------------------------------------------------- the format version stamp
 
     [Fact]
-    public void A_Fresh_Store_Stamps_The_Current_Version_On_Its_First_Write()
+    public async Task A_Fresh_Store_Stamps_The_Current_Version_On_Its_First_Write()
     {
         var store = NewStore();
         Assert.Null(store.Current.FormatVersion);
 
         // the first write of a fresh instance's identity creates instance.json — at the
         // current descriptor version, with no further ceremony at the call site
-        store.Update(current => current with
+        await store.UpdateAsync(current => current with
         {
             Identity = current.Identity with { Uuid = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", Name = "Fresh" },
         });
@@ -67,15 +70,15 @@ public class InstanceDescriptorStoreTests : IDisposable
         Assert.Equal(InstanceDescriptorFile.CurrentVersion, store.Current.FormatVersion);
 
         // the stamp is spent: a later write keeps the file at its version without re-stamping
-        store.Update(current => current with { Identity = current.Identity with { Notes = "again" } });
+        await store.UpdateAsync(current => current with { Identity = current.Identity with { Notes = "again" } });
         Assert.Equal(InstanceDescriptorFile.CurrentVersion, FileOf(store.FilePath).FormatVersion);
     }
 
     [Fact]
-    public void A_Store_Over_An_Existing_File_Never_Stamps_On_An_Ordinary_Write()
+    public async Task A_Store_Over_An_Existing_File_Never_Stamps_On_An_Ordinary_Write()
     {
         // a pre-layering descriptor: identity data, config members beside it, no version
-        (_root / "instance.json").WriteAllText(
+        await (_root / "instance.json").WriteAllTextAsync(
             """{"identity":{"name":"Old"},"launch":{"memory":{"maxMemAlloc":2048}},"misc":{"instanceType":"OneSix"}}""");
 
         var store = NewStore();
@@ -84,7 +87,7 @@ public class InstanceDescriptorStoreTests : IDisposable
         // the identity writes of daily use (rename, icon, uuid regeneration) must not mark
         // the directory as migrated — the config members are not carried over yet, and a
         // stamped file would tell the instance evolution there is nothing left to read
-        store.Update(current => current with { Identity = current.Identity with { Name = "Renamed" } });
+        await store.UpdateAsync(current => current with { Identity = current.Identity with { Name = "Renamed" } });
 
         var written = FileOf(store.FilePath);
         Assert.Null(written.FormatVersion);
@@ -92,7 +95,7 @@ public class InstanceDescriptorStoreTests : IDisposable
     }
 
     [Fact]
-    public void An_Ordinary_Write_Over_A_PreLayering_File_Preserves_The_Source_Beside_It()
+    public async Task An_Ordinary_Write_Over_A_PreLayering_File_Preserves_The_Source_Beside_It()
     {
         // the slim record binds none of the pre-layering members, so the rewrite of an
         // identity write would destroy the instance config and the misc data the instance
@@ -100,80 +103,113 @@ public class InstanceDescriptorStoreTests : IDisposable
         // (docs/reform/LAYERING.md section 8: a pass reads the pre-layering instance.json
         // as the descriptor data and the instance config of section 3)
         const string source = """{"identity":{"name":"Old"},"launch":{"memory":{"maxMemAlloc":2048}},"misc":{"instanceType":"OneSix","linkedInstances":["dir-one"]}}""";
-        (_root / "instance.json").WriteAllText(source);
+        await (_root / "instance.json").WriteAllTextAsync(source);
 
         var store = NewStore();
-        store.Update(current => current with { Identity = current.Identity with { Name = "Renamed" } });
+        await store.UpdateAsync(current => current with { Identity = current.Identity with { Name = "Renamed" } });
 
         // the live file is the slim shape now, and the source sits beside it whole
         var evidencePath = _root / "instance.json.pre-layering";
         Assert.True(evidencePath.ExistsFile());
-        Assert.Equal(source, evidencePath.ReadAllText());
+        Assert.Equal(source, await evidencePath.ReadAllTextAsync());
         Assert.Equal("Renamed", FileOf(store.FilePath).Identity.Name);
     }
 
+    // an existing descriptor whose bytes cannot be read is not "missing": replacing it would
+    // destroy the pre-layering config without the evidence copy, and the format stamp would
+    // close the directory as already migrated
     [Fact]
-    public void The_PreLayering_Source_Copy_Is_Taken_Once_And_Never_Degraded()
+    public async Task An_Unreadable_Descriptor_Is_Not_Replaced_Without_Its_Evidence()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return; // posix chmod-based negative case
+        }
+
+        const string source = """{"identity":{"name":"Old"},"misc":{"instanceType":"OneSix"}}""";
+        var filePath = _root / "instance.json";
+        await filePath.WriteAllTextAsync(source);
+        var store = NewStore();
+
+        var mode = File.GetUnixFileMode(filePath.Value);
+        File.SetUnixFileMode(filePath.Value, UnixFileMode.None);
+        try
+        {
+            await Assert.ThrowsAsync<IOException>(() =>
+                store.UpdateAsync(current => current with { Identity = current.Identity with { Name = "Renamed" } }));
+        }
+        finally
+        {
+            File.SetUnixFileMode(filePath.Value, mode);
+        }
+
+        // the source survived and no evidence copy was needed (nothing was written)
+        Assert.Equal(source, await filePath.ReadAllTextAsync());
+        Assert.False((_root / "instance.json.pre-layering").ExistsFile());
+    }
+
+    [Fact]
+    public async Task The_PreLayering_Source_Copy_Is_Taken_Once_And_Never_Degraded()
     {
         // the first copy holds the full pre-layering shape; the writes after it see the
         // slim shape and must not replace the fuller evidence with itself
         const string source = """{"identity":{"name":"Old"},"launch":{"memory":{"maxMemAlloc":2048}},"misc":{"instanceType":"OneSix"}}""";
-        (_root / "instance.json").WriteAllText(source);
+        await (_root / "instance.json").WriteAllTextAsync(source);
 
         var store = NewStore();
-        store.Update(current => current with { Identity = current.Identity with { Name = "Renamed" } });
-        store.Update(current => current with { Identity = current.Identity with { Notes = "again" } });
+        await store.UpdateAsync(current => current with { Identity = current.Identity with { Name = "Renamed" } });
+        await store.UpdateAsync(current => current with { Identity = current.Identity with { Notes = "again" } });
 
         // a store constructed over the already-rewritten file writes without touching it
         var reloaded = NewStore();
-        reloaded.Update(current => current with { Identity = current.Identity with { IconKey = "new-icon" } });
+        await reloaded.UpdateAsync(current => current with { Identity = current.Identity with { IconKey = "new-icon" } });
 
-        Assert.Equal(source, (_root / "instance.json.pre-layering").ReadAllText());
+        Assert.Equal(source, await (_root / "instance.json.pre-layering").ReadAllTextAsync());
     }
 
     [Fact]
-    public void A_Fresh_Or_Versioned_Descriptor_Takes_No_Source_Copy()
+    public async Task A_Fresh_Or_Versioned_Descriptor_Takes_No_Source_Copy()
     {
         // a store whose first write creates the file has no source to preserve
-        NewStore().Update(current => current with { Identity = current.Identity with { Name = "Fresh" } });
+        await NewStore().UpdateAsync(current => current with { Identity = current.Identity with { Name = "Fresh" } });
         Assert.False((_root / "instance.json.pre-layering").ExistsFile());
 
         // neither has a file at the current shape: every member it carries is bound
-        (_root / "instance.json").WriteAllText("""{"formatVersion":1,"identity":{"name":"Current"}}""");
-        NewStore().Update(current => current with { Identity = current.Identity with { Notes = "kept" } });
+        await (_root / "instance.json").WriteAllTextAsync("""{"formatVersion":1,"identity":{"name":"Current"}}""");
+        await NewStore().UpdateAsync(current => current with { Identity = current.Identity with { Notes = "kept" } });
         Assert.False((_root / "instance.json.pre-layering").ExistsFile());
     }
 
     [Fact]
-    public void StampCurrentVersion_Stamps_A_PreLayering_Descriptor_And_Keeps_Its_Data()
+    public async Task StampCurrentVersion_Stamps_A_PreLayering_Descriptor_And_Keeps_Its_Data()
     {
         const string source = """{"identity":{"name":"Old"},"misc":{"instanceType":"OneSix"}}""";
-        (_root / "instance.json").WriteAllText(source);
+        await (_root / "instance.json").WriteAllTextAsync(source);
 
         var store = NewStore();
-        store.StampCurrentVersion();
+        await store.StampCurrentVersionAsync();
 
         var written = FileOf(store.FilePath);
         Assert.Equal(InstanceDescriptorFile.CurrentVersion, written.FormatVersion);
         Assert.Equal("Old", written.Identity.Name);
         // the explicit stamp rides the same rewrite: the pre-layering source survives it
         Assert.True((_root / "instance.json.pre-layering").ExistsFile());
-        Assert.Equal(source, (_root / "instance.json.pre-layering").ReadAllText());
+        Assert.Equal(source, await (_root / "instance.json.pre-layering").ReadAllTextAsync());
     }
 
     // ------------------------------------------------------- the pre-layering read posture
 
     [Fact]
-    public void A_PreLayering_Config_Payload_Loads_Unread_And_Silent()
+    public async Task A_PreLayering_Config_Payload_Loads_Unread_And_Silent()
     {
         // the slim descriptor reads its own members only; the config members of a
         // pre-layering file are simply not its members, and they bind no rule at the load
         var sink = new TestLogSink();
         var factory = LoggerFactory.Create(builder => builder.AddProvider(sink));
-        (_root / "instance.json").WriteAllText("""{"launch":{"memory":{"minMemAlloc":4}}}""");
+        await (_root / "instance.json").WriteAllTextAsync("""{"launch":{"memory":{"minMemAlloc":4}}}""");
         try
         {
-            var store = new InstanceDescriptorStore(_root,
+            var store = await InstanceDescriptorStore.CreateAsync(_root,
                 new InstanceEnvironment(null, TestValidation.Validation, factory));
 
             Assert.Null(store.Current.FormatVersion);

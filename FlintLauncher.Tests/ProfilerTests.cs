@@ -20,9 +20,17 @@ public class ProfilerTests
     {
         private readonly Dictionary<string, object?> _values = new();
 
-        protected override void ChangeSetting(Setting setting, object? value) => _values[setting.Id] = value;
+        protected override Task ChangeSettingAsync(Setting setting, object? value, CancellationToken cancellationToken)
+        {
+            _values[setting.Id] = value;
+            return Task.CompletedTask;
+        }
 
-        protected override void ResetSetting(Setting setting) => _values.Remove(setting.Id);
+        protected override Task ResetSettingAsync(Setting setting, CancellationToken cancellationToken)
+        {
+            _values.Remove(setting.Id);
+            return Task.CompletedTask;
+        }
 
         internal override object? RetrieveValue(Setting setting) => _values.GetValueOrDefault(setting.Id);
 
@@ -53,7 +61,7 @@ public class ProfilerTests
     }
 
     [Fact]
-    public void Registry_Has_The_Application_Keys()
+    public async Task Registry_Has_The_Application_Keys()
     {
         // Application.cpp: m_profilers.insert("jprofiler"/"jvisualvm"/"generic", ...)
         Assert.Equal(["generic", "jprofiler", "jvisualvm"],
@@ -66,7 +74,7 @@ public class ProfilerTests
     }
 
     [Fact]
-    public void JProfiler_Registers_Path_And_Port()
+    public async Task JProfiler_Registers_Path_And_Port()
     {
         var settings = new TestSettings();
         Profilers.RegisterSettings(settings);
@@ -81,13 +89,13 @@ public class ProfilerTests
     // ---------------------------------------------------------------- JProfiler
 
     [Fact]
-    public void JProfiler_Builds_The_Jpenable_Command()
+    public async Task JProfiler_Builds_The_Jpenable_Command()
     {
         var settings = new TestSettings();
         var factory = Factory<JProfilerFactory>("jprofiler");
         factory.RegisterSettings(settings);
-        settings.Set("JProfilerPath", JProfilerDir);
-        settings.Set("JProfilerPort", 51515);
+        await settings.SetAsync("JProfilerPath", JProfilerDir);
+        await settings.SetAsync("JProfilerPort", 51515);
 
         var (program, arguments) = factory.BuildCommand(settings, pid: 4321);
 
@@ -100,13 +108,13 @@ public class ProfilerTests
     }
 
     [Fact]
-    public void JProfiler_Default_Port_Is_42042()
+    public async Task JProfiler_Default_Port_Is_42042()
     {
         var settings = new TestSettings();
         var factory = Factory<JProfilerFactory>("jprofiler");
         factory.RegisterSettings(settings);
 
-        settings.Set("JProfilerPath", JProfilerDir);
+        await settings.SetAsync("JProfilerPath", JProfilerDir);
         var (program, arguments) = factory.BuildCommand(settings, pid: 7);
         var expectedName = OperatingSystem.IsWindows() ? "jpenable.exe" : "jpenable";
         Assert.EndsWith(expectedName, program.Value);
@@ -114,7 +122,7 @@ public class ProfilerTests
     }
 
     [Fact]
-    public void JProfiler_Check_Messages()
+    public async Task JProfiler_Check_Messages()
     {
         var factory = Factory<JProfilerFactory>("jprofiler");
 
@@ -134,14 +142,14 @@ public class ProfilerTests
             Directory.CreateDirectory(Path.Combine(dir, "bin"));
             if (OperatingSystem.IsWindows())
             {
-                File.WriteAllText(Path.Combine(dir, "bin", "jprofiler.exe"), "");
+                await File.WriteAllTextAsync(Path.Combine(dir, "bin", "jprofiler.exe"), "");
             }
             else
             {
-                File.WriteAllText(Path.Combine(dir, "bin", "jprofiler"), "");
+                await File.WriteAllTextAsync(Path.Combine(dir, "bin", "jprofiler"), "");
             }
 
-            File.WriteAllText(Path.Combine(dir, "bin", "agent.jar"), "");
+            await File.WriteAllTextAsync(Path.Combine(dir, "bin", "agent.jar"), "");
             Assert.True(factory.Check(new AbsolutePath(dir), out var okError));
             Assert.Equal("", okError);
         }
@@ -154,12 +162,12 @@ public class ProfilerTests
     // ---------------------------------------------------------------- JVisualVM
 
     [Fact]
-    public void JVisualVM_Builds_The_Openpid_Command()
+    public async Task JVisualVM_Builds_The_Openpid_Command()
     {
         var settings = new TestSettings();
         var factory = Factory<JVisualVmFactory>("jvisualvm");
         factory.RegisterSettings(settings);
-        settings.Set("JVisualVMPath", VisualVmExe);
+        await settings.SetAsync("JVisualVMPath", VisualVmExe);
 
         var (program, arguments) = factory.BuildCommand(settings, pid: 999);
 
@@ -169,7 +177,7 @@ public class ProfilerTests
     }
 
     [Fact]
-    public void JVisualVM_Check_Messages()
+    public async Task JVisualVM_Check_Messages()
     {
         var factory = Factory<JVisualVmFactory>("jvisualvm");
 
@@ -184,7 +192,7 @@ public class ProfilerTests
         {
             // the name must contain "visualvm" and the file must be executable
             var tool = Path.Combine(dir, "visualvm-run");
-            File.WriteAllText(tool, "");
+            await File.WriteAllTextAsync(tool, "");
             if (!OperatingSystem.IsWindows())
             {
                 File.SetUnixFileMode(tool,
@@ -195,7 +203,7 @@ public class ProfilerTests
             Assert.Equal("", okError);
 
             var wrongName = Path.Combine(dir, "somethingelse");
-            File.WriteAllText(wrongName, "");
+            await File.WriteAllTextAsync(wrongName, "");
             if (!OperatingSystem.IsWindows())
             {
                 File.SetUnixFileMode(wrongName,
@@ -213,7 +221,7 @@ public class ProfilerTests
 
     // QStandardPaths::findExecutable: empty default when neither jvisualvm nor visualvm is found
     [Fact]
-    public void JVisualVM_Registered_Default_Comes_From_The_Path_Search()
+    public async Task JVisualVM_Registered_Default_Comes_From_The_Path_Search()
     {
         var settings = new TestSettings();
         var factory = Factory<JVisualVmFactory>("jvisualvm");
@@ -231,7 +239,7 @@ public class ProfilerTests
     // ---------------------------------------------------------------- GenericProfiler
 
     [Fact]
-    public void GenericProfiler_Is_Always_Valid_And_Spawns_Nothing()
+    public async Task GenericProfiler_Is_Always_Valid_And_Spawns_Nothing()
     {
         var factory = Factory<GenericProfilerFactory>("generic");
         Assert.True(factory.Check(new TestSettings(), out var error));

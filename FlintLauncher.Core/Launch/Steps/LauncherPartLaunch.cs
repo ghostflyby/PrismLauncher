@@ -31,6 +31,7 @@ using System.Text;
 using FlintLauncher.Core.Diagnostics;
 using FlintLauncher.Core.Instances;
 using FlintLauncher.Core.Settings;
+using FlintLauncher.Core.Validation;
 using Microsoft.Extensions.Logging;
 using TruePath;
 
@@ -54,6 +55,7 @@ public sealed class LauncherPartLaunch : LaunchStep
     private bool _mayProceed;
     private TaskCompletionSource? _exitSignal;
     private string? _failureReason;
+    private volatile Task _playtime = Task.CompletedTask;
 
     /// <summary>The injected install root is the only layout this step reads: the
     /// jars/NewLaunch.jar lookup anchor.</summary>
@@ -169,6 +171,10 @@ public sealed class LauncherPartLaunch : LaunchStep
         // only then does the step unwind
         await _exitSignal.Task.ConfigureAwait(false);
 
+        // the exit callback issued the last recording before it signalled: the step does not
+        // end with that write in flight
+        await _playtime;
+
         // the exit callback records the reason instead of faulting the signal, so a body that
         // already unwound through cancellation leaves no unobserved exception behind
         if (_failureReason is { } failure)
@@ -198,20 +204,18 @@ public sealed class LauncherPartLaunch : LaunchStep
             case LoggedProcessState.Aborted:
             case LoggedProcessState.Crashed:
                 Parent.Pid = -1;
-                Parent.Instance.SetMinecraftRunning(false);
+                RecordPlaytime(false);
                 Fail("Game crashed.", log: false);
                 return;
             case LoggedProcessState.Finished:
             {
-                var instance = Parent.Instance;
-
                 if (_closeAfterLaunch)
                 {
                     _ui?.ShowMainWindow?.Invoke();
                 }
 
                 Parent.Pid = -1;
-                instance.SetMinecraftRunning(false);
+                RecordPlaytime(false);
                 // if the exit code wasn't 0, report this as a crash
                 if (_process.ExitCode != 0)
                 {
@@ -241,11 +245,29 @@ public sealed class LauncherPartLaunch : LaunchStep
         }
     }
 
+    // the process callbacks cannot await: each recording waits for the one before it, the
+    // last one is awaited before the step ends, and a write that failed is logged
+    private void RecordPlaytime(bool running) =>
+        _playtime = RecordPlaytimeAfter(_playtime, running);
+
+    private async Task RecordPlaytimeAfter(Task previous, bool running)
+    {
+        await previous;
+        try
+        {
+            await Parent.Instance.SetMinecraftRunningAsync(running);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ValidationFailedException)
+        {
+            Log.LogError(e, "the playtime could not be recorded");
+        }
+    }
+
     public override void Proceed()
     {
         if (_mayProceed)
         {
-            Parent.Instance.SetMinecraftRunning(true);
+            RecordPlaytime(true);
             _process.Write("launch\n");
             _mayProceed = false;
             Log.LaunchSignalSent();

@@ -231,7 +231,7 @@ public class StoreStatusApiTests
             await (paths.AssetsRoot / "objects" / hash[..2] / hash).WriteAllTextAsync("abc");
 
             var token = Guid.NewGuid().ToString("N");
-            using var app = WebHostBuilder.BuildWebApplication(
+            using var app = await WebHostBuilder.BuildWebApplicationAsync(
             [
                 "--home-dir", home.Value,
                 "--api-token", token,

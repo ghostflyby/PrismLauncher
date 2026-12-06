@@ -140,15 +140,19 @@ public sealed class CheckJava(LaunchTask parent) : LaunchStep(parent)
         PrintJavaInfo(version, executable.MojangArchitecture, osArch, vendor);
         // write the probe result into the path-keyed state cache, then
         // refresh the runtime context from it — settings are out of the loop
-        Parent.Instance.LauncherState?.Update(state =>
+        if (Parent.Instance.LauncherState is { } launcherState)
         {
-            var detections = new Dictionary<string, JavaDetectEntry>(
-                state.Java.Detections, StringComparer.Ordinal)
+            await launcherState.UpdateAsync(state =>
             {
-                [_detectKey ?? ""] = new(_javaSignature ?? "", executable),
-            };
-            return state with { Java = state.Java with { Detections = detections } };
-        });
+                var detections = new Dictionary<string, JavaDetectEntry>(
+                    state.Java.Detections, StringComparer.Ordinal)
+                {
+                    [_detectKey ?? ""] = new(_javaSignature ?? "", executable),
+                };
+                return state with { Java = state.Java with { Detections = detections } };
+            });
+        }
+
         Parent.Instance.UpdateRuntimeContext();
     }
 

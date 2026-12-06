@@ -11,6 +11,7 @@
 // infos from Core's StoreJsonContext).
 
 using System.Collections.Concurrent;
+using FlintLauncher.Core;
 using FlintLauncher.Core.Config;
 using FlintLauncher.Core.Instances;
 using FlintLauncher.Core.IO;
@@ -30,50 +31,69 @@ internal sealed class TestGlobalSettings
 
     public TestGlobalSettings()
     {
-        Store = CreateStore();
-        // the same seed set the former in-memory stub registered (the tests' expectations
-        // were written against these — deliberately NOT the production defaults)
-        StubSet("ShowGameTime", true);
-        StubSet("RecordGameTime", true);
-        StubSet("PreLoadCommand", "");
-        StubSet("PreLaunchCommand", "");
-        StubSet("WrapperCommand", "");
-        StubSet("PostExitCommand", "");
-        StubSet("ShowConsole", false);
-        StubSet("AutoCloseConsole", false);
-        StubSet("ShowConsoleOnError", false);
-        StubSet("LogPrePostOutput", true);
-        StubSet("ConsoleMaxLines", 100000);
-        StubSet("ConsoleOverflowStop", false);
-        StubSet("JavaPath", "java");
-        StubSet("JvmArgs", "");
-        StubSet("IgnoreJavaCompatibility", false);
-        // NOTE: the java probe quintet is NOT seeded — launcher-state.json owns it
-        StubSet("LaunchMaximized", false);
-        StubSet("MinecraftWinWidth", 854);
-        StubSet("MinecraftWinHeight", 480);
-        StubSet("MinMemAlloc", 512);
-        StubSet("MaxMemAlloc", 4096);
-        StubSet("LowMemWarning", true);
-        StubSet("UseNativeOpenAL", false);
-        StubSet("CustomOpenALPath", "");
-        StubSet("UseNativeGLFW", false);
-        StubSet("CustomGLFWPath", "");
-        StubSet("UseNativeSDL", false);
-        StubSet("CustomSDLPath", "");
-        StubSet("EnableFeralGamemode", false);
-        StubSet("EnableMangoHud", false);
-        StubSet("UseDiscreteGpu", false);
-        StubSet("UseZink", false);
-        StubSet("CloseAfterLaunch", false);
-        StubSet("QuitAfterGameStop", false);
-        StubSet("OnlineFixes", false);
-        StubSet("Env", "{}");
-        StubSet("AutomaticJavaSwitch", false);
+        Store = CreateStore(Seeded());
     }
 
-    /// <summary>A typed store.Set (persists to the throwaway flint.json, like production).</summary>
-    public void StubSet(string key, object? value) => Store.Set(key, value);
+    // the same seed set the former in-memory stub registered (the tests' expectations were
+    // written against these — deliberately NOT the production defaults); the java probe
+    // quintet is NOT seeded — launcher-state.json owns it
+    private static readonly (string Key, object? Value)[] Seeds =
+    [
+        ("ShowGameTime", true),
+        ("RecordGameTime", true),
+        ("PreLoadCommand", ""),
+        ("PreLaunchCommand", ""),
+        ("WrapperCommand", ""),
+        ("PostExitCommand", ""),
+        ("ShowConsole", false),
+        ("AutoCloseConsole", false),
+        ("ShowConsoleOnError", false),
+        ("LogPrePostOutput", true),
+        ("ConsoleMaxLines", 100000),
+        ("ConsoleOverflowStop", false),
+        ("JavaPath", "java"),
+        ("JvmArgs", ""),
+        ("IgnoreJavaCompatibility", false),
+        ("LaunchMaximized", false),
+        ("MinecraftWinWidth", 854),
+        ("MinecraftWinHeight", 480),
+        ("MinMemAlloc", 512),
+        ("MaxMemAlloc", 4096),
+        ("LowMemWarning", true),
+        ("UseNativeOpenAL", false),
+        ("CustomOpenALPath", ""),
+        ("UseNativeGLFW", false),
+        ("CustomGLFWPath", ""),
+        ("UseNativeSDL", false),
+        ("CustomSDLPath", ""),
+        ("EnableFeralGamemode", false),
+        ("EnableMangoHud", false),
+        ("UseDiscreteGpu", false),
+        ("UseZink", false),
+        ("CloseAfterLaunch", false),
+        ("QuitAfterGameStop", false),
+        ("OnlineFixes", false),
+        ("Env", "{}"),
+        ("AutomaticJavaSwitch", false),
+    ];
+
+    private static FlintConfigFile Seeded() => SeededSnapshot(Seeds);
+
+    /// <summary>The record defaults with <paramref name="seeds"/> applied key by key, as
+    /// typed writes would land them.</summary>
+    internal static FlintConfigFile SeededSnapshot(IEnumerable<(string Key, object? Value)> seeds)
+    {
+        var snapshot = FlintConfigFile.Default();
+        foreach (var (key, value) in seeds)
+        {
+            snapshot = FlintConfigKeys.Resolve(key)!.Apply(snapshot, value);
+        }
+
+        return snapshot;
+    }
+
+    /// <summary>A typed store write (persists to the throwaway flint.json, like production).</summary>
+    public Task StubSetAsync(string key, object? value) => Store.SetAsync(key, value);
 
     /// <summary>The instance-layer environment over this store (the typed stack).</summary>
     public InstanceEnvironment Environment => new(Store.Monitor,
@@ -92,13 +112,32 @@ internal sealed class TestGlobalSettings
             new AbsolutePath(instancesDir) / ".test-groups.json",
             []);
 
-    /// <summary>A throwaway user-layer store (fresh flint.json pair at the record defaults).</summary>
-    public static FlintConfigStore CreateStore()
+    /// <summary>A throwaway user-layer store: a fresh flint.json pair at the record defaults,
+    /// or — given a seed — the seed landed as the two files of its placements before the
+    /// store reads them.</summary>
+    public static async Task<FlintConfigStore> CreateStoreAsync(FlintConfigFile? seed = null)
     {
         var dir = Temporary.SystemTempDirectory() / $"flint-user-{Guid.NewGuid():N}";
-        return new(dir / "flint.json", dir / ".local" / "flint.json", TestValidation.Validation,
+        var roamable = dir / "flint.json";
+        var local = dir / ".local" / "flint.json";
+        if (seed is not null)
+        {
+            var (roamableFile, localFile) = Splitter.Split(seed);
+            new TypedJsonFile<FlintConfigFile>(roamable, StoreJsonContext.Default.FlintConfigFile).Save(roamableFile);
+            new TypedJsonFile<FlintConfigFile>(local, StoreJsonContext.Default.FlintConfigFile).Save(localFile);
+        }
+
+        return await FlintConfigStore.CreateAsync(roamable, local, TestValidation.Validation,
             NullLoggerFactory.Instance.CreateLogger<FlintConfigStore>());
     }
+
+    /// <summary>The synchronous gateway for fixtures whose constructor cannot await: the
+    /// store is read when this returns.</summary>
+    public static FlintConfigStore CreateStore(FlintConfigFile? seed = null) =>
+        CreateStoreAsync(seed).GetAwaiter().GetResult();
+
+    // Split is the store's own; it reads nothing, so one blank store serves every seed
+    private static readonly FlintConfigStore Splitter = CreateStore();
 }
 
 /// <summary>The container-built validation face for fixtures that construct the typed
@@ -132,11 +171,11 @@ internal static class TestInstanceEnvironment
 /// instance.json directories only; nothing reads the cfg at load time anymore).</summary>
 internal static class TestLegacyConversion
 {
-    public static LegacyInstanceConversion.Result Convert(AbsolutePath instancesRoot) =>
-        LegacyInstanceConversion.Convert([instancesRoot], TestInstanceEnvironment.Default());
+    public static Task<LegacyInstanceConversion.Result> ConvertAsync(AbsolutePath instancesRoot) =>
+        LegacyInstanceConversion.ConvertAsync([instancesRoot], TestInstanceEnvironment.Default());
 
-    public static bool ConvertOne(AbsolutePath instanceDir) =>
-        LegacyInstanceConversion.ConvertOne(instanceDir, TestInstanceEnvironment.Default());
+    public static Task<bool> ConvertOneAsync(AbsolutePath instanceDir) =>
+        LegacyInstanceConversion.ConvertOneAsync(instanceDir, TestInstanceEnvironment.Default());
 }
 
 /// <summary>A throwaway launcher-state store (the real one over a temp file) for tests that
@@ -172,6 +211,8 @@ internal static class TestLauncherState
         }
 
         Dirs.Add(dir);
-        return new(new AbsolutePath(Path.Combine(dir, "launcher-state.json")));
+        // the fixture's synchronous gateway: the read completes before the store is handed out
+        return LauncherStateStore.CreateAsync(new AbsolutePath(Path.Combine(dir, "launcher-state.json")))
+            .GetAwaiter().GetResult();
     }
 }

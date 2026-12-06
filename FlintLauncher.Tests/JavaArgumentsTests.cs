@@ -32,7 +32,7 @@ public class JavaArgumentsTests
         // the write path refuses this pair; files that already carry it keep it on load.
         // memory is non-roaming, so the stub must land it in .local/flint.json — the
         // seeded pair there must not shadow the snapshot
-        fixture.Global.StubLoadRaw(fixture.Global.Store.Current with
+        await fixture.Global.StubLoadRawAsync(fixture.Global.Store.Current with
         {
             Memory = new MemoryConfig { MinMemAlloc = 4096, MaxMemAlloc = 512 },
         });
@@ -92,12 +92,12 @@ public class JavaArgumentsTests
         // the Java <8 support floor removed the PermGen accommodation: no version string
         // produces -XX:PermSize anymore, whatever the PermGen setting says
         using var fixture = new LaunchFixture();
-        fixture.SeedJavaDetection("java", 0, languageVersion: 7, version: "1.7.0_80");
+        await fixture.SeedJavaDetectionAsync("java", 0, languageVersion: 7, version: "1.7.0_80");
         var instance = await fixture.CreateInstance();
 
         Assert.DoesNotContain(instance.JavaArguments(), a => a.StartsWith("-XX:PermSize"));
 
-        fixture.SeedJavaDetection("java", 0, languageVersion: 17, version: "17.0.2");
+        await fixture.SeedJavaDetectionAsync("java", 0, languageVersion: 17, version: "17.0.2");
         var modern = await fixture.CreateInstance();
         Assert.DoesNotContain(modern.JavaArguments(), a => a.StartsWith("-XX:PermSize"));
     }
@@ -108,8 +108,8 @@ public class JavaArgumentsTests
         using var fixture = new LaunchFixture();
         var patch = LaunchFixture.DefaultPatchJson.Replace("\"+traits\": [\"FirstThreadOnMacOS\"]",
             "\"+traits\": [\"FirstThreadOnMacOS\", \"legacyServices\"]");
-        fixture.Global.StubSet("OnlineFixes", true);
-        fixture.SeedJavaDetection("java", 0, languageVersion: 17, version: "17.0.2");
+        await fixture.Global.StubSetAsync("OnlineFixes", true);
+        await fixture.SeedJavaDetectionAsync("java", 0, languageVersion: 17, version: "17.0.2");
         var instance = await fixture.CreateInstance(patch);
         Assert.True(instance.ShouldApplyOnlineFixes());
 
@@ -119,7 +119,7 @@ public class JavaArgumentsTests
         Assert.Equal("java.base/java.net=ALL-UNNAMED", args[index + 1]);
 
         // without the OnlineFixes setting the rule is absent
-        fixture.Global.StubSet("OnlineFixes", false);
+        await fixture.Global.StubSetAsync("OnlineFixes", false);
         var without = await fixture.CreateInstance(patch);
         Assert.DoesNotContain(without.JavaArguments(), a => a == "--add-opens");
     }

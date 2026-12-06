@@ -93,7 +93,7 @@ public sealed class AutoInstallJava(LaunchTask parent, HttpClient http, Absolute
                         EmitLogLine("The automatic Java mechanism detected a 32-bit installation of Java.", MessageLevel.Launcher);
                     }
 
-                    SetJavaPath(new AbsolutePath(java.Path));
+                    await SetJavaPathAsync(new AbsolutePath(java.Path));
                     return;
                 }
             }
@@ -135,13 +135,13 @@ public sealed class AutoInstallJava(LaunchTask parent, HttpClient http, Absolute
     private IReadOnlyList<int> MajorJavaVersions() =>
         _instance.GetPackProfile().GetProfile()?.GetCompatibleJavaMajors() ?? [];
 
-    private void SetJavaPath(AbsolutePath path)
+    private async Task SetJavaPathAsync(AbsolutePath path)
     {
         var settings = _instance.Settings;
         // there is no gate boolean anymore — writing JavaPath sets the instance-layer
         // member, which IS the override (the derived OverrideJavaLocation reads true)
-        settings.Set("JavaPath", path);
-        settings.Set("AutomaticJava", true);
+        await settings.SetAsync("JavaPath", path);
+        await settings.SetAsync("AutomaticJava", true);
         EmitLogLine($"Compatible Java found at: {path}.", MessageLevel.Launcher);
     }
 
@@ -160,7 +160,7 @@ public sealed class AutoInstallJava(LaunchTask parent, HttpClient http, Absolute
             return false;
         }
 
-        SetJavaPath(new AbsolutePath(launcherJava.FullName));
+        await SetJavaPathAsync(new AbsolutePath(launcherJava.FullName));
         return true;
     }
 

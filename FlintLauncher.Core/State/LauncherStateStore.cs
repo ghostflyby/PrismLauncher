@@ -8,41 +8,40 @@ namespace FlintLauncher.Core.State;
 
 public sealed class LauncherStateStore
 {
-    private readonly Lock _lock = new();
-    private readonly TypedJsonFile<LauncherState> _file;
+    private readonly StateStore<LauncherState> _store;
 
-    /// <summary>Build (and load) the store for one state file. A missing file yields the
-    /// default; the on-disk record is folded over a fresh default (see <see cref="Load"/>)
-    /// and version-gated before it becomes <see cref="Current"/>.</summary>
-    public LauncherStateStore(AbsolutePath filePath)
+    private LauncherStateStore(StateStore<LauncherState> store) => _store = store;
+
+    /// <summary>Reads the state file and returns the store over it. The on-disk record is
+    /// folded over a fresh default and version-gated before it becomes <see cref="Current"/>;
+    /// a missing file leaves the default in its place.</summary>
+    public static async Task<LauncherStateStore> CreateAsync(AbsolutePath filePath)
     {
-        _file = new TypedJsonFile<LauncherState>(filePath, StoreJsonContext.Default.LauncherState);
-        Current = Load();
+        // property initializers materialize the sub-records an older file omits, the merge
+        // normalizes their inner scalars, the gate hands differing versions to Evolve
+        var store = await StateStore<LauncherState>.CreateAsync(new StateStoreOptions<LauncherState>
+        {
+            Path = filePath,
+            Default = CurrentDefault,
+            Format = StateFormat<LauncherState>.Json(StoreJsonContext.Default.LauncherState),
+            Evolve = payload => payload is null ? null : Evolve(payload.StateVersion, MergeOverDefault(payload)),
+        });
+        return new LauncherStateStore(store);
     }
 
-    /// <summary>The current in-memory snapshot. Treat as immutable — mutate through
-    /// <see cref="Update"/>; the reference swap is atomic and the sub-records are never
+    /// <summary>The current snapshot. Treat as immutable — mutate through
+    /// <see cref="UpdateAsync"/>; the reference swap is atomic and the sub-records are never
     /// edited in place.</summary>
-    public LauncherState Current { get; private set; }
+    public LauncherState Current => _store.Current;
 
-    // _file is readonly — the lock below guards persistence, not the reference
-    // ReSharper disable once InconsistentlySynchronizedField
-    public AbsolutePath FilePath => _file.FilePath;
+    public AbsolutePath FilePath => _store.FilePath;
+
+    /// <summary>The store behind this facade: what the Options read faces are registered
+    /// over.</summary>
+    public StateStore<LauncherState> Store => _store;
 
     /// <summary>The fresh-install default (schema version 1).</summary>
     public static LauncherState CurrentDefault() => new() { StateVersion = LauncherState.CurrentVersion };
-
-    /// <summary>Reload from disk (the record-merge + version-gate path; also what the
-    /// constructor runs). Goes through the shared <see cref="TypedJsonFileVersioning.LoadEvolved"/>
-    /// gate — the single stateVersion implementation: property initializers materialize the
-    /// sub-records an older or partial file omits, the merge normalizes their inner scalars,
-    /// then the gate hands differing versions to <see cref="Evolve"/>. Fluent's own writes
-    /// always round-trip every member; the fold is the defense for older-schema payloads and
-    /// hand-edited files.</summary>
-    private LauncherState Load() =>
-        // _file is readonly — the lock below guards persistence, not the reference
-        // ReSharper disable once InconsistentlySynchronizedField
-        _file.LoadEvolved(CurrentDefault, Evolve, MergeOverDefault);
 
     /// <summary>The fold: normalizes the inner scalars of the sub-records (the property
     /// initializers of <see cref="LauncherState"/> have already re-created absent domains).</summary>
@@ -72,17 +71,15 @@ public sealed class LauncherStateStore
         Version = JvmVersion.Unknown(),
     };
 
-    /// <summary>Apply <paramref name="mutate"/> to the snapshot and persist immediately
-    /// (atomic temp+rename). Serialized internally — launch-pipeline writers and API-driven
-    /// writers may interleave.</summary>
-    public void Update(Func<LauncherState, LauncherState> mutate)
-    {
-        lock (_lock)
-        {
-            Current = mutate(Current);
-            _file.Save(Current);
-        }
-    }
+    /// <summary>Atomic update of the file. <paramref name="transform"/> receives the state
+    /// the file carries — an outside edit since the last read is read first — and may run
+    /// more than once when the file changes before the result lands.</summary>
+    /// <returns>The state that landed, once its write is on disk.</returns>
+    /// <exception cref="IOException">The file changed and does not read as the record, or it
+    /// could not be written; nothing was written.</exception>
+    public Task<LauncherState> UpdateAsync(
+        Func<LauncherState, LauncherState> transform, CancellationToken cancellationToken = default) =>
+        _store.UpdateAsync(transform, cancellationToken);
 
     /// <summary>Evolution gate. An OLDER payload is upgraded: the merge already folded the
     /// missing halves over the current defaults, so stamping the current version is truthful.

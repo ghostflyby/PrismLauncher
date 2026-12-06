@@ -220,13 +220,13 @@ pipeline emits the flags swapped for it.
 | Consumer | Change | Behavior |
 |---|---|---|
 | `InstanceEnvironment` | gains `FlintValidation Validation` and `ILoggerFactory LoggerFactory` | hands both to every instance-side store |
-| `FlintConfigStore` | constructor takes `FlintValidation` and `ILogger<FlintConfigStore>` | `Update` validates the candidate before it is persisted and refuses the violations the write introduces (an inherited violation is not refused — it stays repairable); the constructor's load and `Reload` validate the resolved snapshot, log one warning per load and keep it |
-| `InstanceConfigStore` | constructor takes `FlintValidation` and a logger, both from the environment; the environment's user-layer monitor supplies the inherited values | `Update` as above, over the layer's member rules plus the memory pair rule over the resolved pair; the constructor's load logs and keeps |
+| `FlintConfigStore` | constructor takes `FlintValidation` and `ILogger<FlintConfigStore>` | `UpdateAsync` validates the candidate before it is persisted and refuses the violations the write introduces (an inherited violation is not refused — it stays repairable); the load and `ReloadAsync` validate the resolved snapshot, log one warning per load and keep it |
+| `InstanceConfigStore` | constructor takes `FlintValidation` and a logger, both from the environment; the environment's user-layer monitor supplies the inherited values | `UpdateAsync` as above, over the layer's member rules plus the memory pair rule over the resolved pair; the load logs and keeps |
 | `LauncherStateStore`, `MigrationDecisionStore`, `FileSecretStore` | none | carry no rules |
 
 A store's write path is the only way a rule reaches persistence for the writers that go
 through it — the settings endpoints, tasks, the legacy INI chain's projection onto
-flint.json (one `Update` of the merged payload) and the eager instance.cfg conversion, which
+flint.json (one `UpdateAsync` of the merged payload) and the eager instance.cfg conversion, which
 writes instance.json through a store over the converted directory — so each is covered
 without remembering to validate. A conversion that would break a rule does not fail the
 import: section 6 decides what happens to the value.
@@ -351,8 +351,9 @@ after the response records are audited for non-nullable members that can be `nul
   the file system. JSON `null` and a blank string reset the member, and anything else is
   refused. The settings views emit the native JSON of such a key, an unset member as the
   empty shape.
-- A settings body commits as one store write (`SettingsObject.SetMany`): a refused value
-  lands none of its keys, the time trio included, and one write may move both sides of a
+- A settings body lands file by file (`InstanceJsonSettingsObject.SetManyAsync`): the keys
+  of one file are one update, so a refused value lands none of that file's share, the batch
+  stops there and the files before it stay written; one update may move both sides of a
   pair. A value equal to the setting's effective value is not an override and is not
   written, as with a single write; a JSON-shaped value is handed on as text and never
   equals the stored member, so writing one again re-persists it.

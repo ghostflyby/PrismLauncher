@@ -324,7 +324,7 @@ public class CoverageFixWorldsApiTests : IAsyncDisposable
     [Fact]
     public async Task World_Copy_Endpoint_Copies_The_Folder_Within_Saves()
     {
-        WaveSeed.Instance(_dataDir, "w-four", "Worlds Four");
+        await WaveSeed.InstanceAsync(_dataDir, "w-four", "Worlds Four");
         SeededWorld(Path.Combine(SavesDir, "world_one"), "World One", 42);
         _host = await WaveApiHost.StartAsync(_dataDir);
 
@@ -355,7 +355,7 @@ public class CoverageFixWorldsApiTests : IAsyncDisposable
     [Fact]
     public async Task World_Detail_Endpoint_Returns_Seed_And_Icon_Path()
     {
-        WaveSeed.Instance(_dataDir, "w-four", "Worlds Four");
+        await WaveSeed.InstanceAsync(_dataDir, "w-four", "Worlds Four");
         SeededWorld(Path.Combine(SavesDir, "world_one"), "World One", 123456789);
         File.WriteAllBytes(Path.Combine(SavesDir, "world_one", "icon.png"), [1, 2, 3]);
         _host = await WaveApiHost.StartAsync(_dataDir);
@@ -531,7 +531,7 @@ public class CoverageFixLaunchJoinApiTests
         await File.WriteAllTextAsync(Path.Combine(instanceRoot, "mmc-pack.json"),
             """{"formatVersion":1,"components":[{"important":true,"uid":"net.minecraft"}]}""");
         // the migration pass a cfg-only directory goes through before the host lists it
-        TestLegacyConversion.Convert(new AbsolutePath(Path.Combine(dataRoot, "instances")));
+        await TestLegacyConversion.ConvertAsync(new AbsolutePath(Path.Combine(dataRoot, "instances")));
 
         var root = Path.Combine(dataDir, "scratch");
         Directory.CreateDirectory(root);
@@ -542,7 +542,7 @@ public class CoverageFixLaunchJoinApiTests
         {
             // the token is host-injected (--api-token) — no token file exists to read
             var apiToken = Guid.NewGuid().ToString("N");
-            var app = WebHostBuilder.BuildWebApplication(
+            var app = await WebHostBuilder.BuildWebApplicationAsync(
                 [
                     "--home-dir", dataDir,
                     "--api-token", apiToken,
@@ -560,8 +560,8 @@ public class CoverageFixLaunchJoinApiTests
             // seeding — the probe quintet moved out of the settings world)
             var javaHome = Path.Combine(dataDir, "java-home");
             Directory.CreateDirectory(javaHome);
-            File.WriteAllText(Path.Combine(javaHome, "release"), "JAVA_VERSION=\"17.0.2\"\n");
-            app.Services.GetRequiredService<LauncherStateStore>().Update(state => state with
+            await File.WriteAllTextAsync(Path.Combine(javaHome, "release"), "JAVA_VERSION=\"17.0.2\"\n");
+            await app.Services.GetRequiredService<LauncherStateStore>().UpdateAsync(state => state with
             {
                 Java = state.Java with
                 {

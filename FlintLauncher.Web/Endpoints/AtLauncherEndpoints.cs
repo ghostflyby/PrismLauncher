@@ -107,7 +107,7 @@ public static class AtLauncherEndpoints
                     return ApiJson.Error("creation_failed", TaskWork.ReasonOf(e), 500);
                 }
 
-                instances.LoadList();
+                await instances.LoadListAsync();
                 // the staged commit's expected dirname, resolved through the chain
                 var inst = instances.ResolveInstance(expectedId);
                 return inst is null

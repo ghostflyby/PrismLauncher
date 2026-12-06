@@ -50,7 +50,7 @@ public class ApiErrorServiceTests : IDisposable
             ProblemDetails = problemDetails,
         });
         context.Response.Body.Seek(0, SeekOrigin.Begin);
-        return (context.Response, JsonDocument.Parse(context.Response.Body).RootElement.Clone());
+        return (context.Response, (await JsonDocument.ParseAsync(context.Response.Body)).RootElement.Clone());
     }
 
     [Fact]
@@ -133,7 +133,7 @@ public class ApiErrorServiceTests : IDisposable
         ]).ExecuteAsync(context);
 
         context.Response.Body.Seek(0, SeekOrigin.Begin);
-        var body = JsonDocument.Parse(context.Response.Body).RootElement;
+        var body = (await JsonDocument.ParseAsync(context.Response.Body)).RootElement;
         Assert.Equal(400, context.Response.StatusCode);
         var error = body.GetProperty("error");
         Assert.Equal("invalid_request", error.GetProperty("code").GetString());

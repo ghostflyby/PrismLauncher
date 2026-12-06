@@ -40,19 +40,19 @@ public class InstanceWatchTests : IDisposable
             _instancesDir / ".test-groups.json",
             []);
 
-    private static void MakeInstanceDir(AbsolutePath instancesDir, string id, string name)
+    private static async Task MakeInstanceDirAsync(AbsolutePath instancesDir, string id, string name)
     {
         var dir = MaterializedDirectory.Ensure(instancesDir / id)!;
         (dir.Path / "instance.cfg").WriteAllLines(["InstanceType=OneSix", "name=" + name]);
-        TestLegacyConversion.Convert(instancesDir);
+        await TestLegacyConversion.ConvertAsync(instancesDir);
     }
 
     [Fact]
-    public void Pulse_ReloadsAfterExternalRename()
+    public async Task Pulse_ReloadsAfterExternalRename()
     {
-        MakeInstanceDir(_instancesDir, "in-a", "Old");
+        await MakeInstanceDirAsync(_instancesDir, "in-a", "Old");
         var list = CreateList();
-        list.LoadList();
+        await list.LoadListAsync();
         Assert.NotNull(list.GetInstanceById("in-a"));
 
         using var space = new DirectorySpace();
@@ -63,6 +63,7 @@ public class InstanceWatchTests : IDisposable
         // stays put; renaming a watched ROOT is the anchor layer's case)
         Directory.Move((_instancesDir / "in-a").Value, (_instancesDir / "in-b").Value);
         space.Pulse();
+        await list.WatcherReloadsAsync;
 
         Assert.Single(list);
         Assert.Null(list.GetInstanceById("in-a"));
@@ -72,12 +73,12 @@ public class InstanceWatchTests : IDisposable
     }
 
     [Fact]
-    public void Pulse_ReloadsAfterExternalDelete()
+    public async Task Pulse_ReloadsAfterExternalDelete()
     {
-        MakeInstanceDir(_instancesDir, "doomed", "Doomed");
-        MakeInstanceDir(_instancesDir, "stay", "Stay");
+        await MakeInstanceDirAsync(_instancesDir, "doomed", "Doomed");
+        await MakeInstanceDirAsync(_instancesDir, "stay", "Stay");
         var list = CreateList();
-        list.LoadList();
+        await list.LoadListAsync();
         Assert.Equal(2, list.Count);
 
         using var space = new DirectorySpace();
@@ -85,6 +86,7 @@ public class InstanceWatchTests : IDisposable
 
         (_instancesDir / "doomed").DeleteDirectoryRecursively();
         space.Pulse();
+        await list.WatcherReloadsAsync;
 
         Assert.Single(list);
         Assert.Null(list.GetInstanceById("doomed"));
@@ -92,27 +94,28 @@ public class InstanceWatchTests : IDisposable
     }
 
     [Fact]
-    public void AttachWatcher_FollowsSetInstanceDirs()
+    public async Task AttachWatcher_FollowsSetInstanceDirs()
     {
-        MakeInstanceDir(_instancesDir, "in-first", "First");
+        await MakeInstanceDirAsync(_instancesDir, "in-first", "First");
         var list = CreateList();
-        list.LoadList();
+        await list.LoadListAsync();
 
         using var space = new DirectorySpace();
         list.AttachWatcher(space);
 
         var second = MaterializedDirectory.Ensure(_root / "instances-second")!;
-        MakeInstanceDir(second.Path, "in-second", "Second");
-        list.SetInstanceDirs([second.Path]);
+        await MakeInstanceDirAsync(second.Path, "in-second", "Second");
+        await list.SetInstanceDirsAsync([second.Path]);
 
         Assert.Single(list); // SetInstanceDirs reloads right away
         Assert.NotNull(list.GetInstanceById("in-second"));
 
         // the new root is watched: external changes there pulse-reload, the abandoned
         // root no longer does
-        MakeInstanceDir(second.Path, "in-second-late", "Late");
-        MakeInstanceDir(_instancesDir, "in-first-late", "LateFirst");
+        await MakeInstanceDirAsync(second.Path, "in-second-late", "Late");
+        await MakeInstanceDirAsync(_instancesDir, "in-first-late", "LateFirst");
         space.Pulse();
+        await list.WatcherReloadsAsync;
 
         Assert.Equal(2, list.Count);
         Assert.NotNull(list.GetInstanceById("in-second-late"));

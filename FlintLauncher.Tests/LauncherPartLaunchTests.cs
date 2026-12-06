@@ -69,18 +69,18 @@ public class LauncherPartLaunchTests : IDisposable
 
     private bool IsUnix => OperatingSystem.IsMacOS() || OperatingSystem.IsLinux();
 
-    private LaunchTask BuildLaunchTask(LaunchFixture fixture, MinecraftInstance instance, string javaPath,
-        out LauncherPartLaunch step, string? installRoot = null)
+    private async Task<(LaunchTask Task, LauncherPartLaunch Step)> BuildLaunchTaskAsync(LaunchFixture fixture,
+        MinecraftInstance instance, string javaPath, string? installRoot = null)
     {
         // JavaPath is the (gate-controlled) global override; the stub applies in both cases
-        fixture.Global.StubSet("JavaPath", javaPath);
+        await fixture.Global.StubSetAsync("JavaPath", javaPath);
         Directory.CreateDirectory(instance.GameRoot.Value); // the step's working directory
         var factory = fixture.CreateFactory(installRoot: installRoot ?? _root);
         var task = fixture.CreateTask(instance);
-        step = factory.CreateLauncherPartLaunch(task);
+        var step = factory.CreateLauncherPartLaunch(task);
         step.SetWorkingDirectory(instance.GameRoot);
         task.AppendStep(step);
-        return task;
+        return (task, step);
     }
 
     [Fact]
@@ -92,12 +92,12 @@ public class LauncherPartLaunchTests : IDisposable
         }
 
         using var fixture = new LaunchFixture();
-        fixture.SeedJavaDetection("java", 0, languageVersion: 17, version: "17.0.2"); // probe cache, not settings
+        await fixture.SeedJavaDetectionAsync("java", 0, languageVersion: 17, version: "17.0.2"); // probe cache, not settings
         var instance = await fixture.CreateInstance();
         var session = fixture.OfflineSession();
         var javaPath = WriteFakeJava();
 
-        var task = BuildLaunchTask(fixture, instance, javaPath, out var step);
+        var (task, step) = await BuildLaunchTaskAsync(fixture, instance, javaPath);
         step.Session = session;
 
         long pidAtLaunch = -1;
@@ -137,11 +137,11 @@ public class LauncherPartLaunchTests : IDisposable
         }
 
         using var fixture = new LaunchFixture();
-        fixture.SeedJavaDetection("java", 0, languageVersion: 17, version: "17.0.2"); // probe cache, not settings
+        await fixture.SeedJavaDetectionAsync("java", 0, languageVersion: 17, version: "17.0.2"); // probe cache, not settings
         var instance = await fixture.CreateInstance();
         var javaPath = WriteFakeJava();
 
-        var task = BuildLaunchTask(fixture, instance, javaPath, out var step);
+        var (task, step) = await BuildLaunchTaskAsync(fixture, instance, javaPath);
         step.Session = fixture.OfflineSession();
 
         task.ReadyForLaunch += () => task.Abort(); // abort instead of proceeding
@@ -164,10 +164,10 @@ public class LauncherPartLaunchTests : IDisposable
     public async Task UnstartableJava_FailsInsteadOfHanging()
     {
         using var fixture = new LaunchFixture();
-        fixture.SeedJavaDetection("java", 0, languageVersion: 17, version: "17.0.2");
+        await fixture.SeedJavaDetectionAsync("java", 0, languageVersion: 17, version: "17.0.2");
         var instance = await fixture.CreateInstance();
 
-        var task = BuildLaunchTask(fixture, instance, Path.Combine(_root, "no-such-java"), out var step);
+        var (task, step) = await BuildLaunchTaskAsync(fixture, instance, Path.Combine(_root, "no-such-java"));
         step.Session = fixture.OfflineSession();
 
         LaunchTask.LaunchOutcome outcome;
@@ -197,8 +197,7 @@ public class LauncherPartLaunchTests : IDisposable
         var javaPath = WriteFakeJava();
         // an install root without the jar layout: the lookup falls through to the embedded
         // copies (extracted by EmbeddedJars)
-        var task = BuildLaunchTask(fixture, instance, javaPath, out var step,
-            installRoot: Path.Combine(_root, "does-not-exist"));
+        var (task, step) = await BuildLaunchTaskAsync(fixture, instance, javaPath, installRoot: Path.Combine(_root, "does-not-exist"));
         step.Session = fixture.OfflineSession();
         task.ReadyForLaunch += () => task.Proceed();
 

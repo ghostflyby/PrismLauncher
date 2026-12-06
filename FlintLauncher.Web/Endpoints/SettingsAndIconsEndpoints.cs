@@ -194,7 +194,7 @@ public static class SettingsAndIconsEndpoints
             return Results.Ok(new SettingsGroupsResponse(groups));
         }).Produces<SettingsGroupsResponse>();
 
-        api.MapPut("/settings", ([FromServices] FlintConfigStore config, [FromServices] ISecretStore secrets,
+        api.MapPut("/settings", async ([FromServices] FlintConfigStore config, [FromServices] ISecretStore secrets,
             [FromServices] NetConfigApplier netConfig, [FromServices] DirSettingsApplier dirSettings,
             GlobalSettingsPutRequest body) =>
         {
@@ -229,9 +229,7 @@ public static class SettingsAndIconsEndpoints
                 if (FlintConfigKeys.IsSecret(prop.Name))
                 {
                     // the secret trio never touches flint.json — its write goes to the
-                    // ISecretStore (empty clears the stored secret). The application waits
-                    // for the config commit below: a refused group persists nothing, the
-                    // stored secret included.
+                    // ISecretStore (empty clears the stored secret)
                     secretWrites.Add(new(prop.Name, Variant.AsString(value)));
                 }
                 else
@@ -240,34 +238,47 @@ public static class SettingsAndIconsEndpoints
                 }
             }
 
-            // one commit for the group: one atomic save, one change notification — the
-            // host's subscription re-applies the network stack and the dir-kind models from
-            // it, so a listener never sees a half-written proxy tuple. A rule-breaking
-            // value refuses the whole group before anything persists (the store validates
-            // the candidate, and the secret trio above has not been applied yet); the
-            // envelope carries the member failures.
+            // one update per file; a file whose update is refused is not written
             try
             {
-                config.Set(writes);
+                var entries = writes
+                    .Select(write => (Entry: FlintConfigKeys.Resolve(write.Key)!, write.Value))
+                    .ToArray();
+                foreach (var placement in new[] { ConfigPlacement.Local, ConfigPlacement.Roamable })
+                {
+                    if (entries.Any(entry => entry.Entry.Placement == placement))
+                    {
+                        await config.UpdateAsync(placement, current => entries
+                            .Where(entry => entry.Entry.Placement == placement)
+                            .Aggregate(current, (payload, entry) => entry.Entry.Apply(payload, entry.Value)));
+                    }
+                }
             }
             catch (ValidationFailedException e)
             {
                 return ApiJson.Error(e.Failures);
             }
 
-            // the group committed: now the secret trio lands (a secret write replaces no
-            // config snapshot, so nothing fires for it — the secret-backed values (proxy
-            // password, API credentials) are applied here)
-            foreach (var (name, secret) in secretWrites)
+            // the secret trio lands after the config writes
+            if (secretWrites.Count > 0)
             {
-                if (secret.Length > 0)
+                await secrets.UpdateAsync(stored =>
                 {
-                    secrets.Set(name, secret);
-                }
-                else
-                {
-                    secrets.Delete(name);
-                }
+                    var next = new Dictionary<string, string>(stored, StringComparer.Ordinal);
+                    foreach (var (name, secret) in secretWrites)
+                    {
+                        if (secret.Length > 0)
+                        {
+                            next[name] = secret;
+                        }
+                        else
+                        {
+                            next.Remove(name);
+                        }
+                    }
+
+                    return next;
+                });
             }
 
             if (secretWrites.Count > 0)
@@ -377,7 +388,7 @@ public static class SettingsAndIconsEndpoints
                 }
             }
 
-            instance.SetIconKey(key);
+            await instance.SetIconKeyAsync(key);
             instance.SaveNow();
             return Results.NoContent();
         }).WithMetadata(new FormUploadMarker("multipart form: icon file, or form field iconKey referencing an installed icon")).Produces(204);

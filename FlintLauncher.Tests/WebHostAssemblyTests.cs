@@ -22,7 +22,7 @@ namespace FlintLauncher.Tests;
 public class WebHostAssemblyTests
 {
     [Fact]
-    public void Runtime_Assembly_Crash_Is_Diagnosable_In_The_File_Log()
+    public async Task Runtime_Assembly_Crash_Is_Diagnosable_In_The_File_Log()
     {
         var home = Path.Combine(Path.GetTempPath(), $"flint-crash-{Guid.NewGuid():N}");
         try
@@ -32,10 +32,10 @@ public class WebHostAssemblyTests
             // a FILE occupying the instances-directory anchor makes the assembly's
             // materialization fail (EnsureFolderPathExists yields null) — the crash must be
             // written to the file sink before the exception re-emerges
-            File.WriteAllText(Path.Combine(home, "data", "instances"), "occupied by a file");
+            await File.WriteAllTextAsync(Path.Combine(home, "data", "instances"), "occupied by a file");
 
-            var crash = Record.Exception(() =>
-                WebHostBuilder.BuildWebApplication(["--home-dir", home]));
+            var crash = await Record.ExceptionAsync(async () =>
+                await WebHostBuilder.BuildWebApplicationAsync(["--home-dir", home]));
 
             Assert.NotNull(crash); // fail-fast preserved: no half-assembled host, no silent start
             // the crash-path provider is never disposed, so its writer holds the file —
@@ -43,7 +43,7 @@ public class WebHostAssemblyTests
             using var logStream = new FileStream(Path.Combine(home, "state", "logs", "Flint-0.log"),
                 FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             using var logReader = new StreamReader(logStream);
-            var log = logReader.ReadToEnd();
+            var log = await logReader.ReadToEndAsync();
             Assert.Contains("runtime assembly failed", log);
             Assert.Contains("NullReferenceException", log);
         }
@@ -54,7 +54,7 @@ public class WebHostAssemblyTests
     }
 
     [Fact]
-    public void The_Start_Evolution_Turns_A_Resolved_FlintJson_Into_The_Raw_Pair()
+    public async Task The_Start_Evolution_Turns_A_Resolved_FlintJson_Into_The_Raw_Pair()
     {
         var home = Path.Combine(Path.GetTempPath(), $"flint-evolve-host-{Guid.NewGuid():N}");
         try
@@ -63,22 +63,22 @@ public class WebHostAssemblyTests
             Directory.CreateDirectory(Path.Combine(home, "data"));
             // the pre-layering layout: one resolved flint.json (materialized defaults plus
             // the explicit overlays), no non-roaming file yet
-            File.WriteAllText(Path.Combine(home, "config", "flint.json"),
+            await File.WriteAllTextAsync(Path.Combine(home, "config", "flint.json"),
                 """{"launcher":{"requestTimeout":120},"memory":{"minMemAlloc":2048},"console":{"showConsole":true}}""");
 
-            using var app = WebHostBuilder.BuildWebApplication(
+            using var app = await WebHostBuilder.BuildWebApplicationAsync(
                 ["--home-dir", home, "--urls", "http://127.0.0.1:0"]);
 
             // the first start produces the raw pair: the explicit roamable members stay,
             // the explicit non-roaming members moved to their placement, nothing
             // materialized
             var roamable = JsonDocument.Parse(
-                File.ReadAllText(Path.Combine(home, "config", "flint.json"))).RootElement;
+                await File.ReadAllTextAsync(Path.Combine(home, "config", "flint.json"))).RootElement;
             Assert.Equal(120, roamable.GetProperty("launcher").GetProperty("requestTimeout").GetInt32());
             Assert.True(roamable.GetProperty("console").GetProperty("showConsole").GetBoolean());
             Assert.False(roamable.GetProperty("window").EnumerateObject().Any());
             var local = JsonDocument.Parse(
-                File.ReadAllText(Path.Combine(home, "data", ".local", "flint.json"))).RootElement;
+                await File.ReadAllTextAsync(Path.Combine(home, "data", ".local", "flint.json"))).RootElement;
             Assert.Equal(2048, local.GetProperty("memory").GetProperty("minMemAlloc").GetInt32());
             Assert.False(local.GetProperty("memory").TryGetProperty("maxMemAlloc", out _));
             // the seal stands (the INI projection's unlock condition)
@@ -91,7 +91,7 @@ public class WebHostAssemblyTests
     }
 
     [Fact]
-    public void The_Start_Evolution_Moves_The_Instance_Directories_Before_LoadList()
+    public async Task The_Start_Evolution_Moves_The_Instance_Directories_Before_LoadList()
     {
         var home = Path.Combine(Path.GetTempPath(), $"flint-inst-evolve-host-{Guid.NewGuid():N}");
         try
@@ -100,20 +100,20 @@ public class WebHostAssemblyTests
             // the runtime trio in the legacy state file, the game directory under its old name
             var instance = Path.Combine(home, "data", "instances", "legacy");
             Directory.CreateDirectory(Path.Combine(instance, ".minecraft"));
-            File.WriteAllText(Path.Combine(instance, ".minecraft", "options.txt"), "keepMe=1");
-            File.WriteAllText(Path.Combine(instance, "instance.json"),
+            await File.WriteAllTextAsync(Path.Combine(instance, ".minecraft", "options.txt"), "keepMe=1");
+            await File.WriteAllTextAsync(Path.Combine(instance, "instance.json"),
                 """{"identity":{"uuid":"0123456789abcdef0123456789abcdef","name":"Legacy"},"launch":{"window":{"launchMaximized":true},"memory":{"minMemAlloc":1024}},"misc":{"closeAfterLaunch":true}}""");
-            File.WriteAllText(Path.Combine(instance, "instance-state.json"),
+            await File.WriteAllTextAsync(Path.Combine(instance, "instance-state.json"),
                 """{"stateVersion":1,"lastLaunchTime":1700000000000,"lastTimePlayed":120,"totalTimePlayed":3600}""");
 
-            using var app = WebHostBuilder.BuildWebApplication(
+            using var app = await WebHostBuilder.BuildWebApplicationAsync(
                 ["--home-dir", home, "--urls", "http://127.0.0.1:0"]);
 
             // the directory moved to the current layout, and the legacy file stayed in place
             Assert.True(File.Exists(Path.Combine(instance, "settings.json")));
             Assert.True(File.Exists(Path.Combine(instance, ".local", "settings.json")));
             Assert.True(File.Exists(Path.Combine(instance, "playtime.json")));
-            Assert.Contains("formatVersion", File.ReadAllText(Path.Combine(instance, "instance.json")));
+            Assert.Contains("formatVersion", await File.ReadAllTextAsync(Path.Combine(instance, "instance.json")));
             Assert.True(File.Exists(Path.Combine(instance, "minecraft", "options.txt")));
             Assert.False(Directory.Exists(Path.Combine(instance, ".minecraft")));
             Assert.True(File.Exists(Path.Combine(instance, "instance-state.json")));
@@ -129,7 +129,7 @@ public class WebHostAssemblyTests
 
             // the launcher-wide total migrated from the real absorbed trio, not zeros
             using var state = JsonDocument.Parse(
-                File.ReadAllText(Path.Combine(home, "state", "launcher-state.json")));
+                await File.ReadAllTextAsync(Path.Combine(home, "state", "launcher-state.json")));
             Assert.Equal(3600, state.RootElement.GetProperty("playtime").GetProperty("total").GetInt64());
             Assert.True(state.RootElement.GetProperty("playtime").GetProperty("migrated").GetBoolean());
         }
@@ -140,14 +140,14 @@ public class WebHostAssemblyTests
     }
 
     [Fact]
-    public void A_Failed_Start_Evolution_Is_A_Warning_The_Host_Still_Starts_And_The_Next_Start_Retries()
+    public async Task A_Failed_Start_Evolution_Is_A_Warning_The_Host_Still_Starts_And_The_Next_Start_Retries()
     {
         var home = Path.Combine(Path.GetTempPath(), $"flint-evolve-fail-{Guid.NewGuid():N}");
         try
         {
             Directory.CreateDirectory(Path.Combine(home, "config"));
             Directory.CreateDirectory(Path.Combine(home, "data", ".local"));
-            File.WriteAllText(Path.Combine(home, "config", "flint.json"),
+            await File.WriteAllTextAsync(Path.Combine(home, "config", "flint.json"),
                 """{"memory":{"minMemAlloc":2048}}""");
             // a directory occupies the non-roaming file's path: the evolution's local
             // save (the first save of the commit) throws — the transient IO shape
@@ -155,29 +155,29 @@ public class WebHostAssemblyTests
 
             // the host still starts: the evolution failure is a logged warning, never an
             // assembly failure — the pre-layering layout runs fine
-            using (WebHostBuilder.BuildWebApplication(
+            using (await WebHostBuilder.BuildWebApplicationAsync(
                 ["--home-dir", home, "--urls", "http://127.0.0.1:0"]))
             using (var logStream = new FileStream(Path.Combine(home, "state", "logs", "Flint-0.log"),
                 FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
             using (var logReader = new StreamReader(logStream))
             {
-                Assert.Contains("did not evolve", logReader.ReadToEnd());
+                Assert.Contains("did not evolve", await logReader.ReadToEndAsync());
             }
 
             // the layout is untouched and unsealed — the next start retries
             Assert.Equal("""{"memory":{"minMemAlloc":2048}}""",
-                File.ReadAllText(Path.Combine(home, "config", "flint.json")));
+                await File.ReadAllTextAsync(Path.Combine(home, "config", "flint.json")));
             Assert.False(File.Exists(Path.Combine(home, "state", "migration", "flint-layering.json")));
 
             // the two runs do not overlap, and the host goes before the directory it
             // watches: the config store watches .local/ recursively, and on Windows the
             // name of a watched directory stays taken until the watcher's handle closes
             Directory.Delete(Path.Combine(home, "data", ".local", "flint.json"));
-            using (WebHostBuilder.BuildWebApplication(
+            using (await WebHostBuilder.BuildWebApplicationAsync(
                 ["--home-dir", home, "--urls", "http://127.0.0.1:0"]))
             {
                 Assert.Equal(2048, JsonDocument.Parse(
-                        File.ReadAllText(Path.Combine(home, "data", ".local", "flint.json"))).RootElement
+                        await File.ReadAllTextAsync(Path.Combine(home, "data", ".local", "flint.json"))).RootElement
                     .GetProperty("memory").GetProperty("minMemAlloc").GetInt32());
                 Assert.True(File.Exists(Path.Combine(home, "state", "migration", "flint-layering.json")));
             }

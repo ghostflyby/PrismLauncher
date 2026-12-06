@@ -1,83 +1,93 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // SPDX-FileCopyrightText: 2026 FlintLauncher Contributors
-//
-// The instance settings store: two TypedJsonFiles — the roamable settings.json in the
-// instance root and the machine-bound .local/settings.json beside it, split by the per-key
-// placement of InstanceConfigKeys (docs/reform/LAYERING.md sections 1 and 3) over the RAW
-// layer: the files carry the values that were set explicitly and nothing else, and the
-// resolved view is the fold roamable ← local. Atomic writes, and an immediate save on every
-// mutation. Writes validate the resolved candidate against the configuration rules before
-// anything is touched (a write that introduces a violation is refused with
-// ValidationFailedException); loads keep a rule-breaking snapshot and log one warning
-// (docs/VALIDATION.md section 1). The memory pair rule runs over the pair the instance
-// layer decides — the instance member when set, else the user layer's.
-//
-// With-expressions only, no reflection (AOT). A file that does not exist yet is the blank
-// payload's twin (all unset) and is not created until a value of its placement lands.
-//
-// Not thread-safe across instances: the adapter serializes its stores like the descriptor
-// store's callers do; reads are an atomic reference swap away.
 
-using System.Runtime.ExceptionServices;
-using System.Text.Json;
-using System.Text.Json.Serialization.Metadata;
 using FlintLauncher.Core.Validation;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Primitives;
 using TruePath;
-using TruePath.SystemIo;
 
 namespace FlintLauncher.Core.Config;
 
 public sealed class InstanceSettingsStore
 {
-    private readonly Lock _lock = new();
-    private readonly TypedJsonFile<InstanceSettingsFile> _roamableFile;
-    private readonly TypedJsonFile<InstanceSettingsFile> _localFile;
-    private readonly JsonTypeInfo<InstanceSettingsFile> _typeInfo;
+    private static readonly StateFormat<InstanceSettingsFile> Json =
+        StateFormat<InstanceSettingsFile>.Json(StoreJsonContext.Default.InstanceSettingsFile);
+
+    private readonly StateStore<InstanceSettingsFile> _roamableFile;
+    private readonly StateStore<InstanceSettingsFile> _localFile;
     private readonly IOptionsMonitor<FlintConfigFile>? _userConfig;
     private readonly FlintValidation _validation;
     private readonly ILogger _logger;
+    private readonly Lock _foldLock = new();
+    private InstanceSettingsFile _current;
 
-    // the raw payloads as each file sits on disk (absent members null); null = the file
-    // is missing, unreadable or corrupt and contributes nothing to the fold
-    private InstanceSettingsFile? _roamablePayload;
-    private InstanceSettingsFile? _localPayload;
-
-    // per file: the last bytes known to be on disk — set by the load of the constructor.
-    // A save compares its payload against it (the first write after construction
-    // included), so a write that changes nothing leaves the file alone
-    private byte[]? _observedRoamablePayload;
-    private byte[]? _observedLocalPayload;
-
-    /// <summary>Build (and load) the store over the two settings files of an instance root.
-    /// A missing file contributes nothing (the raw unset state); the payloads are folded
-    /// into <see cref="Current" />. A loaded snapshot that breaks a rule is kept, and the
-    /// load logs one warning (docs/VALIDATION.md section 1: writes refuse, loads keep).</summary>
-    public InstanceSettingsStore(AbsolutePath instanceRoot, InstanceEnvironment environment)
+    private InstanceSettingsStore(AbsolutePath filePath, AbsolutePath localFilePath, Files files,
+        InstanceEnvironment environment)
     {
-        FilePath = instanceRoot / "settings.json";
-        LocalFilePath = instanceRoot / ".local" / "settings.json";
-        _typeInfo = StoreJsonContext.Default.InstanceSettingsFile;
-        _roamableFile = new TypedJsonFile<InstanceSettingsFile>(FilePath, _typeInfo);
-        _localFile = new TypedJsonFile<InstanceSettingsFile>(LocalFilePath, _typeInfo);
+        FilePath = filePath;
+        LocalFilePath = localFilePath;
         _userConfig = environment.UserConfig;
         _validation = environment.Validation;
         _logger = environment.LoggerFactory.CreateLogger<InstanceSettingsStore>();
-        _roamablePayload = _roamableFile.LoadOrNull();
-        _localPayload = _localFile.LoadOrNull();
-        // the load is the first fingerprint: the first save after construction already
-        // compares its payload against the bytes read here
-        _observedRoamablePayload = _roamableFile.ReadBytesOrNull();
-        _observedLocalPayload = _localFile.ReadBytesOrNull();
-        var resolved = Fold();
-        WarnWhenViolating(resolved);
-        Current = resolved;
+        _roamableFile = files.Roamable;
+        _localFile = files.Local;
+        _current = Fold();
+        ChangeToken.OnChange(() => _roamableFile.GetChangeToken(), TakeOver);
+        ChangeToken.OnChange(() => _localFile.GetChangeToken(), TakeOver);
+        files.Store = this;
     }
 
+    /// <summary>Reads the two settings files of an instance root and returns the store over
+    /// them. A missing file contributes nothing (the raw unset state); the payloads are folded
+    /// into <see cref="Current" />. A loaded snapshot that breaks a rule is kept, and one
+    /// warning is logged before the factory returns (docs/VALIDATION.md section 1: writes
+    /// refuse, loads keep).</summary>
+    public static async Task<InstanceSettingsStore> CreateAsync(AbsolutePath instanceRoot, InstanceEnvironment environment)
+    {
+        var filePath = instanceRoot / "settings.json";
+        var localFilePath = instanceRoot / ".local" / "settings.json";
+
+        // a blank payload over a missing file is that missing file: the all-unset state is
+        // not written until a value of its placement lands
+        var files = new Files();
+        var roamable = Track(files, filePath, InstancePlacement.Roamable);
+        var local = Track(files, localFilePath, InstancePlacement.Local);
+        files.Roamable = await roamable;
+        files.Local = await local;
+        var store = new InstanceSettingsStore(filePath, localFilePath, files, environment);
+        store.WarnWhenViolating(store.Current);
+        return store;
+    }
+
+    // each file's rules judge a write as the fold over the other file, so both file stores
+    // and the judging store are known to the options a file is created with
+    private sealed class Files
+    {
+        public StateStore<InstanceSettingsFile> Roamable = null!;
+        public StateStore<InstanceSettingsFile> Local = null!;
+        public InstanceSettingsStore? Store;
+
+        public StateStore<InstanceSettingsFile> Other(InstancePlacement placement) =>
+            placement == InstancePlacement.Local ? Roamable : Local;
+    }
+
+    private static Task<StateStore<InstanceSettingsFile>> Track(Files files, AbsolutePath path,
+        InstancePlacement placement) =>
+        StateStore<InstanceSettingsFile>.CreateAsync(new StateStoreOptions<InstanceSettingsFile>
+        {
+            Path = path,
+            Default = () => new InstanceSettingsFile(),
+            Format = Json,
+            MaterializeDefault = false,
+            Validate = (next, current) => files.Store?.IntroducedFailures(
+                Fold(placement, next, files.Other(placement).Current),
+                Fold(placement, current, files.Other(placement).Current)),
+        });
+
     /// <summary>The current resolved settings snapshot (the fold of both files). Treat as
-    /// immutable — mutate through <see cref="Update"/>.</summary>
-    public InstanceSettingsFile Current { get; private set; }
+    /// immutable — mutate through <see cref="UpdateAsync"/>.</summary>
+    public InstanceSettingsFile Current => Volatile.Read(ref _current);
 
     /// <summary>The roamable file's path (settings.json in the instance root); the
     /// machine-bound sibling lives at <see cref="LocalFilePath" />.</summary>
@@ -90,52 +100,44 @@ public sealed class InstanceSettingsStore
     /// store's own refusal is computed from, for a resolved candidate.</summary>
     internal ValidationOutcome Validate(InstanceSettingsFile candidate) => Rule(candidate);
 
-    /// <summary>Apply the two raw mutations and persist immediately (atomic temp+rename
-    /// per file, the machine-bound file first). Each mutator receives its file's current
-    /// raw payload — a missing or unreadable file hands it the blank record, the unset
-    /// state — and returns the new one; the resolved candidate is the fold of the two
-    /// results, and it is the candidate the rules judge. A write that introduces a rule
-    /// violation is refused before anything is swapped or persisted: the snapshot, the
-    /// files and the readers keep their previous state (docs/VALIDATION.md section 1). A
-    /// violation the loaded snapshot already carried stays advisory — the store stays
-    /// writable, so the violation can also be repaired through it. Serialized internally.</summary>
+    /// <summary>Atomic update of the one file <paramref name="placement"/> owns.
+    /// <paramref name="transform"/> receives that file's raw payload — the blank record
+    /// while the file was never read; one that went missing or unreadable since keeps its
+    /// last payload — and returns the one that replaces it. An outside
+    /// edit is read before the function runs, and the function runs again when the file
+    /// changes before the result lands. The candidate is judged as the fold over the other
+    /// file; a write that introduces a rule violation is refused
+    /// (docs/VALIDATION.md section 1).</summary>
+    /// <param name="placement">The file to update: <see cref="InstancePlacement.Roamable"/>
+    /// or <see cref="InstancePlacement.Local"/>.</param>
+    /// <param name="transform">Maps the file's raw payload to the payload that replaces
+    /// it.</param>
+    /// <param name="cancellationToken">Cancels the update before it runs.</param>
+    /// <returns>The payload that landed, once its write is on disk.</returns>
     /// <exception cref="ValidationFailedException">The write introduces a rule violation;
     /// nothing was written.</exception>
-    public void Update(Func<InstanceSettingsFile, InstanceSettingsFile> mutateRoamable,
-        Func<InstanceSettingsFile, InstanceSettingsFile> mutateLocal)
-    {
-        lock (_lock)
-        {
-            var roamable = mutateRoamable(_roamablePayload ?? new InstanceSettingsFile());
-            var local = mutateLocal(_localPayload ?? new InstanceSettingsFile());
-            var candidate = Fold(roamable, local);
-            ThrowIfIntroducesViolations(candidate);
-            Current = candidate;
-            _roamablePayload = roamable;
-            _localPayload = local;
-            Exception? persistFailure = null;
-            try
-            {
-                // the machine-bound file first: a pass interrupted between the two saves
-                // keeps the saved local values authoritative over any stale roamable copy
-                // (the same transition contract the launcher store keeps, docs/reform/
-                // LAYERING.md section 8)
-                SaveIfChanged(_localFile, local, ref _observedLocalPayload);
-                SaveIfChanged(_roamableFile, roamable, ref _observedRoamablePayload);
-            }
-            catch (Exception e)
-            {
-                persistFailure = e;
-            }
+    /// <exception cref="IOException">The file changed and does not read as the record, or
+    /// the write did not land; nothing was written.</exception>
+    public Task<InstanceSettingsFile> UpdateAsync(InstancePlacement placement,
+        Func<InstanceSettingsFile, InstanceSettingsFile> transform, CancellationToken cancellationToken = default) =>
+        File(placement).UpdateAsync(transform, cancellationToken);
 
-            // readers already observe the replaced snapshot (a failed save does not roll it
-            // back), so a listener fault must not displace the persist failure
-            if (persistFailure is { } failure)
-            {
-                ExceptionDispatchInfo.Capture(failure).Throw();
-            }
+    private StateStore<InstanceSettingsFile> File(InstancePlacement placement) =>
+        placement == InstancePlacement.Local ? _localFile : _roamableFile;
+
+    // runs when either file landed or was read: the fold replaces the snapshot
+    // serialized, so two files landing at once cannot let the older fold win
+    private void TakeOver()
+    {
+        lock (_foldLock)
+        {
+            Volatile.Write(ref _current, Fold());
         }
     }
+
+    private static InstanceSettingsFile Fold(InstancePlacement placement, InstanceSettingsFile? own,
+        InstanceSettingsFile? other) =>
+        placement == InstancePlacement.Local ? Fold(other, own) : Fold(own, other);
 
     /// <summary>The placement split of a resolved instance-layer candidate into the two raw
     /// payloads: a member that is set lands in the payload of its placement through the
@@ -170,23 +172,22 @@ public sealed class InstanceSettingsStore
         return (roamable, local);
     }
 
-    /// <summary>The raw payload of the roamable file as the next write's mutator receives
-    /// it (absent members null; null when the file is missing, unreadable or corrupt and
-    /// the write sees the blank record). The machine-bound sibling is <see cref="RawLocal"/>.
-    /// Internal for the instance evolution's import prune, which rules the candidate the
-    /// write will land over these payloads.</summary>
-    internal InstanceSettingsFile? RawRoamable() => _roamablePayload;
+    /// <summary>The raw payload of the roamable file as it lies on disk (absent members
+    /// null); null when the file is missing, unreadable or corrupt. The machine-bound sibling
+    /// is <see cref="RawLocalAsync"/>. Internal for the instance evolution's import prune,
+    /// which rules the candidate the write will land over these payloads.</summary>
+    internal Task<InstanceSettingsFile?> RawRoamableAsync() => Json.Read(FilePath);
 
     /// <summary>The raw payload of the machine-bound file, same contract as
-    /// <see cref="RawRoamable"/>.</summary>
-    internal InstanceSettingsFile? RawLocal() => _localPayload;
+    /// <see cref="RawRoamableAsync"/>.</summary>
+    internal Task<InstanceSettingsFile?> RawLocalAsync() => Json.Read(LocalFilePath);
 
     /// <summary>The resolved union of the two raw payloads: roamable below, the
     /// machine-bound file above — the same transition contract the launcher store keeps.</summary>
-    private InstanceSettingsFile Fold() => Fold(_roamablePayload, _localPayload);
+    private InstanceSettingsFile Fold() => Fold(_roamableFile.Current, _localFile.Current);
 
     /// <summary>The merge a write's candidate is ruled over: the resolved union of two raw
-    /// payloads, exactly as <see cref="Update" /> folds the mutators' results. Internal for
+    /// payloads, exactly as <see cref="UpdateAsync" /> folds the candidate. Internal for
     /// the instance evolution's import prune, which rules the candidate the write will land
     /// (the files' payloads with the legacy fill) through the same merge.</summary>
     internal static InstanceSettingsFile Fold(InstanceSettingsFile? roamable, InstanceSettingsFile? local)
@@ -324,22 +325,16 @@ public sealed class InstanceSettingsStore
     private FlintConfigFile ResolvedUserLayer =>
         _userConfig?.CurrentValue is { } user ? FlintConfigFold.MergeOverDefault(user) : FlintConfigFile.Default();
 
-    /// <summary>The refusal check of every write: the candidate is validated against the
-    /// rules, and the failures the current snapshot does not already carry are the write's
-    /// own — they refuse it. A violation inherited from the loaded payloads is not the
-    /// write's doing: refusing it would lock the store against the write's design in
-    /// docs/VALIDATION.md section 1, where kept loads stay usable and repairable.</summary>
-    /// <exception cref="ValidationFailedException">Carries only the failures the write
-    /// introduces.</exception>
-    private void ThrowIfIntroducesViolations(InstanceSettingsFile candidate)
+    /// <summary>The failures a write introduces: those the current fold does not already
+    /// carry. A violation inherited from the loaded payloads is not the write's doing:
+    /// refusing it would lock the store against the design in docs/VALIDATION.md section 1,
+    /// where kept loads stay usable and repairable.</summary>
+    private ValidationFailure[]? IntroducedFailures(InstanceSettingsFile candidate, InstanceSettingsFile current)
     {
         var introduced = Rule(candidate).Failures
-            .Except(Rule(Current).Failures)
+            .Except(Rule(current).Failures)
             .ToArray();
-        if (introduced.Length > 0)
-        {
-            throw new ValidationFailedException(introduced);
-        }
+        return introduced.Length > 0 ? introduced : null;
     }
 
     /// <summary>One warning for a loaded snapshot that breaks a rule — the data stays (the
@@ -359,34 +354,4 @@ public sealed class InstanceSettingsStore
                 string.Join("; ", outcome.Failures.Select(static f => $"{f.Member}: {f.Message}")));
         }
     }
-
-    // One save per file, and only when the file would change: the payload is serialized
-    // and compared against the bytes last known to be on disk, so a mutation that touches
-    // only the other placement leaves its file alone. The instance tree is watched
-    // recursively (docs/reform/LAYERING.md section 1), so every avoidable rewrite is one
-    // avoidable reconcile of the whole list. A blank payload over a file that does not
-    // exist yet is recorded without a write: the missing file IS the all-unset state.
-    private void SaveIfChanged(TypedJsonFile<InstanceSettingsFile> file, InstanceSettingsFile payload,
-        ref byte[]? observed)
-    {
-        var bytes = JsonSerializer.SerializeToUtf8Bytes(payload, _typeInfo);
-        if (observed is { } seen && seen.AsSpan().SequenceEqual(bytes))
-        {
-            return;
-        }
-
-        if (!file.FilePath.ExistsFile() && BlankBytes().AsSpan().SequenceEqual(bytes))
-        {
-            observed = bytes;
-            return;
-        }
-
-        file.Save(payload);
-        observed = bytes;
-    }
-
-    private byte[]? _blankBytes;
-
-    private byte[] BlankBytes() =>
-        _blankBytes ??= JsonSerializer.SerializeToUtf8Bytes(new InstanceSettingsFile(), _typeInfo);
 }

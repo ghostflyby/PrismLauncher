@@ -268,7 +268,7 @@ public class FtbTests : IDisposable
 
         // the committed instance resolves the one game-directory name, and the downloaded
         // files sit under it — the launcher never falls back to another name
-        Assert.Equal(InstListError.NoError, list.LoadList());
+        Assert.Equal(InstListError.NoError, await list.LoadListAsync());
         var instance = Assert.IsType<MinecraftInstance>(list.GetInstanceById("FTB Imported"));
         Assert.Equal(Path.Combine(staging, "minecraft"), instance.GameRoot.Value);
         Assert.True(File.Exists(Path.Combine(instance.GameRoot.Value, "mods", "testmod.jar")));

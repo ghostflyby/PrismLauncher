@@ -61,7 +61,7 @@ public class VanillaCreationTests : IDisposable
         var list = CreateList();
         // probe the (empty) list first — like the launcher's startup scan — so the commit
         // can persist the group into instgroups.json
-        Assert.Equal(InstListError.NoError, list.LoadList());
+        Assert.Equal(InstListError.NoError, await list.LoadListAsync());
 
         var task = CreateTask("1.20.1", "Test Instance");
 
@@ -103,7 +103,7 @@ public class VanillaCreationTests : IDisposable
         }
 
         // reload from disk: the created folder is discoverable and loadable
-        list.LoadList();
+        await list.LoadListAsync();
         var inst = Assert.IsType<MinecraftInstance>(list.GetInstanceById("Test Instance"));
         Assert.Equal("Test Instance", inst.Name());
         Assert.Equal("Vanilla", list.GetInstanceGroup("Test Instance"));
@@ -152,7 +152,7 @@ public class VanillaCreationTests : IDisposable
 
         Assert.True(Directory.Exists(Path.Combine(_instancesDir, "Test Instance(1)")));
 
-        list.LoadList();
+        await list.LoadListAsync();
         Assert.Equal(2, list.Count);
         Assert.NotNull(list.GetInstanceById("Test Instance"));
         Assert.NotNull(list.GetInstanceById("Test Instance(1)"));

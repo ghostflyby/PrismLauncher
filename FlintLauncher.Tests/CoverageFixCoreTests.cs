@@ -36,15 +36,16 @@ public class CoverageFixCoreTests
     {
         var dir = Path.Combine(Path.GetTempPath(), $"flint-config-{Guid.NewGuid():N}");
         Directory.CreateDirectory(dir);
-        return new FlintConfigStore(new AbsolutePath(Path.Combine(dir, "flint.json")),
+        // the fixture's synchronous gateway: the files are read when the store is returned
+        return FlintConfigStore.CreateAsync(new AbsolutePath(Path.Combine(dir, "flint.json")),
             new AbsolutePath(Path.Combine(dir, ".local", "flint.json")), TestValidation.Validation,
-            NullLoggerFactory.Instance.CreateLogger<FlintConfigStore>());
+            NullLoggerFactory.Instance.CreateLogger<FlintConfigStore>()).GetAwaiter().GetResult();
     }
 
     // ---------------------------------------------------------------- defaults
 
     [Fact]
-    public void Global_Defaults_Match_Cpp_RegisterSettings()
+    public async Task Global_Defaults_Match_Cpp_RegisterSettings()
     {
         var store = NewStore();
 
@@ -112,17 +113,17 @@ public class CoverageFixCoreTests
 
         // every registry key resolves (FlintConfigKeys) and the store round-trips a write
         // into the file its placement owns (LowMemWarning is machine-bound memory)
-        store.Set("LowMemWarning", false);
+        await store.SetAsync("LowMemWarning", false);
         Assert.False(Variant.AsBool(store.Get("LowMemWarning")));
         Assert.True(store.LocalFilePath.ExistsFile());
-        var reloaded = new FlintConfigStore(store.FilePath, store.LocalFilePath, TestValidation.Validation,
+        var reloaded = await FlintConfigStore.CreateAsync(store.FilePath, store.LocalFilePath, TestValidation.Validation,
             NullLoggerFactory.Instance.CreateLogger<FlintConfigStore>());
         Assert.NotNull(reloaded.Current.Memory.LowMemWarning);
         Assert.False(reloaded.Current.Memory.LowMemWarning.Value);
     }
 
     [Fact]
-    public void DefaultMaxMemAlloc_Follows_The_SysInfo_Formula()
+    public async Task DefaultMaxMemAlloc_Follows_The_SysInfo_Formula()
     {
         // SysInfo::defaultMaxJvmMem: total < 6 GiB -> total/1.5, else 4096; the port falls
         // back to 4096 when the RAM size is unknown
@@ -195,7 +196,7 @@ public class CoverageFixCoreTests
     // --------------------------------------------------- net config application
 
     [Fact]
-    public void NetConfigApplier_Applies_Proxy_Retries_Timeout_And_Ua()
+    public async Task NetConfigApplier_Applies_Proxy_Retries_Timeout_And_Ua()
     {
         var dataDir = Path.Combine(Path.GetTempPath(), $"flint-netcfg-{Guid.NewGuid():N}");
         Directory.CreateDirectory(dataDir);
@@ -206,16 +207,16 @@ public class CoverageFixCoreTests
             var primary = new NetPrimaryHandler();
             var retry = new RetryHandler { InnerHandler = primary };
 
-            var config = new FlintConfigStore(new AbsolutePath(Path.Combine(dataDir, "flint.json")),
+            var config = await FlintConfigStore.CreateAsync(new AbsolutePath(Path.Combine(dataDir, "flint.json")),
                 new AbsolutePath(Path.Combine(dataDir, ".local", "flint.json")), TestValidation.Validation,
                 NullLoggerFactory.Instance.CreateLogger<FlintConfigStore>());
-            var secrets = new FileSecretStore(new AbsolutePath(Path.Combine(dataDir, "secrets.json")));
-            config.Set("ProxyType", "HTTP");
-            config.Set("ProxyAddr", "10.1.2.3");
-            config.Set("ProxyPort", 8118);
-            config.Set("NumberOfManualRetries", 4);
-            config.Set("RequestTimeout", 120);
-            config.Set("UserAgentOverride", "Flint-NetCfg-Agent/9.9");
+            var secrets = await FileSecretStore.CreateAsync(new AbsolutePath(Path.Combine(dataDir, "secrets.json")));
+            await config.SetAsync("ProxyType", "HTTP");
+            await config.SetAsync("ProxyAddr", "10.1.2.3");
+            await config.SetAsync("ProxyPort", 8118);
+            await config.SetAsync("NumberOfManualRetries", 4);
+            await config.SetAsync("RequestTimeout", 120);
+            await config.SetAsync("UserAgentOverride", "Flint-NetCfg-Agent/9.9");
 
             new NetConfigApplier(config.Monitor, secrets, primary, retry,
                 new ModrinthClient(), new FlameClient(), new AuthEndpointsOptions()).Apply();
@@ -236,7 +237,7 @@ public class CoverageFixCoreTests
     }
 
     [Fact]
-    public void SetProxy_Bumps_The_Proxy_Version_Only_On_A_Proxy_Change()
+    public async Task SetProxy_Bumps_The_Proxy_Version_Only_On_A_Proxy_Change()
     {
         var primary = new NetPrimaryHandler();
         primary.UserAgent = "Flint-Idempotent/1.0";
@@ -253,7 +254,7 @@ public class CoverageFixCoreTests
     // ------------------------------------------------------- meta cache eviction
 
     [Fact]
-    public void MetaCache_EvictAll_Drops_Entries_And_Cached_Files()
+    public async Task MetaCache_EvictAll_Drops_Entries_And_Cached_Files()
     {
         var dir = Path.Combine(Path.GetTempPath(), $"flint-evict-{Guid.NewGuid():N}");
         Directory.CreateDirectory(dir);
@@ -269,7 +270,7 @@ public class CoverageFixCoreTests
             {
                 BaseId = "general",
                 RelativePath = "thing.bin",
-                Md5Sum = Convert.ToHexString(MD5.HashData(File.ReadAllBytes(file)))
+                Md5Sum = Convert.ToHexString(MD5.HashData(await File.ReadAllBytesAsync(file)))
                     .ToLowerInvariant(),
             };
             entry.IsStale = false;

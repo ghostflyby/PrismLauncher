@@ -48,7 +48,7 @@ public class JavaDownloadTests : IDisposable
         Directory.CreateDirectory(Path.Combine(sourceDir, "Contents/Home/bin"));
         await File.WriteAllTextAsync(Path.Combine(sourceDir, "Contents/Home/bin/java"), "java-binary");
         await File.WriteAllTextAsync(Path.Combine(sourceDir, "release"), "JAVA_VERSION=\"17.0.9\"");
-        ZipFile.CreateFromDirectory(TempPath("jdk-src"), zipPath, CompressionLevel.Optimal,
+        await ZipFile.CreateFromDirectoryAsync(TempPath("jdk-src"), zipPath, CompressionLevel.Optimal,
             includeBaseDirectory: false);
 
         using var server = new TestHttpServer(ctx =>

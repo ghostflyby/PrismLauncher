@@ -96,12 +96,12 @@ public class InstanceLayoutEvolutionTests : IDisposable
     // ----------------------------------------------------- the pre-layering fixture evolves
 
     [Fact]
-    public void Evolve_Carries_A_PreLayering_Directory_To_The_Current_Layout()
+    public async Task Evolve_Carries_A_PreLayering_Directory_To_The_Current_Layout()
     {
         var dir = Dir("evolved");
         WriteFullFixture(dir);
 
-        var result = InstanceLayoutEvolution.Evolve([_instancesDir], TestInstanceEnvironment.Default());
+        var result = await InstanceLayoutEvolution.EvolveAsync([_instancesDir], TestInstanceEnvironment.Default());
 
         Assert.Equal(1, result.Converted);
         Assert.Equal(0, result.Failed);
@@ -133,15 +133,15 @@ public class InstanceLayoutEvolutionTests : IDisposable
         // keeps its leftovers)
         Assert.Equal(3600, FileOf(dir / "playtime.json", StoreJsonContext.Default.InstancePlaytimeFile).TotalTimePlayed);
         Assert.True((dir / "instance-state.json").ExistsFile());
-        Assert.Equal(LegacyStateJson, (dir / "instance-state.json").ReadAllText());
+        Assert.Equal(LegacyStateJson, await (dir / "instance-state.json").ReadAllTextAsync());
 
         // the game directory settled by a rename, content and all
         Assert.False((dir / ".minecraft").ExistsDirectory());
-        Assert.Equal("keepMe=1", (dir / "minecraft" / "options.txt").ReadAllText());
+        Assert.Equal("keepMe=1", await (dir / "minecraft" / "options.txt").ReadAllTextAsync());
 
         // the descriptor keeps its data and carries the version stamp — the config members
         // are gone from the bytes, and the misc-carried type and links moved to the root
-        var json = (dir / "instance.json").ReadAllText();
+        var json = await (dir / "instance.json").ReadAllTextAsync();
         Assert.DoesNotContain("\"launch\"", json);
         Assert.DoesNotContain("\"misc\"", json);
         var descriptor = DescriptorOf(dir);
@@ -159,22 +159,22 @@ public class InstanceLayoutEvolutionTests : IDisposable
     }
 
     [Fact]
-    public void Evolve_Keeps_A_Duplicated_GameRoot_And_Reports_It()
+    public async Task Evolve_Keeps_A_Duplicated_GameRoot_And_Reports_It()
     {
         var dir = Dir("both");
         dir.CreateDirectory();
-        (dir / "instance.json").WriteAllText(
+        await (dir / "instance.json").WriteAllTextAsync(
             """{"identity":{"name":"Both"},"misc":{"instanceType":"OneSix"}}""");
         (dir / ".minecraft").CreateDirectory();
-        (dir / ".minecraft" / "dot.txt").WriteAllText("dot");
+        await (dir / ".minecraft" / "dot.txt").WriteAllTextAsync("dot");
         (dir / "minecraft").CreateDirectory();
-        (dir / "minecraft" / "plain.txt").WriteAllText("plain");
+        await (dir / "minecraft" / "plain.txt").WriteAllTextAsync("plain");
 
         var sink = new TestLogSink();
         var factory = LoggerFactory.Create(builder => builder.AddProvider(sink));
         try
         {
-            Assert.True(InstanceLayoutEvolution.EvolveOne(dir, new InstanceEnvironment(null,
+            Assert.True(await InstanceLayoutEvolution.EvolveOneAsync(dir, new InstanceEnvironment(null,
                 TestValidation.Validation, factory)));
 
             // minecraft/ is already the game directory: nothing moves, the .minecraft copy
@@ -194,24 +194,24 @@ public class InstanceLayoutEvolutionTests : IDisposable
     // -------------------------------------------------------------- re-runnability
 
     [Fact]
-    public void Evolve_Is_A_Noop_Once_The_Version_Gate_Closed_The_Directory()
+    public async Task Evolve_Is_A_Noop_Once_The_Version_Gate_Closed_The_Directory()
     {
         var dir = Dir("evolved");
         WriteFullFixture(dir);
-        Assert.Equal(1, InstanceLayoutEvolution.Evolve([_instancesDir], TestInstanceEnvironment.Default()).Converted);
-        var descriptorBytes = (dir / "instance.json").ReadAllBytes();
-        var roamableBytes = (dir / "settings.json").ReadAllBytes();
+        Assert.Equal(1, (await InstanceLayoutEvolution.EvolveAsync([_instancesDir], TestInstanceEnvironment.Default())).Converted);
+        var descriptorBytes = await (dir / "instance.json").ReadAllBytesAsync();
+        var roamableBytes = await (dir / "settings.json").ReadAllBytesAsync();
 
         // the version gate: a second pass finds nothing pending and rewrites nothing
-        var second = InstanceLayoutEvolution.Evolve([_instancesDir], TestInstanceEnvironment.Default());
+        var second = await InstanceLayoutEvolution.EvolveAsync([_instancesDir], TestInstanceEnvironment.Default());
         Assert.Equal(0, second.Converted);
         Assert.Equal(0, second.Failed);
-        Assert.Equal(descriptorBytes, (dir / "instance.json").ReadAllBytes());
-        Assert.Equal(roamableBytes, (dir / "settings.json").ReadAllBytes());
+        Assert.Equal(descriptorBytes, await (dir / "instance.json").ReadAllBytesAsync());
+        Assert.Equal(roamableBytes, await (dir / "settings.json").ReadAllBytesAsync());
     }
 
     [Fact]
-    public void Evolve_Completes_An_Interrupted_Pass_And_Never_Replaces_A_Set_Value()
+    public async Task Evolve_Completes_An_Interrupted_Pass_And_Never_Replaces_A_Set_Value()
     {
         // the shape of a first pass that died between the settings commit and the stamp:
         // the settings files carry their share (a value the legacy file also sets, at a
@@ -220,12 +220,12 @@ public class InstanceLayoutEvolutionTests : IDisposable
         var dir = Dir("interrupted");
         dir.CreateDirectory();
         (dir / ".local").CreateDirectory();
-        (dir / ".local" / "settings.json").WriteAllText(
+        await (dir / ".local" / "settings.json").WriteAllTextAsync(
             """{"launch":{"memory":{"maxMemAlloc":2048}}}""");
-        (dir / "instance.json").WriteAllText(LegacyWholeJson);
+        await (dir / "instance.json").WriteAllTextAsync(LegacyWholeJson);
         (dir / ".minecraft").CreateDirectory();
 
-        Assert.Equal(1, InstanceLayoutEvolution.Evolve([_instancesDir], TestInstanceEnvironment.Default()).Converted);
+        Assert.Equal(1, (await InstanceLayoutEvolution.EvolveAsync([_instancesDir], TestInstanceEnvironment.Default())).Converted);
 
         // the stamp and the rename completed what the first run left, and the file's own
         // maximum survived the legacy copy beside it
@@ -239,18 +239,18 @@ public class InstanceLayoutEvolutionTests : IDisposable
     // ------------------------------------------------------------ the all-unset candidate
 
     [Fact]
-    public void Evolve_An_AllUnset_Config_Directory_Only_Renames_And_Stamps()
+    public async Task Evolve_An_AllUnset_Config_Directory_Only_Renames_And_Stamps()
     {
         // docs/reform/LAYERING.md section 8: a fresh instance has no settings.json until
         // its first write — an evolved directory whose legacy file carries no config member
         // must not gain empty ones (and no playtime.json without a legacy state file)
         var dir = Dir("bare");
         dir.CreateDirectory();
-        (dir / "instance.json").WriteAllText(
+        await (dir / "instance.json").WriteAllTextAsync(
             """{"identity":{"uuid":"0123456789abcdef0123456789abcdef","name":"Bare"},"misc":{"instanceType":"OneSix"}}""");
         (dir / ".minecraft").CreateDirectory();
 
-        var result = InstanceLayoutEvolution.Evolve([_instancesDir], TestInstanceEnvironment.Default());
+        var result = await InstanceLayoutEvolution.EvolveAsync([_instancesDir], TestInstanceEnvironment.Default());
 
         Assert.Equal(1, result.Converted);
         Assert.False((dir / "settings.json").ExistsFile());
@@ -263,7 +263,7 @@ public class InstanceLayoutEvolutionTests : IDisposable
     // --------------------------------------------------- the never-replace and rule halves
 
     [Fact]
-    public void Evolve_Never_Replaces_A_Value_The_Settings_File_Already_Carries()
+    public async Task Evolve_Never_Replaces_A_Value_The_Settings_File_Already_Carries()
     {
         // a pre-layering directory can already carry settings files: a write (a rename
         // before the start evolution ran) landed one placement while the legacy config
@@ -271,10 +271,10 @@ public class InstanceLayoutEvolutionTests : IDisposable
         // copy only fills what the files lack
         var dir = Dir("both-set");
         dir.CreateDirectory();
-        (dir / "settings.json").WriteAllText("""{"profiler":"myprofiler"}""");
-        (dir / "instance.json").WriteAllText(LegacyWholeJson);
+        await (dir / "settings.json").WriteAllTextAsync("""{"profiler":"myprofiler"}""");
+        await (dir / "instance.json").WriteAllTextAsync(LegacyWholeJson);
 
-        Assert.Equal(1, InstanceLayoutEvolution.Evolve([_instancesDir], TestInstanceEnvironment.Default()).Converted);
+        Assert.Equal(1, (await InstanceLayoutEvolution.EvolveAsync([_instancesDir], TestInstanceEnvironment.Default())).Converted);
 
         var roamable = FileOf(dir / "settings.json", StoreJsonContext.Default.InstanceSettingsFile);
         Assert.Equal("myprofiler", roamable.Profiler); // the file's own value kept its place
@@ -282,17 +282,17 @@ public class InstanceLayoutEvolutionTests : IDisposable
     }
 
     [Fact]
-    public void Evolve_Prunes_A_Value_The_Rules_Refuse_Reports_It_And_Lands_The_Rest()
+    public async Task Evolve_Prunes_A_Value_The_Rules_Refuse_Reports_It_And_Lands_The_Rest()
     {
         // the legacy minimum breaks the memory pair against the rest; the value is not
         // carried over and is reported (docs/VALIDATION.md section 6), the rest of the
         // family lands
         var dir = Dir("refused");
         dir.CreateDirectory();
-        (dir / "instance.json").WriteAllText(
+        await (dir / "instance.json").WriteAllTextAsync(
             """{"identity":{"name":"Refused"},"launch":{"memory":{"minMemAlloc":6144,"maxMemAlloc":4096}},"misc":{"instanceType":"OneSix"}}""");
 
-        var result = InstanceLayoutEvolution.Evolve([_instancesDir], TestInstanceEnvironment.Default());
+        var result = await InstanceLayoutEvolution.EvolveAsync([_instancesDir], TestInstanceEnvironment.Default());
 
         Assert.Equal(1, result.Converted);
         var refusal = Assert.Single(result.Rejected);
@@ -305,7 +305,7 @@ public class InstanceLayoutEvolutionTests : IDisposable
     }
 
     [Fact]
-    public void Evolve_Prunes_A_Legacy_Value_That_Only_Combines_With_A_Carried_Value_Into_A_Violation()
+    public async Task Evolve_Prunes_A_Legacy_Value_That_Only_Combines_With_A_Carried_Value_Into_A_Violation()
     {
         // the legacy pair is conforming on its own — the rule over the bare layer passes
         // it — but it breaks the pair against the file's own maximum. The prune must rule
@@ -315,12 +315,12 @@ public class InstanceLayoutEvolutionTests : IDisposable
         var dir = Dir("combined");
         dir.CreateDirectory();
         (dir / ".local").CreateDirectory();
-        (dir / ".local" / "settings.json").WriteAllText(
+        await (dir / ".local" / "settings.json").WriteAllTextAsync(
             """{"launch":{"memory":{"maxMemAlloc":1024}}}""");
-        (dir / "instance.json").WriteAllText(
+        await (dir / "instance.json").WriteAllTextAsync(
             """{"identity":{"name":"Combined"},"launch":{"memory":{"minMemAlloc":6144,"maxMemAlloc":8192}},"misc":{"instanceType":"OneSix"}}""");
 
-        var result = InstanceLayoutEvolution.Evolve([_instancesDir], TestInstanceEnvironment.Default());
+        var result = await InstanceLayoutEvolution.EvolveAsync([_instancesDir], TestInstanceEnvironment.Default());
 
         Assert.Equal(1, result.Converted);
         var refusal = Assert.Single(result.Rejected);
@@ -338,21 +338,21 @@ public class InstanceLayoutEvolutionTests : IDisposable
     // --------------------------------------------------------------- the source of truth
 
     [Fact]
-    public void Evolve_Reads_The_Preserved_Source_When_A_Write_Got_There_First()
+    public async Task Evolve_Reads_The_Preserved_Source_When_A_Write_Got_There_First()
     {
         // an ordinary descriptor write over a pre-layering file preserves the source beside
         // itself — the live file is the slim shape then, and the evolution reads the copy
         var dir = Dir("evidence");
         dir.CreateDirectory();
-        (dir / "instance.json").WriteAllText(LegacyWholeJson);
+        await (dir / "instance.json").WriteAllTextAsync(LegacyWholeJson);
 
-        var store = new InstanceDescriptorStore(dir,
+        var store = await InstanceDescriptorStore.CreateAsync(dir,
             new InstanceEnvironment(null, TestValidation.Validation, NullLoggerFactory.Instance));
-        store.Update(current => current with { Identity = current.Identity with { Name = "Renamed" } });
+        await store.UpdateAsync(current => current with { Identity = current.Identity with { Name = "Renamed" } });
         Assert.True(store.PreLayeringSourcePath.ExistsFile());
-        Assert.DoesNotContain("\"launch\"", (dir / "instance.json").ReadAllText());
+        Assert.DoesNotContain("\"launch\"", await (dir / "instance.json").ReadAllTextAsync());
 
-        Assert.Equal(1, InstanceLayoutEvolution.Evolve([_instancesDir], TestInstanceEnvironment.Default()).Converted);
+        Assert.Equal(1, (await InstanceLayoutEvolution.EvolveAsync([_instancesDir], TestInstanceEnvironment.Default())).Converted);
 
         // the config members came from the preserved source, and the live identity write
         // (newer than the source) survived
@@ -394,7 +394,7 @@ public class InstanceLayoutEvolutionTests : IDisposable
     // ------------------------------------------------- the unreadable legacy source
 
     [Fact]
-    public void Evolve_Leaves_A_Directory_Pending_When_Its_Legacy_Source_Does_Not_Parse()
+    public async Task Evolve_Leaves_A_Directory_Pending_When_Its_Legacy_Source_Does_Not_Parse()
     {
         // the slim descriptor read tolerates the launch members, but a type error inside
         // them breaks the legacy read — the config they carry would land nowhere, so the
@@ -402,10 +402,10 @@ public class InstanceLayoutEvolutionTests : IDisposable
         // stays pending for a repaired source, and the bytes keep their .corrupt evidence
         var dir = Dir("unparsed");
         dir.CreateDirectory();
-        (dir / "instance.json").WriteAllText(
+        await (dir / "instance.json").WriteAllTextAsync(
             """{"identity":{"name":"Unparsed"},"launch":{"memory":{"minMemAlloc":"not-a-number"}}}""");
 
-        var result = InstanceLayoutEvolution.Evolve([_instancesDir], TestInstanceEnvironment.Default());
+        var result = await InstanceLayoutEvolution.EvolveAsync([_instancesDir], TestInstanceEnvironment.Default());
 
         Assert.Equal(0, result.Converted);
         Assert.Equal(1, result.Failed);
@@ -423,7 +423,7 @@ public class InstanceLayoutEvolutionTests : IDisposable
     // --------------------------------------------------------- the per-directory isolation
 
     [Fact]
-    public void Evolve_Isolates_A_Failing_Directory_And_The_Walk_Continues()
+    public async Task Evolve_Isolates_A_Failing_Directory_And_The_Walk_Continues()
     {
         if (OperatingSystem.IsWindows())
         {
@@ -436,7 +436,7 @@ public class InstanceLayoutEvolutionTests : IDisposable
         WriteFullFixture(goodOne);
         var goodTwo = Dir("good-two");
         goodTwo.CreateDirectory();
-        (goodTwo / "instance.json").WriteAllText(LegacyWholeJson);
+        await (goodTwo / "instance.json").WriteAllTextAsync(LegacyWholeJson);
 
         var unixMode = File.GetUnixFileMode(bad.Value);
         File.SetUnixFileMode(bad.Value, UnixFileMode.UserRead | UnixFileMode.UserExecute);
@@ -445,7 +445,7 @@ public class InstanceLayoutEvolutionTests : IDisposable
             // one unwritable directory: its settings commit throws, the walk counts it and
             // continues — the call returns (a start is never blocked) and the healthy
             // directories evolve whole
-            var result = InstanceLayoutEvolution.Evolve([_instancesDir], TestInstanceEnvironment.Default());
+            var result = await InstanceLayoutEvolution.EvolveAsync([_instancesDir], TestInstanceEnvironment.Default());
 
             Assert.Equal(2, result.Converted);
             Assert.Equal(1, result.Failed);
@@ -456,7 +456,7 @@ public class InstanceLayoutEvolutionTests : IDisposable
             // the failing directory stays pending (unversioned, unrenamed) and the next
             // start retries it whole
             File.SetUnixFileMode(bad.Value, unixMode);
-            var retry = InstanceLayoutEvolution.Evolve([_instancesDir], TestInstanceEnvironment.Default());
+            var retry = await InstanceLayoutEvolution.EvolveAsync([_instancesDir], TestInstanceEnvironment.Default());
             Assert.Equal(1, retry.Converted);
             Assert.Equal(0, retry.Failed);
             Assert.Equal(InstanceDescriptorFile.CurrentVersion, DescriptorOf(bad).FormatVersion);

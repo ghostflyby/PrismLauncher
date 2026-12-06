@@ -9,6 +9,7 @@
 // place on first sight (read → declined@unknown record → marker deleted), see
 // <see cref="DataMigration.Decide"/>.
 
+using System.Collections.Concurrent;
 using System.Text.Json.Serialization;
 using TruePath;
 using TruePath.SystemIo;
@@ -53,9 +54,18 @@ public sealed record MigrationDecisionRecord
 }
 
 /// <summary>Reads and writes the per-source decision records under the state root's
-/// migration/ directory. One TypedJsonFile per record file; writes are atomic.</summary>
+/// migration/ directory; each record file is updated atomically.</summary>
 public sealed class MigrationDecisionStore(AbsolutePath migrationDir)
 {
+    private static readonly StateFormat<MigrationDecisionRecord> Json =
+        StateFormat<MigrationDecisionRecord>.Json(StoreJsonContext.Default.MigrationDecisionRecord);
+
+    // what an undecided source carries: no record
+    private static readonly MigrationDecisionRecord Undecided = new() { Source = "", Decision = "", At = "" };
+
+    private readonly ConcurrentDictionary<string, Task<StateStore<MigrationDecisionRecord>>> _stores =
+        new(StringComparer.Ordinal);
+
     /// <summary>The directory the per-source record files live in
     /// (&lt;state-root&gt;/migration).</summary>
     public AbsolutePath MigrationDir => migrationDir;
@@ -65,28 +75,55 @@ public sealed class MigrationDecisionStore(AbsolutePath migrationDir)
         migrationDir / (SourceFileStem(source) + ".json");
 
     /// <summary>The stored decision for <paramref name="source"/>, or null when the source is
-    /// undecided (a corrupt record counts as undecided — TypedJsonFile keeps the
-    /// <c>.corrupt</c> evidence beside it).</summary>
-    public MigrationDecisionRecord? Read(string source)
+    /// undecided (a corrupt record counts as undecided — its bytes are kept as
+    /// <c>.corrupt</c> beside it).</summary>
+    public async Task<MigrationDecisionRecord?> ReadAsync(string source)
     {
         var path = RecordPath(source);
-        if (!path.ExistsFile())
-        {
-            return null;
-        }
-
-        // load-or-null: exists ⇒ parse, corrupt ⇒ undecided
-        return new TypedJsonFile<MigrationDecisionRecord>(path, StoreJsonContext.Default.MigrationDecisionRecord).LoadOrNull();
+        return path.ExistsFile() ? await Json.Read(path) : null;
     }
 
-    /// <summary>Write (or replace) the decision record for its source. The source name must
-    /// be a bare file-name stem — the record file lives inside the migration directory.</summary>
-    public void Write(MigrationDecisionRecord record)
+    /// <summary>Atomic update of one source's decision record. <paramref name="transform"/>
+    /// receives the record the file carries — null while the source is undecided — and may
+    /// run more than once when the file changes before the result lands.</summary>
+    /// <param name="source">The source the record decides for.</param>
+    /// <param name="transform">Maps the stored record to the record that replaces it.</param>
+    /// <param name="cancellationToken">Cancels the update before it runs.</param>
+    /// <returns>The record that landed, once its write is on disk.</returns>
+    /// <exception cref="IOException">The file changed and does not read as the record, or it
+    /// could not be written; nothing was written.</exception>
+    public async Task<MigrationDecisionRecord> UpdateAsync(string source,
+        Func<MigrationDecisionRecord?, MigrationDecisionRecord> transform, CancellationToken cancellationToken = default)
     {
-        var stem = SourceFileStem(record.Source);
-        new TypedJsonFile<MigrationDecisionRecord>(migrationDir / (stem + ".json"),
-            StoreJsonContext.Default.MigrationDecisionRecord).Save(record);
+        var path = RecordPath(source);
+        var store = await StoreForAsync(source, path);
+        return await store.UpdateAsync(
+            current => transform(ReferenceEquals(current, Undecided) ? null : current), cancellationToken);
     }
+
+    // a creation that failed is not kept: the next update creates the store again
+    private Task<StateStore<MigrationDecisionRecord>> StoreForAsync(string source, AbsolutePath path)
+    {
+        while (true)
+        {
+            var created = _stores.GetOrAdd(source, _ => NewStoreAsync(path));
+            if (created.IsFaulted && _stores.TryRemove(KeyValuePair.Create(source, created)))
+            {
+                continue;
+            }
+
+            return created;
+        }
+    }
+
+    private static Task<StateStore<MigrationDecisionRecord>> NewStoreAsync(AbsolutePath path) =>
+        StateStore<MigrationDecisionRecord>.CreateAsync(
+            new StateStoreOptions<MigrationDecisionRecord> { Path = path, Default = () => Undecided, Format = Json });
+
+    /// <summary>Writes (or replaces) the decision record for its source. The source name must
+    /// be a bare file-name stem — the record file lives inside the migration directory.</summary>
+    public Task<MigrationDecisionRecord> WriteAsync(MigrationDecisionRecord record) =>
+        UpdateAsync(record.Source, _ => record);
 
     /// <summary>Guard the record file name: sources are fixed vocabulary ids (prism,
     /// polymc, multimc, flint-legacy, …) — anything path-like is refused rather than

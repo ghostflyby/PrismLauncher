@@ -33,7 +33,7 @@ public interface IMigrationSourceProfile
 
     /// <summary>Enumerate the importable sources of this profile against the given layout.
     /// Empty = nothing to migrate.</summary>
-    IReadOnlyList<MigrationSourceCandidate> Detect(FlintPaths paths, MigrationDecisionStore? decisions);
+    Task<IReadOnlyList<MigrationSourceCandidate>> DetectAsync(FlintPaths paths, MigrationDecisionStore? decisions);
 
     /// <summary>The planned import for one source (the dry-run shape the API exposes), or
     /// null when this profile cannot plan against the source yet.</summary>
@@ -58,15 +58,16 @@ public sealed class PrismFamilyMigrationProfile : IMigrationSourceProfile
 
     public string Name => ProfileName;
 
-    public IReadOnlyList<MigrationSourceCandidate> Detect(FlintPaths paths, MigrationDecisionStore? decisions)
+    public async Task<IReadOnlyList<MigrationSourceCandidate>> DetectAsync(FlintPaths paths,
+        MigrationDecisionStore? decisions)
     {
         var candidates = new List<MigrationSourceCandidate>();
         // the existing-data probe runs against the config root's flint.json —
         // the pre-reform <data>/flint.cfg position is dead, and without the config-root
         // path the C++ "already has data → skip migration" protection would never fire
-        var detected = _parentsOverride is null
-            ? PrismSourceDetector.Detect(paths.DataRoot, decisions, paths.ConfigFile)
-            : PrismSourceDetector.Detect(paths.DataRoot, _parentsOverride, decisions, paths.ConfigFile);
+        var detected = await (_parentsOverride is null
+            ? PrismSourceDetector.DetectAsync(paths.DataRoot, decisions, paths.ConfigFile)
+            : PrismSourceDetector.DetectAsync(paths.DataRoot, _parentsOverride, decisions, paths.ConfigFile));
         foreach (var candidate in detected)
         {
             candidates.Add(new MigrationSourceCandidate
@@ -87,7 +88,7 @@ public sealed class PrismFamilyMigrationProfile : IMigrationSourceProfile
 /// <summary>The flint-legacy profile: the pre-reform flat Flint layout (config/ledger/content
 /// anchors at the root layer) remounted onto the five-root layout. Detected against the data
 /// root (where the old flat layout actually lives); run on request
-/// (<see cref="FlintMigration.RunAll"/>) — eager, no lazy dual-read: the migration completes
+/// (<see cref="FlintMigration.RunAllAsync"/>) — eager, no lazy dual-read: the migration completes
 /// in a single pass.
 ///
 /// NOTE on the anchor set: only items that MOVED off the data root count as legacy anchors
@@ -135,7 +136,8 @@ public sealed class FlintLegacyMigrationProfile : IMigrationSourceProfile
         new("java", p => p.JavaRoot, IsDirectory: true),
     ];
 
-    public IReadOnlyList<MigrationSourceCandidate> Detect(FlintPaths paths, MigrationDecisionStore? decisions)
+    public async Task<IReadOnlyList<MigrationSourceCandidate>> DetectAsync(FlintPaths paths,
+        MigrationDecisionStore? decisions)
     {
         var sourceRoot = LegacySourceRoot(paths);
         if (sourceRoot is not { } root)
@@ -143,7 +145,7 @@ public sealed class FlintLegacyMigrationProfile : IMigrationSourceProfile
             return [];
         }
 
-        var decided = decisions?.Read(ProfileName) is not null;
+        var decided = decisions is not null && await decisions.ReadAsync(ProfileName) is not null;
         return
         [
             new MigrationSourceCandidate
@@ -230,13 +232,13 @@ public sealed class FlintLegacyMigrationProfile : IMigrationSourceProfile
 }
 
 /// <summary>The flint-legacy eager remount pass (the record-gated half of the manual flint
-/// migration — <see cref="FlintMigration.RunAll"/> — that remounts the pre-reform flat
+/// migration — <see cref="FlintMigration.RunAllAsync"/> — that remounts the pre-reform flat
 /// layout onto the five roots ONCE: no decision record means run it, then seal with the
 /// decision record so a decided layout is never re-proposed. The pass doubles as the
 /// one-time cleanup (a Prism bare <c>metacache</c> ledger in the target directory is
 /// dead weight — the whitelist never carried it, existing stock is deleted). A failed
 /// transfer writes no record: the next run resumes the idempotent merge. Two entries:
-/// <see cref="ExecuteIfNeeded"/> is the record-gated half; <see cref="Execute(FlintPaths, AbsolutePath)"/> is the
+/// <see cref="ExecuteIfNeededAsync"/> is the record-gated half; <see cref="Execute(FlintPaths, AbsolutePath)"/> is the
 /// record-less transfer the prism import-finished hook runs (the record gates the GATED
 /// entry, never the remount itself).</summary>
 public static class FlintLegacyMigration
@@ -262,10 +264,10 @@ public static class FlintLegacyMigration
     /// OR per-file transfer failure — writes NO record either: the next run resumes the
     /// idempotent merge (destination exists → skip), which is the honest outcome of a
     /// half-done remount.</summary>
-    public static Result ExecuteIfNeeded(FlintPaths paths, MigrationDecisionStore? decisions)
+    public static async Task<Result> ExecuteIfNeededAsync(FlintPaths paths, MigrationDecisionStore? decisions)
     {
         var profile = new FlintLegacyMigrationProfile();
-        var candidates = profile.Detect(paths, decisions);
+        var candidates = await profile.DetectAsync(paths, decisions);
         if (candidates.Count == 0 || candidates[0].DecisionRecorded)
         {
             return Result.Skipped;
@@ -310,7 +312,7 @@ public static class FlintLegacyMigration
             }
         }
 
-        if (ran && error is null)
+        if (ran && error is null && decisions is not null)
         {
             // a COMPLETE remount seals the gated entry: the decided layout is never
             // re-proposed. Fault-tolerant like PrismImportTask.RecordImportDecision: the
@@ -318,7 +320,7 @@ public static class FlintLegacyMigration
             // no-op probe on the next run (the remount itself already tolerated IO failures).
             try
             {
-                decisions?.Write(new MigrationDecisionRecord
+                await decisions.WriteAsync(new MigrationDecisionRecord
                 {
                     Source = FlintLegacyMigrationProfile.ProfileName,
                     Decision = MigrationDecisionRecord.Imported,
@@ -602,12 +604,13 @@ public sealed class MigrationEngine(IEnumerable<IMigrationSourceProfile> profile
 
     /// <summary>All sources any profile detects (per-profile detection, shared decision
     /// store).</summary>
-    public IReadOnlyList<MigrationSourceCandidate> DetectAll(FlintPaths paths, MigrationDecisionStore? decisions)
+    public async Task<IReadOnlyList<MigrationSourceCandidate>> DetectAllAsync(FlintPaths paths,
+        MigrationDecisionStore? decisions)
     {
         var found = new List<MigrationSourceCandidate>();
         foreach (var profile in _profiles)
         {
-            found.AddRange(profile.Detect(paths, decisions));
+            found.AddRange(await profile.DetectAsync(paths, decisions));
         }
 
         return found;

@@ -33,7 +33,7 @@ public sealed class PrismImportCompletion(
     InstanceMutationLock instanceLock,
     ILogger<PrismImportCompletion> logger)
 {
-    public void Run()
+    public async Task RunAsync()
     {
         try
         {
@@ -59,7 +59,7 @@ public sealed class PrismImportCompletion(
             // raw layer's absence, which a still-resolved flint.json cannot speak — a
             // failed evolution short-circuits the projection (and its seal), the chain
             // file stays on disk, and the next start (or manual run) retries the pass
-            ReportRefused(FlintLayeringEvolution.Run(config, migrationDecisions));
+            ReportRefused(await FlintLayeringEvolution.RunAsync(config, migrationDecisions));
             evolved = true;
         }
         catch
@@ -76,9 +76,9 @@ public sealed class PrismImportCompletion(
                 // files (merge semantics — a value that is already set wins over the INI).
                 // A run seals the candidate view's one-shot record: the chain file stays
                 // on disk and would otherwise be re-proposed forever.
-                if (FlintConfigImporter.Import(paths, config, secrets, state) is { ImportedIni: not null } import)
+                if (await FlintConfigImporter.ImportAsync(paths, config, secrets, state) is { ImportedIni: not null } import)
                 {
-                    FlintMigration.SealConfigDecision(migrationDecisions);
+                    await FlintMigration.SealConfigDecisionAsync(migrationDecisions);
                     ReportRefused(import.Rejected);
                 }
             }
@@ -92,7 +92,7 @@ public sealed class PrismImportCompletion(
         {
             // the imported instance directories carry only instance.cfg: materialize
             // instance.json (and the time trio's home) so discovery lists them
-            ReportRefused(LegacyInstanceConversion.Convert(instances.InstanceDirs, instances.Environment).Rejected);
+            ReportRefused((await LegacyInstanceConversion.ConvertAsync(instances.InstanceDirs, instances.Environment)).Rejected);
         }
         catch
         {
@@ -113,10 +113,13 @@ public sealed class PrismImportCompletion(
 
         try
         {
-            instanceLock.Wait();
+            await instanceLock.WaitAsync();
             try
             {
-                instances.LoadList();
+                // a Prism import may have landed instgroups.json: the group definitions
+                // load again, and the list shows them
+                await instances.LoadListAsync();
+                await instances.EnsureGroupsLoadedAsync();
             }
             finally
             {

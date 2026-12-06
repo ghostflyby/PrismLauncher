@@ -48,7 +48,6 @@ public abstract class SettingsObject
 
         var setting = new Setting(synonyms, defVal) { Storage = this };
         _settings[setting.Id] = setting;
-        OnSettingRegistered(setting);
         return setting;
     }
 
@@ -61,58 +60,88 @@ public abstract class SettingsObject
 
     public object? Get(string id) => GetSetting(id)?.Get();
 
-    public bool Set(string id, object? value)
+    /// <summary>Stores <paramref name="value"/> under <paramref name="id"/>; completes when
+    /// the write is on disk.</summary>
+    /// <returns>Whether the id is registered.</returns>
+    public async Task<bool> SetAsync(string id, object? value, CancellationToken cancellationToken = default)
     {
-        var setting = GetSetting(id);
-        if (setting is null)
+        if (GetSetting(id) is not { } setting)
         {
             return false;
         }
 
-        setting.Set(value);
+        await setting.SetAsync(value, cancellationToken);
         return true;
     }
 
-    /// <summary>Apply the writes as one batch, raising <see cref="SettingChanged"/> once per
-    /// setting whose value changed. The default writes setting by setting; a storage that
-    /// persists on every write overrides this to commit the whole batch in one write, so a
-    /// rule that refuses one value lands none of them.</summary>
-    public virtual void SetMany(IEnumerable<(Setting Setting, object? Value)> writes)
+    /// <summary>Applies the writes in order, raising <see cref="SettingChanged"/> once per
+    /// setting whose value changed. A refused value stops the batch there; the settings
+    /// before it stay written.</summary>
+    public virtual async Task SetManyAsync(
+        IEnumerable<(Setting Setting, object? Value)> writes, CancellationToken cancellationToken = default)
     {
         foreach (var (setting, value) in writes)
         {
-            setting.Set(value);
+            await setting.SetAsync(value, cancellationToken);
         }
     }
 
-    public void Reset(string id) => GetSetting(id)?.Reset();
+    /// <summary>Stores the registered default under <paramref name="id"/>; completes when the
+    /// write is on disk.</summary>
+    public Task ResetAsync(string id, CancellationToken cancellationToken = default) =>
+        GetSetting(id)?.ResetAsync(cancellationToken) ?? Task.CompletedTask;
+
+    /// <summary>Maps the setting's stored value through <paramref name="transform"/> and stores
+    /// the result; completes when the write is on disk. A storage whose update can run the
+    /// mapping over its own state overrides this (the playtime file does), so an edit made
+    /// outside the process between the read and the write is not overwritten.</summary>
+    /// <returns>Whether the id is registered.</returns>
+    public virtual async Task<bool> UpdateValueAsync(string id, Func<object?, object?> transform,
+        CancellationToken cancellationToken = default)
+    {
+        if (GetSetting(id) is not { } setting)
+        {
+            return false;
+        }
+
+        await setting.SetAsync(transform(setting.Get()), cancellationToken);
+        return true;
+    }
 
     public bool Contains(string id) => _settings.ContainsKey(id);
 
-    public virtual bool Reload()
+    public virtual async Task<bool> ReloadAsync(CancellationToken cancellationToken = default)
     {
         foreach (var setting in _settings.Values)
         {
-            setting.Set(setting.Get());
+            await setting.SetAsync(setting.Get(), cancellationToken);
         }
 
         return true;
     }
 
-    private void OnSettingRegistered(Setting setting)
+    internal async Task WriteAsync(Setting setting, object? value, CancellationToken cancellationToken)
     {
-        // mirror SettingsObject::connectSignals
-        setting.SettingChangedInternal += ChangeSetting;
-        setting.SettingChangedInternal += (s, v) => SettingChanged?.Invoke(s, v);
-        setting.SettingResetInternal += ResetSetting;
-        setting.SettingResetInternal += s => SettingReset?.Invoke(s);
+        await ChangeSettingAsync(setting, value, cancellationToken);
+        EmitSettingChanged(setting, value);
     }
 
-    // Plumbing replacing Qt signals between Setting and this object.
+    internal async Task ResetValueAsync(Setting setting, CancellationToken cancellationToken)
+    {
+        await ResetSettingAsync(setting, cancellationToken);
+        SettingReset?.Invoke(setting);
+    }
+
+    /// <summary>Raises <see cref="SettingChanged"/> for a setting whose value landed.</summary>
     internal void EmitSettingChanged(Setting setting, object? value) => SettingChanged?.Invoke(setting, value);
 
-    protected abstract void ChangeSetting(Setting setting, object? value);
-    protected abstract void ResetSetting(Setting setting);
+    /// <summary>Persists the new value of a setting that changed; completes when the write is
+    /// on disk.</summary>
+    protected abstract Task ChangeSettingAsync(Setting setting, object? value, CancellationToken cancellationToken);
+
+    /// <summary>Persists the registered default of a setting; completes when the write is on
+    /// disk.</summary>
+    protected abstract Task ResetSettingAsync(Setting setting, CancellationToken cancellationToken);
 
     internal abstract object? RetrieveValue(Setting setting);
 

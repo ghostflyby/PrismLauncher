@@ -144,7 +144,7 @@ public static class InstanceEndpoints
                     return ApiJson.Error("creation_failed", TaskWork.ReasonOf(e), 500);
                 }
 
-                instances.LoadList();
+                await instances.LoadListAsync();
                 var inst = instances.ResolveInstance(expectedId);
                 return inst is null
                     ? ApiJson.Error("creation_failed", "instance was committed but not discovered", 500)
@@ -187,12 +187,12 @@ public static class InstanceEndpoints
                             handle.SetProgress);
                         return handle.RunAsync(wrapped);
                     },
-                    onFinished: () => _ = Task.Run(() =>
+                    onFinished: () => _ = Task.Run(async () =>
                     {
-                        instanceLock.Wait();
+                        await instanceLock.WaitAsync();
                         try
                         {
-                            instances.LoadList();
+                            await instances.LoadListAsync();
                         }
                         finally
                         {
@@ -254,12 +254,12 @@ public static class InstanceEndpoints
                 var entry = registry.Start("copy",
                     handle => handle.RunAsync(token => wrapped(token)),
                     instanceId: @ref,
-                    onFinished: () => _ = Task.Run(() =>
+                    onFinished: () => _ = Task.Run(async () =>
                     {
-                        instanceLock.Wait();
+                        await instanceLock.WaitAsync();
                         try
                         {
-                            instances.LoadList();
+                            await instances.LoadListAsync();
                         }
                         finally
                         {
@@ -286,7 +286,7 @@ public static class InstanceEndpoints
                     return ApiJson.NotFound("instance_not_found", $"no instance '{@ref}'");
                 }
 
-                instances.DeleteInstance(inst.Id());
+                await instances.DeleteInstanceAsync(inst.Id());
                 return Results.NoContent();
             }
             finally
@@ -313,22 +313,22 @@ public static class InstanceEndpoints
 
                 if (request.Name is { } name && name.Length != 0 && name != inst.Name())
                 {
-                    inst.SetName(name);
+                    await inst.SetNameAsync(name);
                 }
 
                 if (request.IconKey is { } icon)
                 {
-                    inst.SetIconKey(icon);
+                    await inst.SetIconKeyAsync(icon);
                 }
 
                 if (request.Notes is { } notes)
                 {
-                    inst.SetNotes(notes);
+                    await inst.SetNotesAsync(notes);
                 }
 
                 if (request.Group is { } group)
                 {
-                    instances.SetInstanceGroup(inst.Id(), group);
+                    await instances.SetInstanceGroupAsync(inst.Id(), group);
                 }
 
                 instances.SaveNow();
@@ -434,12 +434,11 @@ public static class InstanceEndpoints
                     writes.Add((setting, converted));
                 }
 
-                // phase 2 — the whole batch commits as one store write: a rule-breaking
-                // value refuses all of it, nothing persists, and the envelope carries the
-                // store's member failures
+                // phase 2 — the batch lands file by file, each file as one update; a
+                // refused file stops the batch there and the envelope carries its failures
                 try
                 {
-                    settings.SetMany(writes);
+                    await settings.SetManyAsync(writes);
                 }
                 catch (ValidationFailedException e)
                 {

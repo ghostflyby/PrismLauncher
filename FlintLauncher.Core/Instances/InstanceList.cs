@@ -84,6 +84,7 @@ using FlintLauncher.Core.Migration;
 using FlintLauncher.Core.Net;
 using FlintLauncher.Core.Settings;
 using FlintLauncher.Core.State;
+using FlintLauncher.Core.Validation;
 using Microsoft.Extensions.Logging;
 using TruePath;
 using TruePath.SystemIo;
@@ -120,7 +121,6 @@ public class InstanceList : INotifyCollectionChanged, INotifyPropertyChanged, IR
     private readonly InstanceGroupModel _groups;
 
     private bool _groupsLoaded;
-    private bool _instancesProbed;
 
     // the restored watcher tenancy (see the header note): null = demand-driven LoadList
     private DirectorySpace? _watchSpace;
@@ -130,7 +130,8 @@ public class InstanceList : INotifyCollectionChanged, INotifyPropertyChanged, IR
     // thread while the root-move reload and direct callers run LoadList on theirs — two
     // unsynchronized passes can each miss the other's freshly added instance and add it
     // again
-    private readonly Lock _loadLock = new();
+    private readonly SemaphoreSlim _loadGate = new(1, 1);
+    private readonly DetachedPasses _watched = new();
 
     private readonly AbsolutePath? _storeRoot;
     private readonly LaunchUiHooks? _ui;
@@ -176,9 +177,7 @@ public class InstanceList : INotifyCollectionChanged, INotifyPropertyChanged, IR
             }
         }
 
-        _groups = new InstanceGroupModel(groupsFile, legacyGroupsFiles,
-            () => LauncherState,
-            canPersist: () => _instancesProbed);
+        _groups = new InstanceGroupModel(groupsFile, legacyGroupsFiles, () => LauncherState);
     }
 
     /// <summary>The typed instance-layer environment: the user-layer flint.json store, the
@@ -245,15 +244,20 @@ public class InstanceList : INotifyCollectionChanged, INotifyPropertyChanged, IR
     /// remain are kept (soft reload), new ones are added, vanished ones are dropped and
     /// their watch tenancy released. Serialized: the watcher's debounced reconcile, the
     /// root-move reload and direct callers share one pass at a time.</summary>
-    public InstListError LoadList()
+    public async Task<InstListError> LoadListAsync()
     {
-        lock (_loadLock)
+        await _loadGate.WaitAsync();
+        try
         {
-            return LoadListCore();
+            return await LoadListCoreAsync();
+        }
+        finally
+        {
+            _loadGate.Release();
         }
     }
 
-    private InstListError LoadListCore()
+    private async Task<InstListError> LoadListCoreAsync()
     {
         var existingIds = new Dictionary<string, int>(StringComparer.Ordinal);
         for (var i = 0; i < _instances.Count; i++)
@@ -276,8 +280,7 @@ public class InstanceList : INotifyCollectionChanged, INotifyPropertyChanged, IR
             }
             else
             {
-                var inst = LoadInstance(id);
-                newList.Add(inst);
+                newList.Add(await LoadInstanceAsync(id));
             }
         }
 
@@ -309,16 +312,16 @@ public class InstanceList : INotifyCollectionChanged, INotifyPropertyChanged, IR
         }
 
         RebuildInodeIndex();               // the inode index follows every (re)discovery
-        ConvertLinkedInstanceReferences(); // persisted link references are uuids
+        await ConvertLinkedInstanceReferencesAsync(); // persisted link references are uuids
         if (_groupsLoaded)
         {
             // discovery is complete — dirname members resolve now (the model was loaded
             // earlier in this session with some references unresolvable; without this the
             // conversion waits for the next process). Never forces the lazy group load.
-            _groups.ConvertUnresolvedMembers(ResolveMemberUuid);
+            await _groups.ConvertUnresolvedMembersAsync(ResolveMemberUuid);
         }
 
-        MigrateTotalPlayTime();
+        await MigrateTotalPlayTimeAsync();
         return InstListError.NoError;
     }
 
@@ -482,7 +485,7 @@ public class InstanceList : INotifyCollectionChanged, INotifyPropertyChanged, IR
     /// A changed list persists through SetLinkedInstances — on a Prism-format instance that
     /// write is the sanctioned dual-track conversion (the in-memory cfg import materializes
     /// as instance.json); a converged list costs no write.</summary>
-    private void ConvertLinkedInstanceReferences()
+    private async Task ConvertLinkedInstanceReferencesAsync()
     {
         foreach (var inst in _instances)
         {
@@ -515,7 +518,7 @@ public class InstanceList : INotifyCollectionChanged, INotifyPropertyChanged, IR
 
             if (changed || converted.Count != linked.Count)
             {
-                inst.SetLinkedInstances(converted);
+                await inst.SetLinkedInstancesAsync(converted);
             }
         }
     }
@@ -525,7 +528,8 @@ public class InstanceList : INotifyCollectionChanged, INotifyPropertyChanged, IR
     // hidden); the list only translates instance handles (dirname/uuid) and raises the
     // per-instance change notifications around the model's answers.
 
-    /// <summary>The group of the instance with the given id ("" when ungrouped).</summary>
+    /// <summary>The group of the instance with the given id ("" when ungrouped): a read of
+    /// the loaded definitions — <see cref="EnsureGroupsLoadedAsync"/> loads them.</summary>
     public string GetInstanceGroup(string id)
     {
         var inst = GetInstanceById(id);
@@ -534,13 +538,12 @@ public class InstanceList : INotifyCollectionChanged, INotifyPropertyChanged, IR
             return "";
         }
 
-        EnsureGroupsLoaded();
         // the member key is the uuid; the dirname fallback covers a staged commit's
         // transient not-yet-converted member
         return _groups.GroupOfInstance(inst.Uuid ?? "", inst.Id());
     }
 
-    public void SetInstanceGroup(string id, string name)
+    public async Task SetInstanceGroupAsync(string id, string name)
     {
         var inst = GetInstanceById(id);
         if (inst is null)
@@ -549,8 +552,8 @@ public class InstanceList : INotifyCollectionChanged, INotifyPropertyChanged, IR
             return;
         }
 
-        EnsureGroupsLoaded();
-        if (_groups.SetMemberGroup(inst.Uuid ?? "", name))
+        await EnsureGroupsLoadedAsync();
+        if (await _groups.SetMemberGroupAsync(inst.Uuid ?? "", name))
         {
             inst.NotifyChanged();
         }
@@ -558,20 +561,17 @@ public class InstanceList : INotifyCollectionChanged, INotifyPropertyChanged, IR
         // dedupe: a staged commit whose uuid was unprovable left a dirname-keyed member —
         // assigned under the uuid now, so the transient form goes (the uuid member keeps
         // the count above zero, so this cannot uncollapse the group)
-        _groups.RemoveMember(inst.Id());
+        await _groups.RemoveMemberAsync(inst.Id());
     }
 
-    /// <summary>The non-empty groups that currently have instances (sorted, like QMap keys).</summary>
-    public List<string> GetGroups()
-    {
-        EnsureGroupsLoaded();
-        return _groups.GroupNames();
-    }
+    /// <summary>The non-empty groups that currently have instances (sorted, like QMap keys):
+    /// a read of the loaded definitions.</summary>
+    public List<string> GetGroups() => _groups.GroupNames();
 
-    public void DeleteGroup(string name)
+    public async Task DeleteGroupAsync(string name)
     {
-        EnsureGroupsLoaded();
-        var affected = _groups.DeleteGroup(name);
+        await EnsureGroupsLoadedAsync();
+        var affected = await _groups.DeleteGroupAsync(name);
         foreach (var member in affected)
         {
             if (FindByUuidOrDirname(member) is { } inst)
@@ -581,10 +581,10 @@ public class InstanceList : INotifyCollectionChanged, INotifyPropertyChanged, IR
         }
     }
 
-    public void RenameGroup(string src, string dst)
+    public async Task RenameGroupAsync(string src, string dst)
     {
-        EnsureGroupsLoaded();
-        var affected = _groups.RenameGroup(src, dst);
+        await EnsureGroupsLoadedAsync();
+        var affected = await _groups.RenameGroupAsync(src, dst);
         foreach (var member in affected)
         {
             if (FindByUuidOrDirname(member) is { } inst)
@@ -594,30 +594,26 @@ public class InstanceList : INotifyCollectionChanged, INotifyPropertyChanged, IR
         }
     }
 
-    public bool IsGroupCollapsed(string group)
-    {
-        EnsureGroupsLoaded();
-        return _groups.IsCollapsed(group);
-    }
+    public bool IsGroupCollapsed(string group) => _groups.IsCollapsed(group);
 
     /// <summary>Port of the on_GroupStateChanged slot. Only the state side changes (the
     /// collapse state is launcher-state.json's — the group file no longer
     /// carries "hidden"), so there is no config write to order against.</summary>
-    public void SetGroupCollapsed(string group, bool collapsed)
+    public async Task SetGroupCollapsedAsync(string group, bool collapsed)
     {
-        EnsureGroupsLoaded();
-        _groups.SetCollapsed(group, collapsed);
+        await EnsureGroupsLoadedAsync();
+        await _groups.SetCollapsedAsync(group, collapsed);
     }
 
-    /// <summary>The group definitions load lazily on first group access (it used to hang
-    /// off the first instance load, but the uuid conversion needs the COMPLETE
-    /// discovery). Retries until a file was parsed — a missing file may still appear
-    /// (e.g. a Prism import landing instgroups.json mid-session).</summary>
-    private void EnsureGroupsLoaded()
+    /// <summary>Loads the group definitions once per process — and again whenever the file
+    /// may have appeared since (a Prism import lands instgroups.json mid-session): a load
+    /// that finds nothing is retried by the next call. Every group write loads first; the
+    /// reads only show what was loaded.</summary>
+    public async Task EnsureGroupsLoadedAsync()
     {
         if (!_groupsLoaded)
         {
-            _groupsLoaded = _groups.Load(ResolveMemberUuid);
+            _groupsLoaded = await _groups.LoadAsync(ResolveMemberUuid);
         }
     }
 
@@ -633,7 +629,7 @@ public class InstanceList : INotifyCollectionChanged, INotifyPropertyChanged, IR
 
     // ---------------------------------------------------------------- instance deletion
 
-    public void DeleteInstance(string id)
+    public async Task DeleteInstanceAsync(string id)
     {
         var inst = GetInstanceById(id);
         if (inst is null)
@@ -644,9 +640,9 @@ public class InstanceList : INotifyCollectionChanged, INotifyPropertyChanged, IR
 
         // drop the group membership under BOTH reference forms (the uuid member plus a
         // possibly not-yet-converted dirname member from a staged commit)
-        EnsureGroupsLoaded();
-        _groups.RemoveMember(inst.Uuid ?? "");
-        _groups.RemoveMember(inst.Id());
+        await EnsureGroupsLoadedAsync();
+        await _groups.RemoveMemberAsync(inst.Uuid ?? "");
+        await _groups.RemoveMemberAsync(inst.Id());
 
         // release the watcher tenancy BEFORE the delete: the folder models' watches
         // dispose now instead of retrying against a directory that stops existing
@@ -745,7 +741,7 @@ public class InstanceList : INotifyCollectionChanged, INotifyPropertyChanged, IR
     /// succeeds. The task's <c>ShouldOverride</c> merges the staging folder over an
     /// existing instance instead of moving it to a fresh id.
     /// </summary>
-    public bool CommitStagedInstance(string path, InstanceTask instanceTask, string groupName)
+    public async Task<bool> CommitStagedInstanceAsync(string path, InstanceTask instanceTask, string groupName)
     {
         string instId;
 
@@ -807,17 +803,29 @@ public class InstanceList : INotifyCollectionChanged, INotifyPropertyChanged, IR
 
         if (groupName.Length != 0)
         {
-            // the group file stores UUID references, but the committed folder is not
-            // discovered yet — probe its metadata for the uuid; when unreadable the member
-            // goes in under the raw dirname and the next group load converts it.
-            EnsureGroupsLoaded();
-            var member = ProbeInstanceUuid(destination);
-            if (member.Length == 0)
+            // the instance folder is already in place: a group-file failure must not report
+            // the commit as failed (a client retry would create a duplicate) — it is logged
+            // and the instance stays ungrouped
+            try
             {
-                member = instId;
-            }
+                // the group file stores UUID references, but the committed folder is not
+                // discovered yet — probe its metadata for the uuid; when unreadable the member
+                // goes in under the raw dirname and the next group load converts it.
+                await EnsureGroupsLoadedAsync();
+                var member = ProbeInstanceUuid(destination);
+                if (member.Length == 0)
+                {
+                    member = instId;
+                }
 
-            _groups.SetMemberGroup(member, groupName);
+                await _groups.SetMemberGroupAsync(member, groupName);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ValidationFailedException)
+            {
+                Environment.LoggerFactory.CreateLogger<InstanceList>().LogWarning(e,
+                    "the staged instance '{Id}' landed but was not added to group '{Group}'",
+                    instId, groupName);
+            }
         }
 
         RaiseReset();
@@ -847,13 +855,16 @@ public class InstanceList : INotifyCollectionChanged, INotifyPropertyChanged, IR
         }
     }
 
+    private void OnInstanceRootMoved(AbsolutePath oldRoot, AbsolutePath newRoot) =>
+        Detach(() => ReloadFromMovedRootAsync(oldRoot, newRoot));
+
     /// <summary>The configured root set follows the watched root's rename — and the
     /// instances reload from scratch: the kept objects hold path-derived state
     /// (InstanceRoot and the settings stack's own root) that cannot be re-pointed in
     /// place, so a stale keep would keep reading the dead location. The reload is
     /// identity-stable: references hold via uuid, and the directory identities (and the
     /// inode index over them) survive the move untouched.</summary>
-    private void OnInstanceRootMoved(AbsolutePath oldRoot, AbsolutePath newRoot)
+    private async Task ReloadFromMovedRootAsync(AbsolutePath oldRoot, AbsolutePath newRoot)
     {
         var index = _instDirs.IndexOf(oldRoot);
         if (index < 0)
@@ -864,7 +875,8 @@ public class InstanceList : INotifyCollectionChanged, INotifyPropertyChanged, IR
         // the re-point, the tenancy release, the clear and the reload are one serialized
         // step: a discovery pass observing the half-transition (old root dead, list
         // cleared) would drop the instances a concurrent pass is re-adding at the new root
-        lock (_loadLock)
+        await _loadGate.WaitAsync();
+        try
         {
             _instDirs[index] = newRoot;
             foreach (var inst in _instances)
@@ -873,14 +885,20 @@ public class InstanceList : INotifyCollectionChanged, INotifyPropertyChanged, IR
             }
 
             _instances.Clear();
-            LoadList();
+            await LoadListCoreAsync();
+        }
+        finally
+        {
+            _loadGate.Release();
         }
     }
 
     /// <summary>The watcher-side reconcile: LoadList is idempotent, so the coalesced
     /// trailing re-run after the list's own mutations (staging commit, delete) is harmless;
     /// skip-if-busy collapses overlapping fires instead of re-entering a running pass.</summary>
-    private void ReconcileFromWatcher()
+    private void ReconcileFromWatcher() => Detach(ReconcileAsync);
+
+    private async Task ReconcileAsync()
     {
         if (Interlocked.Exchange(ref _reconcileRunning, 1) != 0)
         {
@@ -889,7 +907,7 @@ public class InstanceList : INotifyCollectionChanged, INotifyPropertyChanged, IR
 
         try
         {
-            LoadList();
+            await LoadListAsync();
         }
         finally
         {
@@ -897,8 +915,16 @@ public class InstanceList : INotifyCollectionChanged, INotifyPropertyChanged, IR
         }
     }
 
+    /// <summary>Completes once every reload the watcher started has run.</summary>
+    public Task WatcherReloadsAsync => _watched.IdleAsync();
+
+    // the watcher's callbacks cannot await: the pass runs detached, and a failure is logged
+    private void Detach(Func<Task> pass) =>
+        _watched.Run(pass, e => Environment.LoggerFactory.CreateLogger<InstanceList>()
+            .LogError(e, "the instance list could not be reloaded"));
+
     /// <summary>Port of the on_InstFolderChanged slot as an explicit method.</summary>
-    public void SetInstanceDirs(IEnumerable<AbsolutePath> dirs)
+    public async Task SetInstanceDirsAsync(IEnumerable<AbsolutePath> dirs)
     {
         var newDirs = new List<AbsolutePath>();
         foreach (var dir in dirs)
@@ -924,15 +950,11 @@ public class InstanceList : INotifyCollectionChanged, INotifyPropertyChanged, IR
             return;
         }
 
-        if (_groupsLoaded)
-        {
-            _groups.Save();
-        }
-
         var oldDirs = _instDirs.ToArray();
         // the root-set swap, the tenancy release, the clear and the reload are one
         // serialized step (same shape as the root-move reload)
-        lock (_loadLock)
+        await _loadGate.WaitAsync();
+        try
         {
             _instDirs.Clear();
             _instDirs.AddRange(newDirs);
@@ -947,8 +969,11 @@ public class InstanceList : INotifyCollectionChanged, INotifyPropertyChanged, IR
 
             _instances.Clear();
             // (upstream emits instancesChanged; the connected providerUpdated reloads right away)
-            // — the trailing LoadList owns the Reset now
-            LoadList();
+            await LoadListCoreAsync();
+        }
+        finally
+        {
+            _loadGate.Release();
         }
     }
 
@@ -1015,7 +1040,6 @@ public class InstanceList : INotifyCollectionChanged, INotifyPropertyChanged, IR
             }
         }
 
-        _instancesProbed = true;
         return outList;
     }
 
@@ -1024,7 +1048,7 @@ public class InstanceList : INotifyCollectionChanged, INotifyPropertyChanged, IR
         return _instanceRootDirMap.GetValueOrDefault(id, PrimaryDir());
     }
 
-    private BaseInstance LoadInstance(string id)
+    private async Task<BaseInstance> LoadInstanceAsync(string id)
     {
         var environment = Environment;
 
@@ -1048,7 +1072,7 @@ public class InstanceList : INotifyCollectionChanged, INotifyPropertyChanged, IR
         // the typed layer stack over the instance's settings/descriptor/playtime files
         // (discovery only lists converted directories — the legacy conversion pass
         // materialized instance.json)
-        var instanceSettings = new InstanceJsonSettingsObject(instanceRoot, environment);
+        var instanceSettings = await InstanceJsonSettingsObject.CreateAsync(instanceRoot, environment);
         // register the discriminator before dispatch (BaseInstance would only register it
         // inside the ctor, which the dispatch below decides)
         instanceSettings.RegisterSetting("InstanceType", "OneSix");
@@ -1078,6 +1102,7 @@ public class InstanceList : INotifyCollectionChanged, INotifyPropertyChanged, IR
         // resolves to the uuid at write time; an unresolvable input appends verbatim and
         // converts at the next LoadList round (same deferral as the group members).
         inst.UuidResolver = ResolveMemberUuid;
+        await inst.InitializeAsync();
         return inst;
     }
 
@@ -1127,7 +1152,7 @@ public class InstanceList : INotifyCollectionChanged, INotifyPropertyChanged, IR
 
     // ------------------------------------------------------------------ playtime migration
 
-    private void MigrateTotalPlayTime()
+    private async Task MigrateTotalPlayTimeAsync()
     {
         if (LauncherState is null)
         {
@@ -1150,7 +1175,7 @@ public class InstanceList : INotifyCollectionChanged, INotifyPropertyChanged, IR
 
         // the add happens inside the update so a concurrent writer cannot lose the totals
         // (the former TotalPlayTime/TotalPlayTimeMigrated settings keys)
-        LauncherState.Update(state => state with
+        await LauncherState.UpdateAsync(state => state with
         {
             Playtime = new PlaytimeState
             {
@@ -1215,7 +1240,7 @@ public class InstanceList : INotifyCollectionChanged, INotifyPropertyChanged, IR
                 var backoff = MinBackoff;
                 while (true)
                 {
-                    if (parent.CommitStagedInstance(stagingPath.Value, child, child.Group ?? ""))
+                    if (await parent.CommitStagedInstanceAsync(stagingPath.Value, child, child.Group ?? ""))
                     {
                         committed = true;
                         return;

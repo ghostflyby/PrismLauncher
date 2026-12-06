@@ -229,9 +229,10 @@ public sealed class FtbPackInstallTask(
         EmitStatus("Creating the instance...");
         // the staged instance is Flint format from birth (typed settings adapter)
         var instance = new MinecraftInstance(
-            new InstanceJsonSettingsObject(StagingPath, Environment ?? throw new InvalidOperationException(
+            await InstanceJsonSettingsObject.CreateAsync(StagingPath, Environment ?? throw new InvalidOperationException(
                 "InstanceTask requires SetParentEnvironment before execution.")),
             StagingPath);
+        await instance.InitializeAsync();
         var components = instance.GetPackProfile();
         components.BuildingFromScratch();
 
@@ -279,9 +280,9 @@ public sealed class FtbPackInstallTask(
 
         components.SaveNow();
 
-        instance.SetName(Name());
-        instance.SetIconKey(Icon ?? "");
-        instance.SetManagedPack("ftb", pack.Id.ToString(), pack.Name,
+        await instance.SetNameAsync(Name());
+        await instance.SetIconKeyAsync(Icon ?? "");
+        await instance.SetManagedPackAsync("ftb", pack.Id.ToString(), pack.Name,
             Manifest.Id.ToString(), Manifest.Name);
 
         instance.SaveNow();

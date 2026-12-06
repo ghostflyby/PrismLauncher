@@ -1,11 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // SPDX-FileCopyrightText: 2026 FlintLauncher Contributors
-//
-// The ASP.NET Core Minimal API host factory: BuildWebApplication(args) resolves the five
-// roots (three-layer flags: precise > home > platform default), fail-fast-probes them
-// BEFORE any core service is built, wires the core singletons and maps the /api/v1
-// endpoints. Program.cs is a one-line wrapper around this factory so integration tests can
-// host the exact same app in-process.
 
 using System.Diagnostics;
 using System.Text.Json;
@@ -44,7 +38,10 @@ namespace FlintLauncher.Web;
 
 public static class WebHostBuilder
 {
-    public static WebApplication BuildWebApplication(string[] args,
+    /// <summary>Assembles the host and runs the start-time statements; completes once every
+    /// store has read its files and the instance list is loaded — the returned application
+    /// serves what is on disk.</summary>
+    public static async Task<WebApplication> BuildWebApplicationAsync(string[] args,
         ModrinthClient? modrinth = null,
         FlameClient? flame = null,
         TechnicClient? technic = null,
@@ -93,7 +90,7 @@ public static class WebHostBuilder
         }
         else
         {
-            Console.Error.WriteLine(
+            await Console.Error.WriteLineAsync(
                 $"Flint: the logs directory '{paths.LogsDir.Value}' is unusable — console-only logging");
         }
 
@@ -132,7 +129,7 @@ public static class WebHostBuilder
         // migration endpoints — the host boots on whatever layout it finds.
         InstanceMutationLock instanceLock;
         DirectorySpace watchSpace;
-        ISecretStore secrets;
+        FileSecretStore secrets;
         LauncherStateStore state;
         MigrationDecisionStore migrationDecisions;
         HttpMetaCache metaCache;
@@ -176,11 +173,11 @@ public static class WebHostBuilder
 
             // secrets: <data>/secrets.json (0600) — the secret trio (ProxyPass,
             // ModrinthToken, FlameKeyOverride) reads and writes here
-            secrets = new FileSecretStore(paths.SecretsFile);
+            secrets = await FileSecretStore.CreateAsync(paths.SecretsFile);
 
             // state load: launcher-state.json (the migration projection writes state keys
             // into it when the user triggers it)
-            state = new LauncherStateStore(paths.LauncherStateFile);
+            state = await LauncherStateStore.CreateAsync(paths.LauncherStateFile);
 
             // per-source migration decision records: <state>/migration/<source>.json
             migrationDecisions = new MigrationDecisionStore(paths.MigrationDir);
@@ -207,7 +204,7 @@ public static class WebHostBuilder
             }
             else
             {
-                Console.Error.WriteLine(
+                await Console.Error.WriteLineAsync(
                     "Flint: runtime assembly failed — the process cannot start: " + e.Message);
             }
 
@@ -223,10 +220,15 @@ public static class WebHostBuilder
         builder.Services.AddSingleton(http);
         // the container-service-backed roots (docs/VALIDATION.md section 4.4): factories
         // that resolve FlintValidation and the loggers from sp — those exist only through
-        // the container's options pipeline, so the singletons cannot be built before Build()
-        builder.Services.AddSingleton(sp => new FlintConfigStore(paths.ConfigFile, paths.DataLocalConfigFile,
-            sp.GetRequiredService<FlintValidation>(),
-            sp.GetRequiredService<ILoggerFactory>().CreateLogger<FlintConfigStore>()));
+        // the container's options pipeline, so the singletons cannot be built before Build().
+        // The config store's files are read asynchronously, so the holder carries the store
+        // the registrations below hand out; it is filled once the host is built and the
+        // assembly statements read the files
+        var configStore = new ConfigStoreHolder();
+        builder.Services.AddSingleton(configStore);
+        builder.Services.AddSingleton<FlintConfigStore>(sp =>
+            sp.GetRequiredService<ConfigStoreHolder>().Store ??
+            throw new InvalidOperationException("the config store is read before the host is built"));
         // the Options faces over the same store: the closed registrations win over the
         // host's open-generic ones, so IOptions/IOptionsSnapshot/IOptionsMonitor of the user
         // layer all hand the store's record (no binder, no Activator) and follow its changes
@@ -234,8 +236,13 @@ public static class WebHostBuilder
         builder.Services.AddSingleton<IOptionsChangeTokenSource<FlintConfigFile>>(sp => sp.GetRequiredService<FlintConfigStore>());
         builder.Services.AddSingleton(sp => sp.GetRequiredService<FlintConfigStore>().Monitor);
         builder.Services.AddSingleton(sp => new ConfiguredDirs(paths, sp.GetRequiredService<FlintConfigStore>().Monitor));
+        // the Options faces over the state stores too: IOptions, IOptionsSnapshot and
+        // IOptionsMonitor of the state and secret records hand the stores' state and follow
+        // its changes
+        builder.Services.AddStateStore(state.Store);
         builder.Services.AddSingleton(state);
-        builder.Services.AddSingleton(secrets);
+        builder.Services.AddStateStore(secrets.Store);
+        builder.Services.AddSingleton<ISecretStore>(secrets);
         builder.Services.AddSingleton(migrationDecisions);
         builder.Services.AddSingleton(metaCache);
         // instance discovery over <data>/instances; the typed environment carries the user
@@ -312,9 +319,12 @@ public static class WebHostBuilder
         SkinsLibrary skins;
         try
         {
-            // resolution runs the factories in the dependency order: config → dir settings
-            // → instances (their environment rides the store's monitor) → icons/skins
-            config = app.Services.GetRequiredService<FlintConfigStore>();
+            // the dependency order: config → dir settings → instances (their environment
+            // rides the store's monitor) → icons/skins
+            config = await FlintConfigStore.CreateAsync(paths.ConfigFile, paths.DataLocalConfigFile,
+                app.Services.GetRequiredService<FlintValidation>(),
+                loggerFactory.CreateLogger<FlintConfigStore>());
+            configStore.Store = config;
 
             // the launcher's own layout evolves automatically at start
             // (docs/reform/LAYERING.md section 8), before anything reads the config
@@ -326,7 +336,7 @@ public static class WebHostBuilder
             var startupLog = loggerFactory.CreateLogger(LogCategories.Startup);
             try
             {
-                foreach (var value in FlintLayeringEvolution.Run(config, migrationDecisions))
+                foreach (var value in await FlintLayeringEvolution.RunAsync(config, migrationDecisions))
                 {
                     startupLog.LogWarning(
                         "the legacy value '{Key}={Value}' of flint.json was not carried over the raw layer, its setting keeps its previous value: {Reason}",
@@ -354,10 +364,10 @@ public static class WebHostBuilder
             // directory stays unversioned and the next start retries it
             try
             {
-                instanceLock.Wait();
+                await instanceLock.WaitAsync();
                 try
                 {
-                    var evolved = InstanceLayoutEvolution.Evolve(instances.InstanceDirs, instances.Environment);
+                    var evolved = await InstanceLayoutEvolution.EvolveAsync(instances.InstanceDirs, instances.Environment);
                     foreach (var value in evolved.Rejected)
                     {
                         startupLog.LogWarning(
@@ -383,7 +393,8 @@ public static class WebHostBuilder
             // re-download on every run
             metaCache.Load();
 
-            instances.LoadList();
+            await instances.LoadListAsync();
+            await instances.EnsureGroupsLoadedAsync();
             // external changes to the instance roots reload the list (coalesced, serialized
             // through the instance lock) instead of waiting for a caller
             instances.AttachWatcher(watchSpace);
@@ -424,7 +435,7 @@ public static class WebHostBuilder
             }
             else
             {
-                Console.Error.WriteLine(
+                await Console.Error.WriteLineAsync(
                     "Flint: runtime assembly failed — the process cannot start: " + e.Message);
             }
 
@@ -666,5 +677,12 @@ public static class WebHostBuilder
             _ => raw.Trim(),
         };
         return Enum.TryParse<LogLevel>(raw, ignoreCase: true, out var level) ? level : LogLevel.Information;
+    }
+
+    /// <summary>Carries the config store from the assembly statements to the registrations,
+    /// which resolve it only after the host is built.</summary>
+    private sealed class ConfigStoreHolder
+    {
+        public FlintConfigStore? Store { get; set; }
     }
 }

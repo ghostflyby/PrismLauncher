@@ -209,7 +209,7 @@ public class LaunchScriptTests
     {
         using var fixture = new LaunchFixture();
         var instance = await fixture.CreateInstance();
-        instance.SetName("My Instance");
+        await instance.SetNameAsync("My Instance");
         var task = fixture.CreateTask(instance);
 
         var args = task.SubstituteVariables("-cp ${INST_DIR} $INST_NAME %INST_NAME%");

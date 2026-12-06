@@ -168,10 +168,11 @@ public sealed class ModrinthCreationTask : InstanceTask
 
         // the staged instance is Flint format from birth (typed settings adapter)
         var newInstance = new MinecraftInstance(
-            new InstanceJsonSettingsObject(StagingPath, Environment ??
+            await InstanceJsonSettingsObject.CreateAsync(StagingPath, Environment ??
                                                         throw new InvalidOperationException(
                                                             "InstanceTask requires SetParentEnvironment before execution.")),
             StagingPath);
+        await newInstance.InitializeAsync();
 
         var components = newInstance.GetPackProfile();
         components.BuildingFromScratch();
@@ -204,16 +205,16 @@ public sealed class ModrinthCreationTask : InstanceTask
 
         if (Icon != "default")
         {
-            newInstance.SetIconKey(Icon ?? "");
+            await newInstance.SetIconKeyAsync(Icon ?? "");
         }
         else if (_managedId.Length != 0)
         {
-            newInstance.SetIconKey("modrinth");
+            await newInstance.SetIconKeyAsync("modrinth");
         }
 
-        SetManagedPack(newInstance);
+        await SetManagedPackAsync(newInstance);
 
-        newInstance.SetName(Name());
+        await newInstance.SetNameAsync(Name());
         newInstance.SaveNow();
 
         // ---------------------------------------------------------- download mods
@@ -501,16 +502,16 @@ public sealed class ModrinthCreationTask : InstanceTask
         return false;
     }
 
-    private void SetManagedPack(MinecraftInstance instance)
+    private async Task SetManagedPackAsync(MinecraftInstance instance)
     {
         // Don't add managed info to packs without an ID (most likely imported from ZIP)
         if (_managedId.Length != 0)
         {
-            instance.SetManagedPack("modrinth", _managedId, _managedName ?? "", _managedVersionId ?? "", Version());
+            await instance.SetManagedPackAsync("modrinth", _managedId, _managedName ?? "", _managedVersionId ?? "", Version());
         }
         else
         {
-            instance.SetManagedPack("modrinth", "", Name(), "", "");
+            await instance.SetManagedPackAsync("modrinth", "", Name(), "", "");
         }
     }
 

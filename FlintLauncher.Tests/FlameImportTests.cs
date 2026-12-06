@@ -144,7 +144,7 @@ public class FlameImportTests : IDisposable
         Directory.CreateDirectory(staging);
         var zipPath = TempPath("pack-fabric.zip");
         Assert.True(pack.WriteZip(zipPath));
-        ZipFile.ExtractToDirectory(zipPath, staging, overwriteFiles: true);
+        await ZipFile.ExtractToDirectoryAsync(zipPath, staging, overwriteFiles: true);
 
         var task = new FlameCreationTask(new AbsolutePath(staging), trustedSource: true, _global, _modrinth, _http, flame: _flameApi);
         task.SetName("Fabric Flame");
@@ -187,8 +187,8 @@ public class FlameImportTests : IDisposable
         // the user layer's minimum sits above the pack's recommendation: the override would
         // be a reversed pair, which the instance store refuses — the creation goes through
         // and the instance inherits the global pair
-        _global.StubSet("MaxMemAlloc", 8192);
-        _global.StubSet("MinMemAlloc", 8192);
+        await _global.StubSetAsync("MaxMemAlloc", 8192);
+        await _global.StubSetAsync("MinMemAlloc", 8192);
         var pack = FlamePackBuilder.Create(recommendedRam: 4096);
 
         await AssertInheritsTheGlobalPairAsync(await CreateThroughTheTask(pack, "staging-ram-min"));
@@ -201,7 +201,7 @@ public class FlameImportTests : IDisposable
         Directory.CreateDirectory(staging);
         var zipPath = TempPath(name + ".zip");
         Assert.True(pack.WriteZip(zipPath));
-        ZipFile.ExtractToDirectory(zipPath, staging, overwriteFiles: true);
+        await ZipFile.ExtractToDirectoryAsync(zipPath, staging, overwriteFiles: true);
 
         var task = new FlameCreationTask(new AbsolutePath(staging), trustedSource: true, _global, _modrinth, _http,
             flame: _flameApi);
@@ -240,7 +240,7 @@ public class FlameImportTests : IDisposable
         Directory.CreateDirectory(staging);
         var zipPath = TempPath("pack-blocked.zip");
         Assert.True(pack.WriteZip(zipPath));
-        ZipFile.ExtractToDirectory(zipPath, staging, overwriteFiles: true);
+        await ZipFile.ExtractToDirectoryAsync(zipPath, staging, overwriteFiles: true);
 
         var task = new FlameCreationTask(new AbsolutePath(staging), trustedSource: true, _global, _modrinth, _http, flame: _flameApi);
         task.SetName("Blocked Pack");
@@ -273,7 +273,7 @@ public class FlameImportTests : IDisposable
         Directory.CreateDirectory(staging);
         var zipPath = TempPath("pack-matched.zip");
         Assert.True(pack.WriteZip(zipPath));
-        ZipFile.ExtractToDirectory(zipPath, staging, overwriteFiles: true);
+        await ZipFile.ExtractToDirectoryAsync(zipPath, staging, overwriteFiles: true);
 
         var localCopy = TempPath("local-test.jar");
         await File.WriteAllBytesAsync(localCopy, _downloadBytes);
@@ -304,7 +304,7 @@ public class FlameImportTests : IDisposable
         Directory.CreateDirectory(staging);
         var zipPath = TempPath("pack-untrusted.zip");
         Assert.True(pack.WriteZip(zipPath));
-        ZipFile.ExtractToDirectory(zipPath, staging, overwriteFiles: true);
+        await ZipFile.ExtractToDirectoryAsync(zipPath, staging, overwriteFiles: true);
 
         var task = new FlameCreationTask(new AbsolutePath(staging), trustedSource: false, _global, _modrinth, _http, flame: _flameApi);
         task.SetName("Untrusted Pack");
@@ -331,7 +331,7 @@ public class FlameImportTests : IDisposable
         Directory.CreateDirectory(staging);
         var zipPath = TempPath("pack-trusted.zip");
         Assert.True(pack.WriteZip(zipPath));
-        ZipFile.ExtractToDirectory(zipPath, staging, overwriteFiles: true);
+        await ZipFile.ExtractToDirectoryAsync(zipPath, staging, overwriteFiles: true);
 
         var task = new FlameCreationTask(new AbsolutePath(staging), trustedSource: true, _global, _modrinth, _http, flame: _flameApi);
         task.SetName("Trusted Pack");

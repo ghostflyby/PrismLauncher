@@ -36,16 +36,16 @@ public sealed class PrismSourceCatalog
         _parents = parents;
     }
 
-    public IReadOnlyList<PrismSourceDetector.PrismSourceCandidate> Detect() =>
-        PrismSourceDetector.Detect(_targetDataDir, _parents, _decisions, _configFile);
+    public Task<IReadOnlyList<PrismSourceDetector.PrismSourceCandidate>> DetectAsync() =>
+        PrismSourceDetector.DetectAsync(_targetDataDir, _parents, _decisions, _configFile);
 
     /// <summary>Whether <paramref name="source"/> names one of the detected candidates.
     /// Paths compare full and case-insensitively on Windows (the same normalization the
     /// watch layer applies to its paths).</summary>
-    public bool IsKnownSource(string source)
+    public async Task<bool> IsKnownSourceAsync(string source)
     {
         var full = Path.GetFullPath(source);
-        foreach (var candidate in Detect())
+        foreach (var candidate in await DetectAsync())
         {
             if (string.Equals(candidate.Path.Value, full, OperatingSystem.IsWindows()
                     ? StringComparison.OrdinalIgnoreCase

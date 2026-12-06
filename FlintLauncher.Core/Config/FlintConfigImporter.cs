@@ -50,7 +50,7 @@ public static class FlintConfigImporter
     /// until a real value lands). The caller gates the pass on the launcher-layout
     /// evolution's seal: the merge signal is the raw layer's absence, and a still-resolved
     /// flint.json would read every materialized default as set.</summary>
-    public static ImportResult Import(FlintPaths paths, FlintConfigStore config,
+    public static async Task<ImportResult> ImportAsync(FlintPaths paths, FlintConfigStore config,
         ISecretStore secrets, LauncherStateStore state)
     {
         if (FindChainFile(paths) is not { } iniPath)
@@ -79,7 +79,7 @@ public static class FlintConfigImporter
                 string.IsNullOrEmpty(secrets.Get(key)) &&
                 Variant.AsString(Variant.FromIniValue(value)) is { Length: > 0 } secret)
             {
-                secrets.Set(key, secret);
+                await secrets.SetAsync(key, secret);
             }
         }
 
@@ -98,7 +98,7 @@ public static class FlintConfigImporter
         var playtimeMigrated = playtime?.Migrated ?? chainPlaytimeMigrated ?? false;
         if (sawStateKeys || playtime is not null)
         {
-            state.Update(current => current with
+            await state.UpdateAsync(current => current with
             {
                 Playtime = new PlaytimeState
                 {
@@ -113,29 +113,18 @@ public static class FlintConfigImporter
             });
         }
 
-        // read-modify-write INSIDE one store commit: both raw payloads are read from the
-        // disk (the files are the source the pass recovers — an in-memory snapshot that a
-        // failed save left ahead of the files must not shadow them) and the dual raw
-        // candidates computed under the store's mutation lock, so a settings write landing
-        // mid-migration is already in the files the projection reads instead of being
-        // reverted by a wholesale replace. A projected value the rules refuse is dropped
-        // from the projection and reported — the rest still lands. The commit rides the
-        // store's ordinary write path (the placement split decides which file each value
-        // lands in) even when nothing was recognized — materializing the values is this
-        // pass's own conclusion
-        var rejected = new List<RejectedLegacyValue>();
-        ((FlintConfigFile Roamable, FlintConfigFile Local) Split,
-            IReadOnlyList<RejectedLegacyValue> Refused)? computed = null;
-        config.Update(
-            _ =>
-            {
-                computed = ComputeCommit(config.RawRoamable() ?? new FlintConfigFile(),
-                    config.RawLocal() ?? new FlintConfigFile(),
-                    ini, iniPath.Value, sawExplicitSwitch, sawExplicitDownload, config);
-                return computed!.Value.Split.Roamable;
-            },
-            _ => computed!.Value.Split.Local);
-        rejected.AddRange(computed!.Value.Refused);
+        // the non-roaming file first: flint.json shares its path with the legacy source
+        var rawRoamable = await config.RawRoamableAsync();
+        var rejected = await config.UpdateAsync(ConfigPlacement.Local, local =>
+        {
+            var (split, refused) = ComputeCommit(rawRoamable ?? new FlintConfigFile(), local, ini,
+                iniPath.Value, sawExplicitSwitch, sawExplicitDownload, config);
+            return (split.Local, refused);
+        });
+        var rawLocal = await config.RawLocalAsync();
+        await config.UpdateAsync(ConfigPlacement.Roamable, roamable =>
+            ComputeCommit(roamable, rawLocal ?? new FlintConfigFile(), ini, iniPath.Value,
+                sawExplicitSwitch, sawExplicitDownload, config).Split.Roamable);
         return new ImportResult(iniPath.Value, null, rejected);
     }
 

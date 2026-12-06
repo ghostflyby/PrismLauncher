@@ -102,53 +102,53 @@ public class DataMigrationTests : IDisposable
     }
 
     [Fact]
-    public void Decline_Writes_A_Decision_Record()
+    public async Task Decline_Writes_A_Decision_Record()
     {
         var decisions = Decisions();
-        decisions.Write(new MigrationDecisionRecord
+        await decisions.WriteAsync(new MigrationDecisionRecord
         {
             Source = "PolyMC",
             Decision = MigrationDecisionRecord.Declined,
             At = DateTimeOffset.Now.ToString("o"),
         });
 
-        var record = decisions.Read("PolyMC");
+        var record = await decisions.ReadAsync("PolyMC");
         Assert.NotNull(record);
         Assert.Equal(MigrationDecisionRecord.Declined, record.Decision);
         Assert.Equal("PolyMC", record.Source);
         // undecided sources read back as null
-        Assert.Null(decisions.Read("prism"));
+        Assert.Null(await decisions.ReadAsync("prism"));
     }
 
     [Fact]
-    public void Decide_Fresh_Install_With_Legacy_Config_Is_ReadyToMigrate()
+    public async Task Decide_Fresh_Install_With_Legacy_Config_Is_ReadyToMigrate()
     {
         var current = MakeDir();
         var old = MakeDir(PolyMcConfigFile, "instances/1.20/a.zip", "accounts.json");
 
         Assert.Equal(DataMigration.MigrationDecision.ReadyToMigrate,
-            DataMigration.Decide(new AbsolutePath(current), new AbsolutePath(old), "PolyMC", PolyMcConfigFile, LauncherConfigFile));
+            await DataMigration.DecideAsync(new AbsolutePath(current), new AbsolutePath(old), "PolyMC", PolyMcConfigFile, LauncherConfigFile));
     }
 
     // the old location accepts either the legacy config or the Prism config we already wrote there
     [Fact]
-    public void Decide_Accepts_The_Launcher_Config_As_The_Old_Config()
+    public async Task Decide_Accepts_The_Launcher_Config_As_The_Old_Config()
     {
         var current = MakeDir();
         var old = MakeDir(LauncherConfigFile); // previously used as a Prism dir
         Assert.Equal(DataMigration.MigrationDecision.ReadyToMigrate,
-            DataMigration.Decide(new AbsolutePath(current), new AbsolutePath(old), "PolyMC", PolyMcConfigFile, LauncherConfigFile));
+            await DataMigration.DecideAsync(new AbsolutePath(current), new AbsolutePath(old), "PolyMC", PolyMcConfigFile, LauncherConfigFile));
 
         var oldEmpty = MakeDir();
         Assert.Equal(DataMigration.MigrationDecision.NoOldConfig,
-            DataMigration.Decide(new AbsolutePath(current), new AbsolutePath(oldEmpty), "PolyMC", PolyMcConfigFile, LauncherConfigFile));
+            await DataMigration.DecideAsync(new AbsolutePath(current), new AbsolutePath(oldEmpty), "PolyMC", PolyMcConfigFile, LauncherConfigFile));
     }
 
     [Fact]
-    public void Decide_Decision_Record_Wins_Over_Everything()
+    public async Task Decide_Decision_Record_Wins_Over_Everything()
     {
         var decisions = Decisions();
-        decisions.Write(new MigrationDecisionRecord
+        await decisions.WriteAsync(new MigrationDecisionRecord
         {
             Source = "PolyMC", Decision = MigrationDecisionRecord.Imported,
             At = "2026-10-02T00:00:00.0000000+08:00", Mode = "cow", Instances = 3, Bytes = 1024,
@@ -157,17 +157,17 @@ public class DataMigrationTests : IDisposable
         var old = MakeDir(PolyMcConfigFile, "instances/a.zip");
 
         Assert.Equal(DataMigration.MigrationDecision.MarkerPresent,
-            DataMigration.Decide(new AbsolutePath(current), new AbsolutePath(old), "PolyMC", PolyMcConfigFile, LauncherConfigFile, decisions));
+            await DataMigration.DecideAsync(new AbsolutePath(current), new AbsolutePath(old), "PolyMC", PolyMcConfigFile, LauncherConfigFile, decisions));
     }
 
     [Fact]
-    public void Decide_Legacy_Marker_Still_Counts_Without_A_Store()
+    public async Task Decide_Legacy_Marker_Still_Counts_Without_A_Store()
     {
         var current = MakeDir("PolyMC_nomigrate.txt");
         var old = MakeDir(PolyMcConfigFile, "instances/a.zip");
 
         Assert.Equal(DataMigration.MigrationDecision.MarkerPresent,
-            DataMigration.Decide(new AbsolutePath(current), new AbsolutePath(old), "PolyMC", PolyMcConfigFile, LauncherConfigFile));
+            await DataMigration.DecideAsync(new AbsolutePath(current), new AbsolutePath(old), "PolyMC", PolyMcConfigFile, LauncherConfigFile));
         // without a store the marker is left alone (nothing upgrades it away)
         Assert.True(File.Exists(DataMigration.NoMigrateMarkerPath(new AbsolutePath(current), "PolyMC").Value));
     }
@@ -175,17 +175,17 @@ public class DataMigrationTests : IDisposable
     // a legacy empty marker upgrades in place on first sight — declined@unknown record,
     // marker file deleted
     [Fact]
-    public void Decide_Upgrades_The_Legacy_Marker_Into_A_Decision_Record()
+    public async Task Decide_Upgrades_The_Legacy_Marker_Into_A_Decision_Record()
     {
         var decisions = Decisions();
         var current = MakeDir("PolyMC_nomigrate.txt");
         var old = MakeDir(PolyMcConfigFile, "instances/a.zip");
 
         Assert.Equal(DataMigration.MigrationDecision.MarkerPresent,
-            DataMigration.Decide(new AbsolutePath(current), new AbsolutePath(old), "PolyMC", PolyMcConfigFile, LauncherConfigFile, decisions));
+            await DataMigration.DecideAsync(new AbsolutePath(current), new AbsolutePath(old), "PolyMC", PolyMcConfigFile, LauncherConfigFile, decisions));
 
         Assert.False(File.Exists(DataMigration.NoMigrateMarkerPath(new AbsolutePath(current), "PolyMC").Value));
-        var record = decisions.Read("PolyMC");
+        var record = await decisions.ReadAsync("PolyMC");
         Assert.NotNull(record);
         Assert.Equal(MigrationDecisionRecord.Declined, record.Decision);
         Assert.Equal(MigrationDecisionRecord.UnknownAt, record.At);
@@ -194,7 +194,7 @@ public class DataMigrationTests : IDisposable
         // the upgraded record carries the decision from here on
         var current2 = MakeDir();
         Assert.Equal(DataMigration.MigrationDecision.MarkerPresent,
-            DataMigration.Decide(new AbsolutePath(current2), new AbsolutePath(old), "PolyMC", PolyMcConfigFile, LauncherConfigFile, decisions));
+            await DataMigration.DecideAsync(new AbsolutePath(current2), new AbsolutePath(old), "PolyMC", PolyMcConfigFile, LauncherConfigFile, decisions));
     }
 
     // C++ wrote the marker under the DISPLAY launcher name (PolyMC/MultiMC,
@@ -202,19 +202,19 @@ public class DataMigrationTests : IDisposable
     // C++-era display-case marker must still be honored when the decision is probed under
     // the lowercase id, on case-sensitive filesystems too
     [Fact]
-    public void Decide_Honors_The_Cpp_Display_Case_Marker_Under_The_Lowercase_Id()
+    public async Task Decide_Honors_The_Cpp_Display_Case_Marker_Under_The_Lowercase_Id()
     {
         var decisions = Decisions();
         var current = MakeDir("PolyMC_nomigrate.txt");
         var old = MakeDir(PolyMcConfigFile, "instances/a.zip");
 
         Assert.Equal(DataMigration.MigrationDecision.MarkerPresent,
-            DataMigration.Decide(new AbsolutePath(current), new AbsolutePath(old), "polymc", PolyMcConfigFile, LauncherConfigFile, decisions));
+            await DataMigration.DecideAsync(new AbsolutePath(current), new AbsolutePath(old), "polymc", PolyMcConfigFile, LauncherConfigFile, decisions));
 
         // the upgrade ran: the display-case marker is deleted and the lowercase-id record
         // carries the declined@unknown decision
         Assert.False(File.Exists(Path.Combine(current, "PolyMC_nomigrate.txt")));
-        var record = decisions.Read("polymc");
+        var record = await decisions.ReadAsync("polymc");
         Assert.NotNull(record);
         Assert.Equal(MigrationDecisionRecord.Declined, record.Decision);
         Assert.Equal(MigrationDecisionRecord.UnknownAt, record.At);
@@ -223,47 +223,47 @@ public class DataMigrationTests : IDisposable
     // the no-store variant of the same display-case scenario: the marker counts
     // (case-insensitively) and stays in place — without a store nothing upgrades it away
     [Fact]
-    public void Decide_Legacy_Display_Case_Marker_Counts_Without_A_Store()
+    public async Task Decide_Legacy_Display_Case_Marker_Counts_Without_A_Store()
     {
         var current = MakeDir("PolyMC_nomigrate.txt");
         var old = MakeDir(PolyMcConfigFile, "instances/a.zip");
 
         Assert.Equal(DataMigration.MigrationDecision.MarkerPresent,
-            DataMigration.Decide(new AbsolutePath(current), new AbsolutePath(old), "polymc", PolyMcConfigFile, LauncherConfigFile));
+            await DataMigration.DecideAsync(new AbsolutePath(current), new AbsolutePath(old), "polymc", PolyMcConfigFile, LauncherConfigFile));
         Assert.True(File.Exists(Path.Combine(current, "PolyMC_nomigrate.txt")));
     }
 
     // a decision-store write failure must not escape Decide: the marker on disk already
     // encodes the decision, so the probe still reports decided and the marker stays in place
     [Fact]
-    public void Decide_Tolerates_A_Failing_Decision_Store_And_Keeps_The_Marker()
+    public async Task Decide_Tolerates_A_Failing_Decision_Store_And_Keeps_The_Marker()
     {
         var current = MakeDir("PolyMC_nomigrate.txt");
         var old = MakeDir(PolyMcConfigFile, "instances/a.zip");
         // a FILE occupies the migration records path, so every store Write throws
         var blocker = Path.Combine(_dir, "blocked-store-" + Guid.NewGuid().ToString("N"));
-        File.WriteAllText(blocker, "a file blocks the migration records directory");
+        await File.WriteAllTextAsync(blocker, "a file blocks the migration records directory");
         var decisions = new MigrationDecisionStore(new AbsolutePath(blocker));
 
         Assert.Equal(DataMigration.MigrationDecision.MarkerPresent,
-            DataMigration.Decide(new AbsolutePath(current), new AbsolutePath(old), "PolyMC", PolyMcConfigFile, LauncherConfigFile, decisions));
+            await DataMigration.DecideAsync(new AbsolutePath(current), new AbsolutePath(old), "PolyMC", PolyMcConfigFile, LauncherConfigFile, decisions));
         Assert.True(File.Exists(DataMigration.NoMigrateMarkerPath(new AbsolutePath(current), "PolyMC").Value));
     }
 
     // idempotency: after a successful migration the decision record exists, so re-running is
     // a no-op
     [Fact]
-    public void Migration_Is_Idempotent_Through_The_Decision_Record()
+    public async Task Migration_Is_Idempotent_Through_The_Decision_Record()
     {
         var decisions = Decisions();
         var current = MakeDir();
         var old = MakeDir(PolyMcConfigFile, "accounts.json", "instances/1.21/world/level.dat");
 
         Assert.Equal(DataMigration.MigrationDecision.ReadyToMigrate,
-            DataMigration.Decide(new AbsolutePath(current), new AbsolutePath(old), "PolyMC", PolyMcConfigFile, LauncherConfigFile, decisions));
+            await DataMigration.DecideAsync(new AbsolutePath(current), new AbsolutePath(old), "PolyMC", PolyMcConfigFile, LauncherConfigFile, decisions));
 
         // the host records the completed migration (the decision record replaces setDoNotMigrate)
-        decisions.Write(new MigrationDecisionRecord
+        await decisions.WriteAsync(new MigrationDecisionRecord
         {
             Source = "PolyMC",
             Decision = MigrationDecisionRecord.Imported,
@@ -272,18 +272,18 @@ public class DataMigrationTests : IDisposable
         });
 
         Assert.Equal(DataMigration.MigrationDecision.MarkerPresent,
-            DataMigration.Decide(new AbsolutePath(current), new AbsolutePath(old), "PolyMC", PolyMcConfigFile, LauncherConfigFile, decisions));
+            await DataMigration.DecideAsync(new AbsolutePath(current), new AbsolutePath(old), "PolyMC", PolyMcConfigFile, LauncherConfigFile, decisions));
     }
 
     // an existing flint.cfg in the current directory skips the copy entirely
     [Fact]
-    public void Decide_Existing_Current_Data_Is_Skipped()
+    public async Task Decide_Existing_Current_Data_Is_Skipped()
     {
         var current = MakeDir(LauncherConfigFile);
         var old = MakeDir(PolyMcConfigFile, "instances/a.zip");
 
         Assert.Equal(DataMigration.MigrationDecision.CurrentDataExists,
-            DataMigration.Decide(new AbsolutePath(current), new AbsolutePath(old), "PolyMC", PolyMcConfigFile, LauncherConfigFile));
+            await DataMigration.DecideAsync(new AbsolutePath(current), new AbsolutePath(old), "PolyMC", PolyMcConfigFile, LauncherConfigFile));
     }
 
     // post-reform the authoritative own-config position is the CONFIG root's flint.json
@@ -291,7 +291,7 @@ public class DataMigrationTests : IDisposable
     // protection (Application.cpp:1994-1999, 2029, 2055-2057) keys off the config-root path
     // the caller passes
     [Fact]
-    public void Decide_Probes_The_Config_Root_Flint_Json_For_The_Existing_Data_Protection()
+    public async Task Decide_Probes_The_Config_Root_Flint_Json_For_The_Existing_Data_Protection()
     {
         var current = MakeDir(); // the post-reform reality: NO flint.cfg at the data root
         var old = MakeDir(PolyMcConfigFile, "instances/a.zip");
@@ -301,13 +301,25 @@ public class DataMigrationTests : IDisposable
 
         // no own config yet → ready to migrate
         Assert.Equal(DataMigration.MigrationDecision.ReadyToMigrate,
-            DataMigration.Decide(new AbsolutePath(current), new AbsolutePath(old), "PolyMC", PolyMcConfigFile, LauncherConfigFile,
+            await DataMigration.DecideAsync(new AbsolutePath(current), new AbsolutePath(old), "PolyMC", PolyMcConfigFile, LauncherConfigFile,
                 currentConfigFile: new AbsolutePath(flintJson)));
 
         // flint.json appears (Flint configured / INI imported) → the protection fires
-        File.WriteAllText(flintJson, "{}");
+        await File.WriteAllTextAsync(flintJson, "{}");
         Assert.Equal(DataMigration.MigrationDecision.CurrentDataExists,
-            DataMigration.Decide(new AbsolutePath(current), new AbsolutePath(old), "PolyMC", PolyMcConfigFile, LauncherConfigFile,
+            await DataMigration.DecideAsync(new AbsolutePath(current), new AbsolutePath(old), "PolyMC", PolyMcConfigFile, LauncherConfigFile,
                 currentConfigFile: new AbsolutePath(flintJson)));
+    }
+
+    // the record-gated remount runs when no decision store is given: the absence of a record
+    // means the source is undecided, never that it was decided
+    [Fact]
+    public async Task The_Legacy_Remount_Without_A_Decision_Store_Is_Not_Taken_As_Decided()
+    {
+        using var paths = TestFlintPaths.IndependentRoots();
+        Directory.CreateDirectory(Path.Combine(paths.DataDir.Value, "meta"));
+
+        var candidate = Assert.Single(await new FlintLegacyMigrationProfile().DetectAsync(paths.Paths, null));
+        Assert.False(candidate.DecisionRecorded);
     }
 }

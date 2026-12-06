@@ -419,7 +419,7 @@ public class PrismImportTaskTests : IDisposable
         // an `imported` decision record after full success — no marker file anywhere
         Assert.False(File.Exists(Path.Combine(_root, "dst", "prism_nomigrate.txt")));
         Assert.False(File.Exists(Path.Combine(_root, "dst", "polymc_nomigrate.txt")));
-        var record = decisions.Read("polymc");
+        var record = await decisions.ReadAsync("polymc");
         Assert.NotNull(record);
         Assert.Equal(MigrationDecisionRecord.Imported, record.Decision);
         Assert.Equal("cow", record.Mode);
@@ -471,7 +471,7 @@ public class PrismImportTaskTests : IDisposable
             Path.Combine(_root, "dst", "instances", "native", "instance.cfg"))); // not clobbered
 
         // and the success is honest: the record lands only WITH the tree actually merged
-        var record = decisions.Read("prism");
+        var record = await decisions.ReadAsync("prism");
         Assert.NotNull(record);
         Assert.Equal(MigrationDecisionRecord.Imported, record.Decision);
         Assert.Equal(1, record.Instances);
@@ -493,7 +493,7 @@ public class PrismImportTaskTests : IDisposable
             ImportMode.Move, "prism", decisions);
         await task.ImportAsync(null, CancellationToken.None);
         Assert.False(Directory.Exists(Path.Combine(_root, "src", "instances"))); // the wholesale move happened
-        var record = decisions.Read("prism");
+        var record = await decisions.ReadAsync("prism");
         Assert.NotNull(record);
         Assert.Equal("move", record.Mode);
         Assert.Equal(2, record.Instances);
@@ -520,13 +520,13 @@ public class PrismSourceDetectorTests : IDisposable
         TryDelete(_root);
 
     [Fact]
-    public void Detect_FindsPrismDirWithConfigAndCountsInstances()
+    public async Task Detect_FindsPrismDirWithConfigAndCountsInstances()
     {
         var prism = Path.Combine(_root, "PrismLauncher");
         Directory.CreateDirectory(Path.Combine(prism, "instances", "one"));
-        File.WriteAllText(Path.Combine(prism, "prismlauncher.cfg"), "x");
+        await File.WriteAllTextAsync(Path.Combine(prism, "prismlauncher.cfg"), "x");
 
-        var candidates = PrismSourceDetector.Detect(new AbsolutePath(_root), [new AbsolutePath(_root)]);
+        var candidates = await PrismSourceDetector.DetectAsync(new AbsolutePath(_root), [new AbsolutePath(_root)]);
 
         var hit = Assert.Single(candidates, c => c.Path.Value.EndsWith("PrismLauncher"));
         Assert.Equal("prism", hit.LegacyName);
@@ -536,14 +536,14 @@ public class PrismSourceDetectorTests : IDisposable
     }
 
     [Fact]
-    public void Detect_MarkedSource_ReportsMarkerPresent()
+    public async Task Detect_MarkedSource_ReportsMarkerPresent()
     {
         var prism = Path.Combine(_root, "PrismLauncher");
         Directory.CreateDirectory(prism);
-        File.WriteAllText(Path.Combine(prism, "prismlauncher.cfg"), "x");
-        File.WriteAllText(Path.Combine(_root, "prism_nomigrate.txt"), "");
+        await File.WriteAllTextAsync(Path.Combine(prism, "prismlauncher.cfg"), "x");
+        await File.WriteAllTextAsync(Path.Combine(_root, "prism_nomigrate.txt"), "");
 
-        var candidates = PrismSourceDetector.Detect(new AbsolutePath(_root), [new AbsolutePath(_root)]);
+        var candidates = await PrismSourceDetector.DetectAsync(new AbsolutePath(_root), [new AbsolutePath(_root)]);
 
         var hit = Assert.Single(candidates, c => c.Path.Value.EndsWith("PrismLauncher"));
         Assert.True(hit.MarkerPresent);
@@ -554,13 +554,13 @@ public class PrismSourceDetectorTests : IDisposable
     // carries no mmc.cfg) — the upstream name alone must surface a MultiMC source, which
     // the historical mmc.cfg-only probe never did
     [Fact]
-    public void Detect_MultiMC_Is_Found_Via_The_Upstream_MultimcCfg()
+    public async Task Detect_MultiMC_Is_Found_Via_The_Upstream_MultimcCfg()
     {
         var multimc = Path.Combine(_root, PrismSourceDetector.NameToDirectory("multimc"));
         Directory.CreateDirectory(multimc);
-        File.WriteAllText(Path.Combine(multimc, "multimc.cfg"), "x");
+        await File.WriteAllTextAsync(Path.Combine(multimc, "multimc.cfg"), "x");
 
-        var candidates = PrismSourceDetector.Detect(new AbsolutePath(_root), [new AbsolutePath(_root)]);
+        var candidates = await PrismSourceDetector.DetectAsync(new AbsolutePath(_root), [new AbsolutePath(_root)]);
 
         var hit = Assert.Single(candidates);
         Assert.Equal("multimc", hit.LegacyName);
@@ -571,13 +571,13 @@ public class PrismSourceDetectorTests : IDisposable
 
     // dual-name: the historical mmc.cfg stays probed as the fallback name
     [Fact]
-    public void Detect_MultiMC_Is_Still_Found_Via_The_Historical_MmcCfg()
+    public async Task Detect_MultiMC_Is_Still_Found_Via_The_Historical_MmcCfg()
     {
         var multimc = Path.Combine(_root, PrismSourceDetector.NameToDirectory("multimc"));
         Directory.CreateDirectory(multimc);
-        File.WriteAllText(Path.Combine(multimc, "mmc.cfg"), "x");
+        await File.WriteAllTextAsync(Path.Combine(multimc, "mmc.cfg"), "x");
 
-        var candidates = PrismSourceDetector.Detect(new AbsolutePath(_root), [new AbsolutePath(_root)]);
+        var candidates = await PrismSourceDetector.DetectAsync(new AbsolutePath(_root), [new AbsolutePath(_root)]);
 
         var hit = Assert.Single(candidates);
         Assert.Equal("multimc", hit.LegacyName);
@@ -586,14 +586,14 @@ public class PrismSourceDetectorTests : IDisposable
 
     // both names in one directory → ONE candidate, and the upstream multimc.cfg wins
     [Fact]
-    public void Detect_MultiMC_With_Both_Config_Names_Is_One_Candidate_Preferring_Upstream()
+    public async Task Detect_MultiMC_With_Both_Config_Names_Is_One_Candidate_Preferring_Upstream()
     {
         var multimc = Path.Combine(_root, PrismSourceDetector.NameToDirectory("multimc"));
         Directory.CreateDirectory(multimc);
-        File.WriteAllText(Path.Combine(multimc, "multimc.cfg"), "x");
-        File.WriteAllText(Path.Combine(multimc, "mmc.cfg"), "x");
+        await File.WriteAllTextAsync(Path.Combine(multimc, "multimc.cfg"), "x");
+        await File.WriteAllTextAsync(Path.Combine(multimc, "mmc.cfg"), "x");
 
-        var hit = Assert.Single(PrismSourceDetector.Detect(new AbsolutePath(_root), [new AbsolutePath(_root)]));
+        var hit = Assert.Single(await PrismSourceDetector.DetectAsync(new AbsolutePath(_root), [new AbsolutePath(_root)]));
 
         Assert.Equal("multimc", hit.LegacyName);
         Assert.Equal("multimc.cfg", hit.ConfigFile);
@@ -615,23 +615,23 @@ public class PrismSourceDetectorTests : IDisposable
     // — the pre-reform <data>/flint.cfg position is dead, so the C++ protection
     // (Application.cpp:1994-1999) must fire on the authoritative position again
     [Fact]
-    public void Detect_Existing_Target_Config_Reports_CurrentDataExists_Via_The_Config_Root()
+    public async Task Detect_Existing_Target_Config_Reports_CurrentDataExists_Via_The_Config_Root()
     {
         var prism = Path.Combine(_root, "PrismLauncher");
         Directory.CreateDirectory(prism);
-        File.WriteAllText(Path.Combine(prism, "prismlauncher.cfg"), "x");
+        await File.WriteAllTextAsync(Path.Combine(prism, "prismlauncher.cfg"), "x");
         var configRoot = Path.Combine(_root, "config");
         Directory.CreateDirectory(configRoot);
         var flintJson = Path.Combine(configRoot, "flint.json");
 
         // no flint.json yet → ready to migrate
-        var before = Assert.Single(PrismSourceDetector.Detect(new AbsolutePath(_root), [new AbsolutePath(_root)], null, new AbsolutePath(flintJson)));
+        var before = Assert.Single(await PrismSourceDetector.DetectAsync(new AbsolutePath(_root), [new AbsolutePath(_root)], null, new AbsolutePath(flintJson)));
         Assert.Equal(DataMigration.MigrationDecision.ReadyToMigrate, before.Decision);
         Assert.False(before.TargetHasOwnConfig);
 
         // Flint's own config appears → the C++ existing-data protection fires
-        File.WriteAllText(flintJson, "{}");
-        var hit = Assert.Single(PrismSourceDetector.Detect(new AbsolutePath(_root), [new AbsolutePath(_root)], null, new AbsolutePath(flintJson)));
+        await File.WriteAllTextAsync(flintJson, "{}");
+        var hit = Assert.Single(await PrismSourceDetector.DetectAsync(new AbsolutePath(_root), [new AbsolutePath(_root)], null, new AbsolutePath(flintJson)));
         Assert.Equal(DataMigration.MigrationDecision.CurrentDataExists, hit.Decision);
         Assert.True(hit.TargetHasOwnConfig);
     }

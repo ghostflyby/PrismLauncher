@@ -200,7 +200,7 @@ public sealed partial class InstanceImportTask(
         switch (_modpackType)
         {
             case ModpackType.MultiMc:
-                ProcessMultiMc();
+                await ProcessMultiMc();
                 return;
             case ModpackType.Technic:
                 await ProcessTechnic(cancellationToken);
@@ -261,7 +261,7 @@ public sealed partial class InstanceImportTask(
         }
     }
 
-    private void ProcessMultiMc()
+    private async Task ProcessMultiMc()
     {
         var environment = Environment ?? throw new InvalidOperationException(
             "InstanceTask requires SetParentEnvironment before execution.");
@@ -269,19 +269,20 @@ public sealed partial class InstanceImportTask(
         // the zip's instance.cfg becomes instance.json FIRST — the fixups below then write
         // over the converted payload (iconKey, notes, gated overrides survive); the cfg
         // itself stays untouched
-        LegacyInstanceConversion.ConvertOne(StagingPath, environment);
+        await LegacyInstanceConversion.ConvertOneAsync(StagingPath, environment);
 
         var instance = new NullInstance(
-            new InstanceJsonSettingsObject(StagingPath, environment), StagingPath);
+            await InstanceJsonSettingsObject.CreateAsync(StagingPath, environment), StagingPath);
+        await instance.InitializeAsync();
 
         // reset time played on import... because packs.
-        instance.ResetTimePlayed();
+        await instance.ResetTimePlayedAsync();
 
         // UUID is carried over on export, but this is a distinct instance, so give it its own
-        instance.RegenerateUuid();
+        await instance.RegenerateUuidAsync();
 
         // set a new nice name
-        instance.SetName(Name());
+        await instance.SetNameAsync(Name());
 
         // if the icon was specified by user, use that; otherwise keep the pack's icon key
         // (the C++ gate is !m_instIcon.isEmpty() — an unspecified icon is the empty string,
@@ -289,7 +290,7 @@ public sealed partial class InstanceImportTask(
         // (the icon file import itself needs the icon list layer and is not ported)
         if (Icon is { Length: > 0 } icon)
         {
-            instance.SetIconKey(icon);
+            await instance.SetIconKeyAsync(icon);
         }
     }
 

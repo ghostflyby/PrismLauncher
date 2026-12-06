@@ -35,7 +35,7 @@ public static class LegacyInstanceConversion
 
     /// <summary>Convert every pending instance directory under the roots. Idempotent; a
     /// failing directory counts and the walk continues.</summary>
-    public static Result Convert(IEnumerable<AbsolutePath> roots, InstanceEnvironment environment)
+    public static async Task<Result> ConvertAsync(IEnumerable<AbsolutePath> roots, InstanceEnvironment environment)
     {
         var converted = 0;
         var failed = 0;
@@ -44,7 +44,7 @@ public static class LegacyInstanceConversion
         {
             try
             {
-                if (ConvertOne(dir, environment, rejected))
+                if (await ConvertOneAsync(dir, environment, rejected))
                 {
                     converted++;
                 }
@@ -71,7 +71,7 @@ public static class LegacyInstanceConversion
     /// pre-layering layout's config carrier, docs/reform/LAYERING.md section 8). A value
     /// the rules refuse is not imported and lands in <paramref name="rejected" />. Returns
     /// false when the directory is not pending.</summary>
-    public static bool ConvertOne(AbsolutePath instanceDir, InstanceEnvironment environment,
+    public static async Task<bool> ConvertOneAsync(AbsolutePath instanceDir, InstanceEnvironment environment,
         ICollection<RejectedLegacyValue>? rejected = null)
     {
         if (!IsPending(instanceDir))
@@ -94,7 +94,7 @@ public static class LegacyInstanceConversion
         // retry self-healing. The seed rides the playtime store's ordinary write path (a
         // migration never writes a store file itself) and takes the trio only while the
         // store's file is still absent, so a retry never clobbers the seed it laid before.
-        var playtime = new InstancePlaytimeStore(instanceDir, environment);
+        var playtime = await InstancePlaytimeStore.CreateAsync(instanceDir, environment);
         if (!playtime.Exists)
         {
             var state = new InstancePlaytimeFile();
@@ -113,10 +113,10 @@ public static class LegacyInstanceConversion
                 state = state with { TotalTimePlayed = totalTimePlayed };
             }
 
-            playtime.Update(_ => state);
+            await playtime.UpdateAsync(_ => state);
         }
 
-        var settings = new InstanceSettingsStore(instanceDir, environment);
+        var settings = await InstanceSettingsStore.CreateAsync(instanceDir, environment);
         var imported = InstanceIniImporter.Import(ini);
         var (layer, refused) = LegacyImportPruning.SettingsLayer(
             imported.Settings, ini, instanceDir.Value,
@@ -127,13 +127,14 @@ public static class LegacyInstanceConversion
         }
 
         var (roamable, local) = settings.Split(layer);
-        settings.Update(_ => roamable, _ => local);
+        await settings.UpdateAsync(InstancePlacement.Local, _ => local);
+        await settings.UpdateAsync(InstancePlacement.Roamable, _ => roamable);
 
-        var descriptor = new InstanceDescriptorStore(instanceDir, environment);
+        var descriptor = await InstanceDescriptorStore.CreateAsync(instanceDir, environment);
         // the cfg-only directory has no instance.json yet, so this materializing write
         // stamps the current descriptor version on its own (stamp-on-first-write) — an
         // explicit stamp after it would only re-save the identical bytes
-        descriptor.Update(_ => imported.Descriptor);
+        await descriptor.UpdateAsync(_ => imported.Descriptor);
 
         return true;
     }

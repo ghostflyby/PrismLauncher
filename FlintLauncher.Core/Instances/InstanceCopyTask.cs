@@ -64,7 +64,7 @@ public class InstanceCopyTask : InstanceTask
         }
     }
 
-    internal override Task ExecuteAsync(CancellationToken cancellationToken)
+    internal override async Task ExecuteAsync(CancellationToken cancellationToken)
     {
         EmitStatus("Copying instance " + _origInstance.Name());
 
@@ -90,18 +90,17 @@ public class InstanceCopyTask : InstanceTask
         // copyFinished(): the copy's instance layer is rewritten through a generic (null
         // type) instance shell over the typed adapter — the staged folder commits as Flint
         // format (instance.json), whatever format the source was
-        var instanceSettings = new InstanceJsonSettingsObject(
+        var instanceSettings = await InstanceJsonSettingsObject.CreateAsync(
             StagingPath, Environment ?? throw new InvalidOperationException(
                 "InstanceTask requires SetParentEnvironment before execution."));
         BaseInstance inst = new NullInstance(instanceSettings, StagingPath);
-        inst.SetName(Name());
-        inst.SetIconKey(Icon ?? "");
-        inst.RegenerateUuid();
+        await inst.InitializeAsync();
+        await inst.SetNameAsync(Name());
+        await inst.SetIconKeyAsync(Icon ?? "");
+        await inst.RegenerateUuidAsync();
         if (!_keepPlaytime)
         {
-            inst.ResetTimePlayed();
+            await inst.ResetTimePlayedAsync();
         }
-
-        return Task.CompletedTask;
     }
 }

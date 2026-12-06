@@ -285,14 +285,14 @@ public sealed class PrismImportTask
         {
         }
 
-        RecordImportDecision(plan, sourceInstances);
+        await RecordImportDecisionAsync(plan, sourceInstances);
     }
 
     /// <summary>The completed import lands as an `imported` decision record under the
     /// actual source name — instances counts the instance directories observed at the source
     /// BEFORE the transfer ran (planned basis), bytes the planned transfer size — the
     /// planned figure is the reproducible one).</summary>
-    private void RecordImportDecision(IReadOnlyList<PrismImportPlanItem> plan, long sourceInstances)
+    private async Task RecordImportDecisionAsync(IReadOnlyList<PrismImportPlanItem> plan, long sourceInstances)
     {
         if (_decisions is null)
         {
@@ -301,7 +301,7 @@ public sealed class PrismImportTask
 
         try
         {
-            _decisions.Write(new MigrationDecisionRecord
+            await _decisions.WriteAsync(new MigrationDecisionRecord
             {
                 Source = _sourceName,
                 Decision = MigrationDecisionRecord.Imported,
@@ -413,12 +413,12 @@ public static class PrismSourceDetector
     /// any legacy marker encountered). <paramref name="currentConfigFile"/> is Flint's own
     /// config at its authoritative position (post-reform <c>&lt;config-root&gt;/flint.json</c>)
     /// — the existing-data probe behind <see cref="PrismSourceCandidate.TargetHasOwnConfig"/>.</summary>
-    public static IReadOnlyList<PrismSourceCandidate> Detect(AbsolutePath targetDataDir,
+    public static Task<IReadOnlyList<PrismSourceCandidate>> DetectAsync(AbsolutePath targetDataDir,
         MigrationDecisionStore? decisions = null, AbsolutePath? currentConfigFile = null) =>
-        Detect(targetDataDir, DefaultParents(), decisions, currentConfigFile);
+        DetectAsync(targetDataDir, DefaultParents(), decisions, currentConfigFile);
 
     /// <summary>Detect over explicit parent directories (tests inject a sandbox root).</summary>
-    public static IReadOnlyList<PrismSourceCandidate> Detect(AbsolutePath targetDataDir,
+    public static async Task<IReadOnlyList<PrismSourceCandidate>> DetectAsync(AbsolutePath targetDataDir,
         IEnumerable<AbsolutePath> parents,
         MigrationDecisionStore? decisions = null, AbsolutePath? currentConfigFile = null)
     {
@@ -451,7 +451,7 @@ public static class PrismSourceDetector
                 var instancesFound = instances.ExistsDirectory()
                     ? Directory.EnumerateDirectories(instances.Value).Count()
                     : 0;
-                var decision = DataMigration.Decide(targetDataDir, dir, name,
+                var decision = await DataMigration.DecideAsync(targetDataDir, dir, name,
                     configFile, "flint.cfg", decisions, currentConfigFile);
                 found.Add(new PrismSourceCandidate(dir, name, configFile,
                     ConfigFound: true, MarkerPresent: decision == DataMigration.MigrationDecision.MarkerPresent,

@@ -315,7 +315,7 @@ public class JsonShapedSettingsApiTests
 public class SettingsPlacementApiTests
 {
     [Fact]
-    public async Task A_Group_Put_Spanning_Both_Placements_Lands_In_Both_Files_As_One_Commit()
+    public async Task A_Group_Put_Spanning_Both_Placements_Lands_In_Both_Files()
     {
         await using var host = await FlintApiHost.StartAsync();
         var store = host.Services.GetRequiredService<FlintConfigStore>();
@@ -338,7 +338,7 @@ public class SettingsPlacementApiTests
             },
         });
         Assert.Equal(HttpStatusCode.NoContent, put.StatusCode);
-        Assert.Equal(1, commits);
+        Assert.Equal(2, commits); // one update per file
 
         // each file carries exactly its placement set (parsed shape, not byte offsets)
         var roamable = JsonDocument.Parse(

@@ -43,19 +43,21 @@ public class SettingsObjectTests : IDisposable
     private AbsolutePath LocalSettingsPath => _root / ".local" / "settings.json";
 
     private InstanceJsonSettingsObject Settings(FlintConfigStore? user = null) =>
-        new(_root, new InstanceEnvironment(user?.Monitor, TestValidation.Validation,
-            NullLoggerFactory.Instance));
+        // the fixture's synchronous gateway: the files are read when the adapter is returned
+        InstanceJsonSettingsObject.CreateAsync(_root, new InstanceEnvironment(user?.Monitor, TestValidation.Validation,
+                NullLoggerFactory.Instance))
+            .GetAwaiter().GetResult();
 
     /// <summary>A user layer with one non-default member (the fold's lower layer).</summary>
-    private FlintConfigStore UserWith(string key, object? value)
+    private async Task<FlintConfigStore> UserWithAsync(string key, object? value)
     {
-        var user = TestGlobalSettings.CreateStore();
-        user.Set(key, value);
+        var user = await TestGlobalSettings.CreateStoreAsync();
+        await user.SetAsync(key, value);
         return user;
     }
 
     [Fact]
-    public void RegisterSetGetReset_PersistsToTheSettingsFileOfItsPlacement()
+    public async Task RegisterSetGetReset_PersistsToTheSettingsFileOfItsPlacement()
     {
         var settings = Settings();
         settings.RegisterSetting("MaxMemAlloc", 4096);
@@ -63,22 +65,22 @@ public class SettingsObjectTests : IDisposable
         Assert.Equal(4096, Variant.AsInt(settings.Get("MaxMemAlloc"))); // user-layer default
 
         // memory is machine-bound (docs/reform/LAYERING.md section 3): .local/settings.json
-        Assert.True(settings.Set("MaxMemAlloc", 8192));
+        Assert.True(await settings.SetAsync("MaxMemAlloc", 8192));
         Assert.Equal(8192, Variant.AsInt(settings.Get("MaxMemAlloc")));
         Assert.True(LocalSettingsPath.ExistsFile());
         Assert.False(SettingsPath.ExistsFile());
         Assert.Equal(8192, SettingsFileOf(LocalSettingsPath).Launch.Memory.MaxMemAlloc);
         Assert.False((_root / "instance.cfg").ExistsFile());
 
-        settings.Reset("MaxMemAlloc");
+        await settings.ResetAsync("MaxMemAlloc");
         Assert.Equal(4096, Variant.AsInt(settings.Get("MaxMemAlloc")));
         Assert.Null(SettingsFileOf(LocalSettingsPath).Launch.Memory.MaxMemAlloc);
     }
 
     [Fact]
-    public void Fold_UnsetMember_InheritsTheUserLayer()
+    public async Task Fold_UnsetMember_InheritsTheUserLayer()
     {
-        var user = UserWith("MaxMemAlloc", 6144);
+        var user = await UserWithAsync("MaxMemAlloc", 6144);
         var settings = Settings(user);
         settings.RegisterSetting("MaxMemAlloc", 4096);
 
@@ -86,20 +88,20 @@ public class SettingsObjectTests : IDisposable
         Assert.Equal(6144, Variant.AsInt(settings.Get("MaxMemAlloc")));
 
         // the user layer changing under the instance reflects immediately (live store)
-        user.Set("MaxMemAlloc", 7168);
+        await user.SetAsync("MaxMemAlloc", 7168);
         Assert.Equal(7168, Variant.AsInt(settings.Get("MaxMemAlloc")));
 
         // instance layer set -> wins over the user layer
-        settings.Set("MaxMemAlloc", 1024);
+        await settings.SetAsync("MaxMemAlloc", 1024);
         Assert.Equal(1024, Variant.AsInt(settings.Get("MaxMemAlloc")));
 
         // reset -> member null -> inherits again
-        settings.Reset("MaxMemAlloc");
+        await settings.ResetAsync("MaxMemAlloc");
         Assert.Equal(7168, Variant.AsInt(settings.Get("MaxMemAlloc")));
     }
 
     [Fact]
-    public void Gates_AreDerivedFromSetMembers_And_Clear_Whole_To_The_Settings_Files()
+    public async Task Gates_AreDerivedFromSetMembers_And_Clear_Whole_To_The_Settings_Files()
     {
         var settings = Settings();
         settings.RegisterSetting("OverrideMemory", false);
@@ -109,14 +111,14 @@ public class SettingsObjectTests : IDisposable
 
         // the old GUI/task pattern (gate write then member write): the gate write is a no-op,
         // the member write IS the override
-        settings.Set("OverrideMemory", true);
+        await settings.SetAsync("OverrideMemory", true);
         Assert.False(Variant.AsBool(settings.Get("OverrideMemory")));
-        settings.Set("MaxMemAlloc", 1024);
+        await settings.SetAsync("MaxMemAlloc", 1024);
         Assert.True(Variant.AsBool(settings.Get("OverrideMemory")));
 
         // gate-write false clears the family back to inheritance — one commit of the file
         // the family lives in (docs/reform/LAYERING.md section 1)
-        settings.Set("OverrideMemory", false);
+        await settings.SetAsync("OverrideMemory", false);
         Assert.False(Variant.AsBool(settings.Get("OverrideMemory")));
         Assert.Equal(4096, Variant.AsInt(settings.Get("MaxMemAlloc")));
         Assert.Null(SettingsFileOf(LocalSettingsPath).Launch.Memory.MaxMemAlloc);
@@ -128,17 +130,17 @@ public class SettingsObjectTests : IDisposable
     }
 
     [Fact]
-    public void Passthrough_Pair_ReadsTheUserLayer_AndDropsInstanceWrites()
+    public async Task Passthrough_Pair_ReadsTheUserLayer_AndDropsInstanceWrites()
     {
         // a valid non-default user value (the refusing write rejects an out-of-range seed)
-        var user = UserWith("ConsoleMaxLines", 20000);
+        var user = await UserWithAsync("ConsoleMaxLines", 20000);
         var settings = Settings(user);
         settings.RegisterSetting("ConsoleMaxLines", 100000);
         settings.RegisterSetting("ConsoleOverflowStop", true);
 
         // the pair is non-layered — the instance layer cannot carry it
         Assert.Equal(20000, Variant.AsInt(settings.Get("ConsoleMaxLines")));
-        settings.Set("ConsoleMaxLines", 77);
+        await settings.SetAsync("ConsoleMaxLines", 77);
         Assert.Equal(20000, Variant.AsInt(settings.Get("ConsoleMaxLines")));
 
         // the dropped write lands in no instance file — not the descriptor, not the
@@ -150,7 +152,7 @@ public class SettingsObjectTests : IDisposable
     }
 
     [Fact]
-    public void ChangeEvents_Fire()
+    public async Task ChangeEvents_Fire()
     {
         var settings = Settings();
         settings.RegisterSetting("name", "Unnamed Instance");
@@ -165,16 +167,16 @@ public class SettingsObjectTests : IDisposable
         Setting? reset = null;
         settings.SettingReset += s => reset = s;
 
-        settings.Set("name", "Renamed");
+        await settings.SetAsync("name", "Renamed");
         Assert.Equal("name", changed?.Id);
         Assert.Equal("Renamed", newValue);
 
-        settings.Reset("name");
+        await settings.ResetAsync("name");
         Assert.Equal("name", reset?.Id);
     }
 
     [Fact]
-    public void StateTrio_RoutesToPlaytimeFile()
+    public async Task StateTrio_RoutesToPlaytimeFile()
     {
         var settings = Settings();
         settings.RegisterSetting("lastLaunchTime", 0L);
@@ -182,9 +184,9 @@ public class SettingsObjectTests : IDisposable
         settings.RegisterSetting("totalTimePlayed", 0L);
 
         Assert.Equal(0L, Variant.AsLong(settings.Get("lastLaunchTime")));
-        settings.Set("lastLaunchTime", 1700000000000L);
-        settings.Set("totalTimePlayed", 3600L);
-        settings.Set("lastTimePlayed", 120L);
+        await settings.SetAsync("lastLaunchTime", 1700000000000L);
+        await settings.SetAsync("totalTimePlayed", 3600L);
+        await settings.SetAsync("lastTimePlayed", 120L);
 
         // the trio NEVER lands in instance.json — it is playtime.json
         Assert.False(JsonPath.ExistsFile());
@@ -201,7 +203,24 @@ public class SettingsObjectTests : IDisposable
     }
 
     [Fact]
-    public void Legacy_Cfg_Converts_Eagerly_The_Cfg_Stays_Unwritten()
+    public async Task UpdateValue_Runs_Over_The_File_Not_A_Stale_Snapshot()
+    {
+        var settings = Settings();
+        settings.RegisterSetting("totalTimePlayed", 0L);
+        await settings.SetAsync("totalTimePlayed", 120L);
+
+        // an outside writer lands a newer value since the store's last read: the mapping
+        // must see it, not the snapshot from before the edit
+        await (_root / "playtime.json").WriteAllTextAsync("""{"stateVersion":1,"totalTimePlayed":500}""");
+
+        Assert.True(await settings.UpdateValueAsync("totalTimePlayed", current => Variant.AsLong(current) + 30L));
+        Assert.Equal(530L, Variant.AsLong(settings.Get("totalTimePlayed")));
+        Assert.Equal(530L, JsonSerializer.Deserialize((_root / "playtime.json").ReadAllText(),
+            StoreJsonContext.Default.InstancePlaytimeFile)!.TotalTimePlayed);
+    }
+
+    [Fact]
+    public async Task Legacy_Cfg_Converts_Eagerly_The_Cfg_Stays_Unwritten()
     {
         (_root / "instance.cfg").WriteAllLines(
         [
@@ -213,30 +232,30 @@ public class SettingsObjectTests : IDisposable
         ]);
 
         // the migration pass materializes the instance layer before the store reads it
-        TestLegacyConversion.ConvertOne(_root);
+        await TestLegacyConversion.ConvertOneAsync(_root);
         var settings = Settings();
         settings.RegisterSetting("name", "Unnamed Instance");
         settings.RegisterSetting("notes", "");
         Assert.Equal("Legacy", Variant.AsString(settings.Get("name")));
         Assert.True(JsonPath.ExistsFile());
-        Assert.Contains("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", JsonPath.ReadAllText());
+        Assert.Contains("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", await JsonPath.ReadAllTextAsync());
         // the converted config lands in its placement's file (docs/reform/LAYERING.md
         // section 3): the window family roams
         Assert.True(SettingsPath.ExistsFile());
         Assert.Equal(1280, SettingsFileOf(SettingsPath).Launch.Window.MinecraftWinWidth);
 
         // writes update the file their key's placement owns; the cfg stays read-only forever
-        var cfgBefore = (_root / "instance.cfg").ReadAllText();
-        settings.Set("notes", "now flint");
-        Assert.Contains("now flint", JsonPath.ReadAllText());
+        var cfgBefore = await (_root / "instance.cfg").ReadAllTextAsync();
+        await settings.SetAsync("notes", "now flint");
+        Assert.Contains("now flint", await JsonPath.ReadAllTextAsync());
         settings.RegisterSetting("MinecraftWinHeight", 480);
-        settings.Set("MinecraftWinHeight", 720);
+        await settings.SetAsync("MinecraftWinHeight", 720);
         Assert.Equal(720, SettingsFileOf(SettingsPath).Launch.Window.MinecraftWinHeight);
-        Assert.Equal(cfgBefore, (_root / "instance.cfg").ReadAllText());
+        Assert.Equal(cfgBefore, await (_root / "instance.cfg").ReadAllTextAsync());
     }
 
     [Fact]
-    public void A_Fresh_Instance_s_First_Write_Stamps_The_Descriptor_And_Lands_No_Settings_File()
+    public async Task A_Fresh_Instance_s_First_Write_Stamps_The_Descriptor_And_Lands_No_Settings_File()
     {
         // a fresh instance has no settings.json until its first config write (docs/reform/
         // LAYERING.md section 8): creation only lands the descriptor — stamped with the
@@ -245,10 +264,10 @@ public class SettingsObjectTests : IDisposable
         settings.RegisterSetting("name", "Unnamed Instance");
         settings.RegisterSetting("notes", "");
 
-        settings.Set("name", "Fresh Inst");
+        await settings.SetAsync("name", "Fresh Inst");
 
         Assert.True(JsonPath.ExistsFile());
-        using (var doc = JsonDocument.Parse(JsonPath.ReadAllText()))
+        using (var doc = JsonDocument.Parse(await JsonPath.ReadAllTextAsync()))
         {
             Assert.Equal(1, doc.RootElement.GetProperty("formatVersion").GetInt32());
             Assert.Equal("Fresh Inst", doc.RootElement.GetProperty("identity").GetProperty("name").GetString());

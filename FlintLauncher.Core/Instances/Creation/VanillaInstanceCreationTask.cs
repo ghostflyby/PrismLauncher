@@ -46,9 +46,10 @@ public sealed class VanillaCreationTask : InstanceTask
         // a fresh Flint instance writes instance.json (the typed adapter) — the staged
         // folder commits as Flint format
         var instance = new MinecraftInstance(
-            new InstanceJsonSettingsObject(StagingPath, Environment ?? throw new InvalidOperationException(
+            await InstanceJsonSettingsObject.CreateAsync(StagingPath, Environment ?? throw new InvalidOperationException(
                 "InstanceTask requires SetParentEnvironment before execution.")),
             StagingPath);
+        await instance.InitializeAsync();
         {
             var components = instance.GetPackProfile();
             components.BuildingFromScratch();
@@ -61,8 +62,8 @@ public sealed class VanillaCreationTask : InstanceTask
                 await components.SetComponentVersion(_loader ?? "", _loaderVersion ?? "");
             }
 
-            instance.SetName(Name());
-            instance.SetIconKey(Icon ?? "");
+            await instance.SetNameAsync(Name());
+            await instance.SetIconKeyAsync(Icon ?? "");
 
             components.SaveNow();
         }

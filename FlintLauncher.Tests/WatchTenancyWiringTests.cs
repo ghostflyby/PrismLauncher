@@ -30,12 +30,12 @@ public class WatchTenancyWiringTests : IDisposable
         catch (DirectoryNotFoundException) { }
     }
 
-    private void MakeInstanceDir(AbsolutePath instancesDir, string id)
+    private async Task MakeInstanceDirAsync(AbsolutePath instancesDir, string id)
     {
         var dir = instancesDir / id;
         dir.CreateDirectory();
         (dir / "instance.cfg").WriteAllLines(["InstanceType=OneSix", "name=" + id]);
-        TestLegacyConversion.Convert(instancesDir);
+        await TestLegacyConversion.ConvertAsync(instancesDir);
     }
 
     private InstanceList CreateList(AbsolutePath instancesDir) =>
@@ -48,13 +48,13 @@ public class WatchTenancyWiringTests : IDisposable
     // external move): the configured root set follows, so the next discovery reads the
     // NEW location instead of emptying the list over the dead path
     [Fact]
-    public void InstanceRootMove_RepointsTheConfiguredRoots_AndDiscoveryFollows()
+    public async Task InstanceRootMove_RepointsTheConfiguredRoots_AndDiscoveryFollows()
     {
         var instances = _root / "instances";
-        MakeInstanceDir(instances, "aaa");
+        await MakeInstanceDirAsync(instances, "aaa");
         var list = CreateList(instances);
         list.AttachWatcher(_space);
-        Assert.Equal(InstListError.NoError, list.LoadList());
+        Assert.Equal(InstListError.NoError, await list.LoadListAsync());
         Assert.Single(list);
 
         var moved = _root / "instances-elsewhere";
@@ -68,7 +68,7 @@ public class WatchTenancyWiringTests : IDisposable
         Assert.True(_space.IsRegistered(moved));
         Assert.False(_space.IsRegistered(instances));
 
-        Assert.Equal(InstListError.NoError, list.LoadList());
+        Assert.Equal(InstListError.NoError, await list.LoadListAsync());
         Assert.Single(list);
         // the kept object must read the NEW location — a stale InstanceRoot would send
         // every launch/read against the dead path
@@ -81,19 +81,19 @@ public class WatchTenancyWiringTests : IDisposable
     // a deleted instance must not leave its folder-model watches retrying against the
     // deleted directories forever
     [Fact]
-    public void DeleteInstance_ReleasesTheFolderModelWatches()
+    public async Task DeleteInstance_ReleasesTheFolderModelWatches()
     {
         var instances = _root / "instances";
-        MakeInstanceDir(instances, "gone");
+        await MakeInstanceDirAsync(instances, "gone");
         var list = CreateList(instances);
         list.AttachWatcher(_space);
-        Assert.Equal(InstListError.NoError, list.LoadList());
+        Assert.Equal(InstListError.NoError, await list.LoadListAsync());
 
         var inst = Assert.IsType<MinecraftInstance>(list.GetInstanceById("gone"));
         var mods = inst.LoaderModList();
         Assert.True(_space.IsRegistered(mods.Dir));
 
-        list.DeleteInstance("gone");
+        await list.DeleteInstanceAsync("gone");
 
         Assert.False(_space.IsRegistered(mods.Dir));
         Assert.Empty(list);
@@ -102,13 +102,13 @@ public class WatchTenancyWiringTests : IDisposable
     // the same release on the discovery path: an externally deleted instance vanishes on
     // the next reconcile, taking its folder-model watches with it
     [Fact]
-    public void VanishedInstance_DropsItsFolderModelWatches()
+    public async Task VanishedInstance_DropsItsFolderModelWatches()
     {
         var instances = _root / "instances";
-        MakeInstanceDir(instances, "vanished");
+        await MakeInstanceDirAsync(instances, "vanished");
         var list = CreateList(instances);
         list.AttachWatcher(_space);
-        Assert.Equal(InstListError.NoError, list.LoadList());
+        Assert.Equal(InstListError.NoError, await list.LoadListAsync());
 
         var inst = Assert.IsType<MinecraftInstance>(list.GetInstanceById("vanished"));
         var worlds = inst.WorldList();
@@ -116,6 +116,7 @@ public class WatchTenancyWiringTests : IDisposable
 
         (instances / "vanished").DeleteDirectoryRecursively();
         _space.Pulse(instances);
+        await list.WatcherReloadsAsync;
 
         Assert.Empty(list);
         Assert.False(_space.IsRegistered(worlds.Dir));
@@ -124,12 +125,12 @@ public class WatchTenancyWiringTests : IDisposable
     // the folder models re-point their own directory handle when their root moves, so
     // the reconcile reads the new location instead of clearing over the dead one
     [Fact]
-    public void WorldListFollowsItsRootMove()
+    public async Task WorldListFollowsItsRootMove()
     {
         var saves = MaterializedDirectory.Ensure(_root / "saves")!;
         var world = saves.Path / "New World";
         world.CreateDirectory();
-        (world / "level.dat").WriteAllBytes([1, 2, 3]);
+        await (world / "level.dat").WriteAllBytesAsync([1, 2, 3]);
 
         var list = new WorldList(saves);
         list.AttachWatcher(_space);
@@ -144,10 +145,10 @@ public class WatchTenancyWiringTests : IDisposable
     }
 
     [Fact]
-    public void ModFolderModelFollowsItsRootMove()
+    public async Task ModFolderModelFollowsItsRootMove()
     {
         var mods = MaterializedDirectory.Ensure(_root / "mods")!;
-        (mods.Path / "somemod.jar").WriteAllBytes([1]);
+        await (mods.Path / "somemod.jar").WriteAllBytesAsync([1]);
 
         var model = new ModFolderModel(mods, isIndexed: false);
         model.AttachWatcher(_space);
@@ -165,7 +166,7 @@ public class WatchTenancyWiringTests : IDisposable
     // not escape onto the watch's timer thread (an unhandled exception there kills the
     // process); the re-key already happened, so the registration stays consistent
     [Fact]
-    public void ThrowingMovedConsumer_DoesNotEscapeTheAnnouncement()
+    public async Task ThrowingMovedConsumer_DoesNotEscapeTheAnnouncement()
     {
         var dir = MaterializedDirectory.Ensure(_root / "watched")!;
         var space = new DirectorySpace();

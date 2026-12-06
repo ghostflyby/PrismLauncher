@@ -343,7 +343,7 @@ public sealed class LaunchController(ILoggerFactory loggerFactory, AuthEndpoints
 
     /// <summary>Port of askOfflineName(); returns null when the (hook) dialog was cancelled.
     /// The launcher runtime state (the stored last offline name) rides the instance.</summary>
-    private string? AskOfflineName(MinecraftInstance instance, string playerName, LaunchMode mode)
+    private async Task<string?> AskOfflineNameAsync(MinecraftInstance instance, string playerName, LaunchMode mode)
     {
         var title = "Player name";
         var message = "";
@@ -399,7 +399,11 @@ public sealed class LaunchController(ILoggerFactory loggerFactory, AuthEndpoints
             }
         }
 
-        instance.LauncherState?.Update(state => state with { LastOfflinePlayerName = usedName });
+        if (instance.LauncherState is { } launcherState)
+        {
+            await launcherState.UpdateAsync(state => state with { LastOfflinePlayerName = usedName });
+        }
+
         return usedName;
     }
 
@@ -429,7 +433,7 @@ public sealed class LaunchController(ILoggerFactory loggerFactory, AuthEndpoints
         {
             if (WantedLaunchMode == LaunchMode.Demo || AskPlayDemo())
             {
-                var name = AskOfflineName(instance, "Player", LaunchMode.Demo);
+                var name = await AskOfflineNameAsync(instance, "Player", LaunchMode.Demo);
                 if (name is not null)
                 {
                     _session = new AuthSession();
@@ -451,7 +455,7 @@ public sealed class LaunchController(ILoggerFactory loggerFactory, AuthEndpoints
             // session straight from the offline name (AskOfflineName's headless default)
             var name = OfflineName is { Length: > 0 } offlineName
                 ? offlineName
-                : AskOfflineName(instance, "Player", LaunchMode.Offline) ?? "";
+                : await AskOfflineNameAsync(instance, "Player", LaunchMode.Offline) ?? "";
             if (name.Length == 0)
             {
                 throw new OperationCanceledException("Aborted");
@@ -477,7 +481,7 @@ public sealed class LaunchController(ILoggerFactory loggerFactory, AuthEndpoints
                 var name = OfflineName ?? "";
                 if (name.Length == 0)
                 {
-                    name = AskOfflineName(instance, _session.PlayerName ?? "", LaunchMode.Offline) ?? "";
+                    name = await AskOfflineNameAsync(instance, _session.PlayerName ?? "", LaunchMode.Offline) ?? "";
                     if (name.Length == 0)
                     {
                         throw new OperationCanceledException("Aborted");

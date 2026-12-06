@@ -40,7 +40,7 @@ public class CheckJavaTests : IDisposable
 
         using var fixture = new LaunchFixture();
         var instance = await fixture.CreateInstance();
-        SeedCachedJava(fixture, instance, languageVersion: null);
+        await SeedCachedJavaAsync(fixture, instance, languageVersion: null);
 
         var (task, outcome) = await RunCheckJavaAsync(fixture, instance);
 
@@ -62,7 +62,7 @@ public class CheckJavaTests : IDisposable
 
         using var fixture = new LaunchFixture();
         var instance = await fixture.CreateInstance();
-        SeedCachedJava(fixture, instance, languageVersion: 17);
+        await SeedCachedJavaAsync(fixture, instance, languageVersion: 17);
 
         var (task, outcome) = await RunCheckJavaAsync(fixture, instance);
 
@@ -72,14 +72,14 @@ public class CheckJavaTests : IDisposable
             e => e.Line == "Java is version 17.0.2, using 64 (arm64) architecture, from fixture");
     }
 
-    private void SeedCachedJava(LaunchFixture fixture, MinecraftInstance instance, int? languageVersion)
+    private async Task SeedCachedJavaAsync(LaunchFixture fixture, MinecraftInstance instance, int? languageVersion)
     {
         var javaPath = WriteFakeJava();
         var javaUnixTime = new DateTimeOffset(File.GetLastWriteTimeUtc(javaPath)).ToUnixTimeMilliseconds();
-        instance.Settings.Set("JavaPath", javaPath);
+        await instance.Settings.SetAsync("JavaPath", javaPath);
         // signature, version, architectures and vendor all present: the language version is
         // the only member that differs between the two arms
-        fixture.SeedJavaDetection(javaPath, javaUnixTime, languageVersion);
+        await fixture.SeedJavaDetectionAsync(javaPath, javaUnixTime, languageVersion);
     }
 
     private async Task<(LaunchTask Task, LaunchTask.LaunchOutcome Outcome)> RunCheckJavaAsync(

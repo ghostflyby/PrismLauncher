@@ -70,7 +70,7 @@ internal sealed class WaveApiHost : IAsyncDisposable
         var previousCwd = Environment.CurrentDirectory;
         // the token is host-injected (--api-token) — no token file exists to read
         var token = Guid.NewGuid().ToString("N");
-        var app = WebHostBuilder.BuildWebApplication(
+        var app = await WebHostBuilder.BuildWebApplicationAsync(
         [
             "--home-dir", homeDir,
             "--api-token", token,
@@ -142,18 +142,18 @@ internal static class WaveSeed
 
     /// <summary>A minimal OneSix instance on disk (patches + mmc-pack like the launch e2e);
     /// must run before the host starts. <paramref name="homeDir"/> is the temp home root.</summary>
-    public static string Instance(string homeDir, string folder, string name)
+    public static async Task<string> InstanceAsync(string homeDir, string folder, string name)
     {
         var instanceRoot = Path.Combine(InstancesDir(homeDir), folder);
         Directory.CreateDirectory(instanceRoot);
-        File.WriteAllText(Path.Combine(instanceRoot, "instance.cfg"), $"name={name}\n");
+        await File.WriteAllTextAsync(Path.Combine(instanceRoot, "instance.cfg"), $"name={name}\n");
         Directory.CreateDirectory(Path.Combine(instanceRoot, "patches"));
-        File.WriteAllText(Path.Combine(instanceRoot, "patches", "net.minecraft.json"),
+        await File.WriteAllTextAsync(Path.Combine(instanceRoot, "patches", "net.minecraft.json"),
             LaunchFixture.DefaultPatchJson);
-        File.WriteAllText(Path.Combine(instanceRoot, "mmc-pack.json"),
+        await File.WriteAllTextAsync(Path.Combine(instanceRoot, "mmc-pack.json"),
             """{"formatVersion":1,"components":[{"important":true,"uid":"net.minecraft"}]}""");
         // the migration pass a cfg-only directory goes through before the host lists it
-        TestLegacyConversion.Convert(new AbsolutePath(InstancesDir(homeDir)));
+        await TestLegacyConversion.ConvertAsync(new AbsolutePath(InstancesDir(homeDir)));
         return instanceRoot;
     }
 
@@ -230,9 +230,9 @@ public class InstanceQueryApiTests : IAsyncDisposable
     [Fact]
     public async Task Instances_Search_And_Group_Filters()
     {
-        WaveSeed.Instance(_dataDir, "alpha", "Alpha One");
-        WaveSeed.Instance(_dataDir, "beta", "Beta Two");
-        WaveSeed.Instance(_dataDir, "gamma", "Gamma Three");
+        await WaveSeed.InstanceAsync(_dataDir, "alpha", "Alpha One");
+        await WaveSeed.InstanceAsync(_dataDir, "beta", "Beta Two");
+        await WaveSeed.InstanceAsync(_dataDir, "gamma", "Gamma Three");
         _host = await WaveApiHost.StartAsync(_dataDir);
 
         // groups are assigned through the existing PATCH endpoint
@@ -279,9 +279,9 @@ public class InstanceQueryApiTests : IAsyncDisposable
     [Fact]
     public async Task Instances_Groups_Index()
     {
-        WaveSeed.Instance(_dataDir, "one", "One");
-        WaveSeed.Instance(_dataDir, "two", "Two");
-        WaveSeed.Instance(_dataDir, "loose", "Loose");
+        await WaveSeed.InstanceAsync(_dataDir, "one", "One");
+        await WaveSeed.InstanceAsync(_dataDir, "two", "Two");
+        await WaveSeed.InstanceAsync(_dataDir, "loose", "Loose");
         _host = await WaveApiHost.StartAsync(_dataDir);
 
         // assign groups through the PATCH endpoint (the group definitions live in the
@@ -408,7 +408,7 @@ public class WorldApiTests : IAsyncDisposable
 
     private async Task<WaveApiHost> StartHostWithInstance()
     {
-        WaveSeed.Instance(_dataDir, "worlds-inst", "Worlds Inst");
+        await WaveSeed.InstanceAsync(_dataDir, "worlds-inst", "Worlds Inst");
         WaveSeed.World(Path.Combine(WaveSeed.InstancesDir(_dataDir), "worlds-inst", "minecraft", "saves",
             "world_one"), "World One");
         return await WaveApiHost.StartAsync(_dataDir);
@@ -553,7 +553,7 @@ public class ServerApiTests : IAsyncDisposable
 
     private async Task<WaveApiHost> StartHostWithInstance()
     {
-        WaveSeed.Instance(_dataDir, "servers-inst", "Servers Inst");
+        await WaveSeed.InstanceAsync(_dataDir, "servers-inst", "Servers Inst");
         return await WaveApiHost.StartAsync(_dataDir);
     }
 
@@ -801,7 +801,7 @@ public class ResourceApiTests : IAsyncDisposable
 
     private async Task<WaveApiHost> StartHostWithInstance()
     {
-        WaveSeed.Instance(_dataDir, "res-inst", "Res Inst");
+        await WaveSeed.InstanceAsync(_dataDir, "res-inst", "Res Inst");
         return await WaveApiHost.StartAsync(_dataDir);
     }
 
@@ -901,7 +901,7 @@ public class ScreenshotApiTests : IAsyncDisposable
 
     private async Task<WaveApiHost> StartHostWithScreenshots()
     {
-        var root = WaveSeed.Instance(_dataDir, "shots-inst", "Shots Inst");
+        var root = await WaveSeed.InstanceAsync(_dataDir, "shots-inst", "Shots Inst");
         var dir = Path.Combine(root, "minecraft", "screenshots");
         Directory.CreateDirectory(dir);
         File.WriteAllBytes(Path.Combine(dir, "a.png"), [0x89, 0x50, 0x4E, 0x47, 1, 2, 3]);
@@ -1038,7 +1038,7 @@ public class GameOptionsApiTests : IAsyncDisposable
     [Fact]
     public async Task GameOptions_Put_Get_RoundTrip()
     {
-        WaveSeed.Instance(_dataDir, "opts-inst", "Opts Inst");
+        await WaveSeed.InstanceAsync(_dataDir, "opts-inst", "Opts Inst");
         _host = await WaveApiHost.StartAsync(_dataDir);
 
         var put = await _host.PutAsync("/api/v1/instances/opts-inst/gameoptions",
@@ -1106,7 +1106,7 @@ public sealed class InstanceContentRequestRulesTests : IDisposable
     private FlintValidation Validation => _provider.GetRequiredService<FlintValidation>();
 
     [Fact]
-    public void Blank_Name_Members_Fail_And_Real_Ones_Pass()
+    public async Task Blank_Name_Members_Fail_And_Real_Ones_Pass()
     {
         Assert.True(Validation.Validate(new WorldCopyRequest("Copied World")).Succeeded);
         var copy = Validation.Validate(new WorldCopyRequest("   "));
@@ -1120,7 +1120,7 @@ public sealed class InstanceContentRequestRulesTests : IDisposable
     }
 
     [Fact]
-    public void A_Blank_Address_Fails_The_Server_Add_Request()
+    public async Task A_Blank_Address_Fails_The_Server_Add_Request()
     {
         Assert.True(Validation.Validate(new ServerAddRequest("Local", "127.0.0.1:25565")).Succeeded);
 
@@ -1130,7 +1130,7 @@ public sealed class InstanceContentRequestRulesTests : IDisposable
     }
 
     [Fact]
-    public void An_Empty_Collection_Fails_The_List_Bodies()
+    public async Task An_Empty_Collection_Fails_The_List_Bodies()
     {
         var screenshots = Validation.Validate(new ScreenshotUploadRequest([]));
         Assert.False(screenshots.Succeeded);
@@ -1145,7 +1145,7 @@ public sealed class InstanceContentRequestRulesTests : IDisposable
     }
 
     [Fact]
-    public void A_Null_Element_Fails_The_List_Bodies()
+    public async Task A_Null_Element_Fails_The_List_Bodies()
     {
         // the binder and the engine let a null element through; the record's own rule
         // refuses it before the handler dereferences it

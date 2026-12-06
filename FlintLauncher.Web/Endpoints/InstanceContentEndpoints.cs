@@ -754,7 +754,7 @@ public static class InstanceContentEndpoints
                     return ApiJson.NotFound("instance_not_found", $"no launchable instance '{id}'");
                 }
 
-                var options = new GameOptions((instance.GameRoot / "options.txt"));
+                var options = await GameOptions.CreateAsync(instance.GameRoot / "options.txt");
                 return Results.Ok(options.Contents.Select(item =>
                     new GameOptionView(item.Key, item.Value)).ToArray());
             }
@@ -779,15 +779,17 @@ public static class InstanceContentEndpoints
                 // yet on a fresh instance (the C++ game folder appears on first launch)
                 var gameRoot = instance.GameRoot;
                 gameRoot.CreateDirectory();
-                var options = new GameOptions(gameRoot / "options.txt");
-                foreach (var option in request.Options)
+                var options = await GameOptions.CreateAsync(gameRoot / "options.txt");
+                try
                 {
-                    options.Set(option.Key, option.Value);
+                    await options.UpdateAsync(items => request.Options.Aggregate(items,
+                        (current, option) => GameOptions.With(current, option.Key, option.Value)));
+                    return Results.NoContent();
                 }
-
-                return options.Save()
-                    ? Results.NoContent()
-                    : ApiJson.Error("gameoptions_save_failed", "options.txt could not be written", 500);
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                {
+                    return ApiJson.Error("gameoptions_save_failed", "options.txt could not be written", 500);
+                }
             }
             finally
             {

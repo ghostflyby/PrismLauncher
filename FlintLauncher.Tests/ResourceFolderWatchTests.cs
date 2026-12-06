@@ -100,7 +100,7 @@ public class ResourceFolderWatchTests : IDisposable
         model.Update();
         for (var i = 0; i < 8; i++)
         {
-            (model.Dir / $"mod{i}.jar").WriteAllBytes(EmptyZip);
+            await (model.Dir / $"mod{i}.jar").WriteAllBytesAsync(EmptyZip);
         }
 
         const int rounds = 300;
