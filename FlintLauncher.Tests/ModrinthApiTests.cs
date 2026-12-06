@@ -1,13 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // SPDX-FileCopyrightText: 2026 FlintLauncher Contributors
-//
-// Tests for the Modrinth layer: API request shapes (facets JSON, version-file-by-hash,
-// multiple-hash POST), the .mrpack import end-to-end on a synthetic pack (index + overrides
-// + mods with correct hashes) -> instance created, files placed, metadata written; the
-// export round-trip and the hash-based update check.
-//
-// The Modrinth base URL is a static override hook (like AuthEndpoints), so the whole class
-// is serialized through the "ModrinthApi" collection and restores the defaults in Dispose.
 
 using System.IO.Compression;
 using System.Security.Cryptography;
@@ -33,26 +25,25 @@ using PackwizModel = FlintLauncher.Core.ModPlatform.Packwiz.Packwiz;
 namespace FlintLauncher.Tests;
 
 [Collection("ModrinthApi")]
-public class ModrinthApiTests : IDisposable
+public class ModrinthApiTests : IClassFixture<StubFixture<StubModrinthServer>>, IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), $"flint-modrinth-{Guid.NewGuid():N}");
     private readonly TestGlobalSettings _global = new();
-    private readonly StubModrinthServer _server = new();
-
+    private readonly StubModrinthServer _server;
     private readonly ModrinthClient _modrinth;
     private readonly HttpClient _http;
 
-    public ModrinthApiTests()
+    public ModrinthApiTests(StubFixture<StubModrinthServer> stub)
     {
         Directory.CreateDirectory(_root);
-        (_modrinth, _http) = TestModrinthApi.At(_server.Url);
+        _server = stub.Reset();
+        _http = stub.Client;
         // make the download host match the stub so the modrinth-download-meta header path is used
-        _modrinth.DownloadHost = "127.0.0.1";
+        _modrinth = new ModrinthClient { DownloadHost = new Uri(_server.Url).Host };
     }
 
     public void Dispose()
     {
-        _server.Dispose();
         try
         {
             Directory.Delete(_root, recursive: true);

@@ -1,17 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // SPDX-FileCopyrightText: 2026 FlintLauncher Contributors
-//
-// API integration tests: the modplatform endpoints (CurseForge search pass-through,
-// per-provider indexed version lists) and the per-instance mods surface (list / tracked
-// install with the dependency chain / tracked update) against the real in-process web host
-// (FlintApiHost) and the provider stub servers from ModrinthTestSupport/FlameTestSupport.
-//
-// Collections (the provider base URLs and the Flame key provider are process-global static
-// hooks, so these tests are serialized with the suites that own them — same pattern as the
-// modrinth search test in ApiIntegrationTests; the runner also runs collections strictly
-// sequentially, which covers the classes below that touch both hooks):
-//  - the flame class joins "FlameApi" (FlameClient Options.BaseUrl/ApiKey);
-//  - the versions + mods classes join "ModrinthApi" (ModrinthClient Options.BaseUrl).
 
 using System.Net;
 using System.Security.Cryptography;
@@ -26,19 +14,16 @@ namespace FlintLauncher.Tests;
 // --------------------------------------------------------------------- flame search
 
 [Collection("FlameApi")]
-public class FlintApiFlameSearchTests : IDisposable
+public class FlintApiFlameSearchTests : IClassFixture<StubFixture<StubFlameServer>>
 {
     private readonly FlameClient _flameApi = new();
-    private readonly StubFlameServer _server = new();
+    private readonly StubFlameServer _server;
+    private readonly HttpMessageHandler _transport;
 
-    public FlintApiFlameSearchTests()
+    public FlintApiFlameSearchTests(StubFixture<StubFlameServer> stub)
     {
-        _flameApi.Options.BaseUrl = _server.Url;
-    }
-
-    public void Dispose()
-    {
-        _server.Dispose();
+        _server = stub.Reset();
+        _transport = stub.Handler;
     }
 
     private static string SearchHitJson =>
@@ -67,7 +52,7 @@ public class FlintApiFlameSearchTests : IDisposable
         // ApiKey write no longer survives host startup)
         _server.SearchJson = new JsonObject { ["data"] = new JsonArray(JsonNode.Parse(SearchHitJson)) }.ToJsonString();
 
-        await using var host = await FlintApiHost.StartAsync(flame: _flameApi);
+        await using var host = await FlintApiHost.StartAsync(flame: _flameApi, transport: _transport);
         var keyPut = await host.PutAsync("/api/v1/settings", new
         {
             group = "api",
@@ -104,7 +89,7 @@ public class FlintApiFlameSearchTests : IDisposable
     {
         _server.SearchJson = """{"data":[]}""";
 
-        await using var host = await FlintApiHost.StartAsync(flame: _flameApi);
+        await using var host = await FlintApiHost.StartAsync(flame: _flameApi, transport: _transport);
         var response = await host.GetAsync("/api/v1/modplatform/flame/search?query=anything");
         response.EnsureSuccessStatusCode();
         Assert.Equal(JsonValueKind.Array,
@@ -115,7 +100,7 @@ public class FlintApiFlameSearchTests : IDisposable
     [Fact]
     public async Task Flame_Search_UnsupportedLoader_IsInvalidRequest()
     {
-        await using var host = await FlintApiHost.StartAsync(flame: _flameApi);
+        await using var host = await FlintApiHost.StartAsync(flame: _flameApi, transport: _transport);
         var response = await host.GetAsync("/api/v1/modplatform/flame/search?loader=babric");
         await WaveEnvelope.AssertInvalidRequestAsync(response, "loader");
     }
@@ -124,24 +109,18 @@ public class FlintApiFlameSearchTests : IDisposable
 // ----------------------------------------------------------------- provider versions
 
 [Collection("ModrinthApi")]
-public class FlintApiVersionsTests : IDisposable
+public class FlintApiVersionsTests : IClassFixture<StubFixture<StubModrinthServer, StubFlameServer>>
 {
     private readonly FlameClient _flameApi = new();
-    private readonly StubModrinthServer _modrinth = new();
-    private readonly StubFlameServer _flame = new();
+    private readonly StubModrinthServer _modrinth;
+    private readonly StubFlameServer _flame;
+    private readonly HttpMessageHandler _transport;
+    private readonly ModrinthClient _modrinthApi = new();
 
-    private readonly ModrinthClient _modrinthApi;
-
-    public FlintApiVersionsTests()
+    public FlintApiVersionsTests(StubFixture<StubModrinthServer, StubFlameServer> stub)
     {
-        _modrinthApi = TestModrinthApi.At(_modrinth.Url).Client;
-        _flameApi.Options.BaseUrl = _flame.Url;
-    }
-
-    public void Dispose()
-    {
-        _modrinth.Dispose();
-        _flame.Dispose();
+        (_modrinth, _flame) = stub.Reset();
+        _transport = stub.Handler;
     }
 
     [Fact]
@@ -167,7 +146,7 @@ public class FlintApiVersionsTests : IDisposable
             }),
         }).ToJsonString();
 
-        await using var host = await FlintApiHost.StartAsync(_modrinthApi);
+        await using var host = await FlintApiHost.StartAsync(_modrinthApi, transport: _transport);
         var response = await host.GetAsync("/api/v1/modplatform/modrinth/versions?projectId=projId1");
         response.EnsureSuccessStatusCode();
         var versions = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
@@ -193,7 +172,7 @@ public class FlintApiVersionsTests : IDisposable
                 gameVersions: """["1.18.2", "forge"]"""))),
         }.ToJsonString();
 
-        await using var host = await FlintApiHost.StartAsync(_modrinthApi, _flameApi);
+        await using var host = await FlintApiHost.StartAsync(_modrinthApi, _flameApi, transport: _transport);
         var response = await host.GetAsync("/api/v1/modplatform/flame/versions?projectId=123");
         response.EnsureSuccessStatusCode();
         var versions = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
@@ -211,7 +190,7 @@ public class FlintApiVersionsTests : IDisposable
     [Fact]
     public async Task Versions_UnknownProvider_And_MissingProjectId_AreInvalidRequest()
     {
-        await using var host = await FlintApiHost.StartAsync(_modrinthApi);
+        await using var host = await FlintApiHost.StartAsync(_modrinthApi, transport: _transport);
 
         var unknown = await host.GetAsync("/api/v1/modplatform/ftb/versions?projectId=x");
         await WaveEnvelope.AssertInvalidRequestAsync(unknown, "provider");
@@ -224,20 +203,16 @@ public class FlintApiVersionsTests : IDisposable
 // ------------------------------------------------------------------- instance mods
 
 [Collection("ModrinthApi")]
-public class FlintApiModsTests : IDisposable
+public class FlintApiModsTests : IClassFixture<StubFixture<StubModrinthServer>>
 {
-    private readonly StubModrinthServer _modrinth = new();
+    private readonly StubModrinthServer _modrinth;
+    private readonly HttpMessageHandler _transport;
+    private readonly ModrinthClient _modrinthApi = new();
 
-    private readonly ModrinthClient _modrinthApi;
-
-    public FlintApiModsTests()
+    public FlintApiModsTests(StubFixture<StubModrinthServer> stub)
     {
-        _modrinthApi = TestModrinthApi.At(_modrinth.Url).Client;
-    }
-
-    public void Dispose()
-    {
-        _modrinth.Dispose();
+        _modrinth = stub.Reset();
+        _transport = stub.Handler;
     }
 
     private static string Sha512Hex(byte[] bytes) =>
@@ -316,7 +291,7 @@ public class FlintApiModsTests : IDisposable
     [Fact]
     public async Task Mods_List_UnknownInstance_Is404()
     {
-        await using var host = await FlintApiHost.StartAsync(_modrinthApi);
+        await using var host = await FlintApiHost.StartAsync(_modrinthApi, transport: _transport);
         var response = await host.GetAsync("/api/v1/instances/ghost/mods");
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
         Assert.Equal("instance_not_found", JsonDocument.Parse(await response.Content.ReadAsStringAsync())
@@ -326,7 +301,7 @@ public class FlintApiModsTests : IDisposable
     [Fact]
     public async Task Mods_List_WithoutMetadata_FallsBackToFileName()
     {
-        await using var host = await FlintApiHost.StartAsync(_modrinthApi);
+        await using var host = await FlintApiHost.StartAsync(_modrinthApi, transport: _transport);
         var id = await CreateSeededInstanceAsync(host, "Bare Mods");
 
         Directory.CreateDirectory(ModsDir(host, id));
@@ -360,7 +335,7 @@ public class FlintApiModsTests : IDisposable
         _modrinth.ProjectVersions["depProj"] = new JsonArray(JsonNode.Parse(VersionJson(_modrinth.Url,
             "depProj", "depVerId", "0.1.0", "dep.jar", "dep.bin", depBytes))).ToJsonString();
 
-        await using var host = await FlintApiHost.StartAsync(_modrinthApi);
+        await using var host = await FlintApiHost.StartAsync(_modrinthApi, transport: _transport);
         var id = await CreateSeededInstanceAsync(host, "Install Target");
 
         var post = await host.PostAsync($"/api/v1/instances/{Uri.EscapeDataString(id)}/mods/install",
@@ -405,7 +380,7 @@ public class FlintApiModsTests : IDisposable
     [Fact]
     public async Task Mods_Install_UnresolvableProject_FailsTask()
     {
-        await using var host = await FlintApiHost.StartAsync(_modrinthApi);
+        await using var host = await FlintApiHost.StartAsync(_modrinthApi, transport: _transport);
         var id = await CreateSeededInstanceAsync(host, "Fail Target");
 
         var post = await host.PostAsync($"/api/v1/instances/{Uri.EscapeDataString(id)}/mods/install",
@@ -425,7 +400,7 @@ public class FlintApiModsTests : IDisposable
     [Fact]
     public async Task Mods_Install_UnknownProvider_IsInvalidRequest()
     {
-        await using var host = await FlintApiHost.StartAsync(_modrinthApi);
+        await using var host = await FlintApiHost.StartAsync(_modrinthApi, transport: _transport);
 
         // the provider is an enum: the name outside it fails the body's binding, keyed by
         // the element's JSON path — a bare-array body has no parameter name to key by
@@ -437,7 +412,7 @@ public class FlintApiModsTests : IDisposable
     [Fact]
     public async Task Mods_Install_BlankProjectId_IsInvalidRequest()
     {
-        await using var host = await FlintApiHost.StartAsync(_modrinthApi);
+        await using var host = await FlintApiHost.StartAsync(_modrinthApi, transport: _transport);
 
         var post = await host.PostAsync("/api/v1/instances/ghost/mods/install",
             new[] { new { provider = "modrinth", projectId = "  " } });
@@ -448,7 +423,7 @@ public class FlintApiModsTests : IDisposable
     [Fact]
     public async Task Mods_Install_EmptySelectionList_IsInvalidRequest()
     {
-        await using var host = await FlintApiHost.StartAsync(_modrinthApi);
+        await using var host = await FlintApiHost.StartAsync(_modrinthApi, transport: _transport);
 
         var post = await host.PostAsync("/api/v1/instances/ghost/mods/install", Array.Empty<object>());
         await WaveEnvelope.AssertInvalidRequestAsync(post, "selections");
@@ -459,7 +434,7 @@ public class FlintApiModsTests : IDisposable
     [Fact]
     public async Task Mods_Install_NullSelection_IsInvalidRequest()
     {
-        await using var host = await FlintApiHost.StartAsync(_modrinthApi);
+        await using var host = await FlintApiHost.StartAsync(_modrinthApi, transport: _transport);
 
         var post = await host.PostAsync("/api/v1/instances/ghost/mods/install", new object?[] { null });
         await WaveEnvelope.AssertInvalidRequestAsync(post, "selections");
@@ -468,7 +443,7 @@ public class FlintApiModsTests : IDisposable
     [Fact]
     public async Task Mods_Update_UnknownReleaseType_IsInvalidRequest()
     {
-        await using var host = await FlintApiHost.StartAsync(_modrinthApi);
+        await using var host = await FlintApiHost.StartAsync(_modrinthApi, transport: _transport);
 
         var update = await host.PostAsync("/api/v1/instances/ghost/mods/update",
             new { releaseTypes = new[] { "Stable" } });
@@ -480,7 +455,7 @@ public class FlintApiModsTests : IDisposable
     [Fact]
     public async Task Mods_Update_NullReleaseType_IsInvalidRequest()
     {
-        await using var host = await FlintApiHost.StartAsync(_modrinthApi);
+        await using var host = await FlintApiHost.StartAsync(_modrinthApi, transport: _transport);
 
         var update = await host.PostAsync("/api/v1/instances/ghost/mods/update",
             new { releaseTypes = new object?[] { "release", null } });
@@ -496,7 +471,7 @@ public class FlintApiModsTests : IDisposable
         _modrinth.Downloads["new.bin"] = newBytes;
         _modrinth.Projects["projId1"] = ProjectJson("projId1", "test-mod", "Test Mod");
 
-        await using var host = await FlintApiHost.StartAsync(_modrinthApi);
+        await using var host = await FlintApiHost.StartAsync(_modrinthApi, transport: _transport);
         var id = await CreateSeededInstanceAsync(host, "Update Target");
 
         // 1. install the pinned old version
@@ -550,7 +525,7 @@ public class FlintApiModsTests : IDisposable
     [Fact]
     public async Task Mods_Update_NoMetadata_SucceedsWithEmptyResult()
     {
-        await using var host = await FlintApiHost.StartAsync(_modrinthApi);
+        await using var host = await FlintApiHost.StartAsync(_modrinthApi, transport: _transport);
         var id = await CreateSeededInstanceAsync(host, "Update Empty");
 
         Directory.CreateDirectory(ModsDir(host, id));

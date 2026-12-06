@@ -12,10 +12,8 @@ using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using FlintLauncher.Core.Validation;
-using FlintLauncher.Web;
 using FlintLauncher.Web.Models;
 using FlintLauncher.Web.Services;
-using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
@@ -24,38 +22,24 @@ namespace FlintLauncher.Tests;
 public class SkinLibraryApiTests : IAsyncDisposable
 {
     private readonly string _homeDir = Path.Combine(Path.GetTempPath(), $"flint-skinlib-{Guid.NewGuid():N}");
-    private WebApplication? _app;
-    private HttpClient? _client;
+    private FlintApiHost? _host;
 
     private string DataDir => Path.Combine(_homeDir, "data");
     private string SkinsDir => Path.Combine(DataDir, "skins");
 
     private async Task<HttpClient> StartAsync()
     {
-        Directory.CreateDirectory(_homeDir);
-        Directory.CreateDirectory(DataDir);
-        var token = Guid.NewGuid().ToString("N");
-        _app = await WebHostBuilder.BuildWebApplicationAsync(
-        [
-            "--home-dir", _homeDir,
-            "--api-token", token,
-            "--urls", "http://127.0.0.1:0",
-        ]);
-        await _app.StartAsync();
-        _client = new HttpClient { BaseAddress = new Uri(_app.Urls.First()) };
-        _client.DefaultRequestHeaders.Add("X-Api-Token", token);
-        return _client;
+        _host = await FlintApiHost.StartAsync(homeDir: _homeDir, deleteHomeOnDispose: false);
+        return _host.Client;
     }
 
     public async ValueTask DisposeAsync()
     {
-        if (_app is not null)
+        if (_host is not null)
         {
-            await _app.StopAsync();
-            _app.DisposeAsync().AsTask().GetAwaiter().GetResult();
+            await _host.DisposeAsync();
         }
 
-        _client?.Dispose();
         try
         {
             Directory.Delete(_homeDir, recursive: true);

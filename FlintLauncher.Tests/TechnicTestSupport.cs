@@ -1,20 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // SPDX-FileCopyrightText: 2026 FlintLauncher Contributors
-//
-// Test doubles for the Technic layer tests: a stub Technic Platform/Solder server
-// (free-port HttpListener pattern, see ModrinthTestSupport) serving search/trending
-// results, pack metadata, Solder pack/build listings and file downloads, plus synthetic
-// Technic zip pack builders (bin/version.json / bin/modpack.jar / vanilla flavors).
 
 using System.IO.Compression;
-using System.Net;
-using System.Text;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
 using Xunit;
 
 namespace FlintLauncher.Tests;
 
 /// <summary>
-/// Routes a local HttpListener as a Technic Platform + Solder stub:
+/// A Technic Platform + Solder stub mounted with <see cref="StubTechnicExtensions.UseTechnicStub"/>
+/// on api.technicpack.net:
 ///   GET /trending?build=...            -> SearchListJson
 ///   GET /search?build=...&amp;q=...        -> SearchListJson
 ///   GET /modpack/{slug}?build=...      -> PackMetaJson[slug] (Platform metadata)
@@ -22,44 +20,24 @@ namespace FlintLauncher.Tests;
 ///   GET /modpack/{slug}/{build}        -> SolderBuildJson["{slug}/{build}"]
 ///   GET /&lt;anything else&gt;               -> Downloads[last path segment]
 /// </summary>
-internal sealed class StubTechnicServer : IDisposable
+public sealed class StubTechnicServer : IWebHostStub<StubTechnicServer>
 {
-    private readonly HttpListener _listener;
+    public const string BaseUrl = "https://api.technicpack.net/";
 
-    public StubTechnicServer()
+    public static void MapEndpoints(IEndpointRouteBuilder endpoints, Func<StubTechnicServer> current)
     {
-        // TestPorts owns the port lease AND the rebind-retry (HttpListener cannot adopt the
-        // lease socket, so losing the takeover window retries on a fresh port)
-        (_listener, Url) = PortAllocator.StartHttpListener();
-        _ = Task.Run(async () =>
-        {
-            while (_listener.IsListening)
-            {
-                try
-                {
-                    var context = await _listener.GetContextAsync();
-                    try
-                    {
-                        Handle(context);
-                    }
-                    finally
-                    {
-                        context.Response.Close();
-                    }
-                }
-                catch (HttpListenerException)
-                {
-                    break;
-                }
-                catch (ObjectDisposedException)
-                {
-                    break;
-                }
-            }
-        });
+        var api = endpoints.MapGroup("").RequireHost("api.technicpack.net");
+        api.MapGet("/trending", (HttpContext ctx) => current().Search(ctx));
+        api.MapGet("/search", (HttpContext ctx) => current().Search(ctx));
+        api.MapGet("/modpack/{slug}", (HttpContext ctx, string slug) => current().Pack(ctx, slug));
+        api.MapGet("/modpack/{slug}/{build}", (HttpContext ctx, string slug, string build) => current().Build(ctx, slug, build));
+        api.MapGet("/{**path}", (HttpContext ctx, string path) => current().Download(ctx, path));
     }
 
-    public string Url { get; }
+    private readonly Lock _recordLock = new();
+
+    /// <summary>The absolute base URL the stub answers on; payload builders use it for download links.</summary>
+    public string Url => BaseUrl;
 
     public string SearchListJson { get; set; } = """{"modpacks":[]}""";
 
@@ -79,87 +57,69 @@ internal sealed class StubTechnicServer : IDisposable
     public string? LastPath { get; private set; } = "";
     public Dictionary<string, string> LastQuery { get; } = new(StringComparer.Ordinal);
 
-    private void Handle(HttpListenerContext ctx)
+    internal IResult Search(HttpContext ctx)
     {
-        var url = ctx.Request.Url ?? throw new InvalidOperationException("the HTTP request has no URL");
-        LastPath = url.AbsolutePath;
-        LastQuery.Clear();
-        foreach (var key in ctx.Request.QueryString.AllKeys)
-        {
-            if (key is not null)
-            {
-                LastQuery[key] = ctx.Request.QueryString[key] ?? "";
-            }
-        }
-
-        var segments = LastPath.Split('/', StringSplitOptions.RemoveEmptyEntries);
-        byte[] body;
-        if (segments is ["trending" or "search"])
-        {
-            body = Encoding.UTF8.GetBytes(SearchListJson);
-        }
-        else if (segments.Length is 2 or 3 && segments[0] == "modpack")
-        {
-            var slug = segments[1];
-            if (segments.Length == 3)
-            {
-                // /modpack/{slug}/{build} — Solder build
-                var key = $"{slug}/{segments[2]}";
-                if (!SolderBuildJson.TryGetValue(key, out var buildJson))
-                {
-                    ctx.Response.StatusCode = 404;
-                    return;
-                }
-
-                body = Encoding.UTF8.GetBytes(buildJson);
-            }
-            else if (LastQuery.ContainsKey("build"))
-            {
-                // /modpack/{slug}?build=... — Platform metadata
-                if (!PackMetaJson.TryGetValue(slug, out var metaJson))
-                {
-                    ctx.Response.StatusCode = 404;
-                    return;
-                }
-
-                body = Encoding.UTF8.GetBytes(metaJson);
-            }
-            else
-            {
-                // /modpack/{slug} — Solder build listing
-                if (!SolderPackJson.TryGetValue(slug, out var packJson))
-                {
-                    ctx.Response.StatusCode = 404;
-                    return;
-                }
-
-                body = Encoding.UTF8.GetBytes(packJson);
-            }
-        }
-        else
-        {
-            var name = segments.LastOrDefault() ?? "";
-            if (!Downloads.TryGetValue(name, out var payload))
-            {
-                ctx.Response.StatusCode = 404;
-                return;
-            }
-
-            body = payload;
-        }
-
-        ctx.Response.StatusCode = 200;
-        ctx.Response.ContentLength64 = body.Length;
-        ctx.Response.OutputStream.Write(body);
+        Record(ctx);
+        return Results.Text(SearchListJson, "application/json");
     }
 
-    public void Dispose()
+    internal IResult Pack(HttpContext ctx, string slug)
     {
-        try
+        Record(ctx);
+        if (ctx.Request.Query.ContainsKey("build"))
         {
-            _listener.Close();
+            return PackMetaJson.TryGetValue(slug, out var metaJson)
+                ? Results.Text(metaJson, "application/json")
+                : Results.NotFound();
         }
-        catch (ObjectDisposedException) { }
+
+        return SolderPackJson.TryGetValue(slug, out var packJson)
+            ? Results.Text(packJson, "application/json")
+            : Results.NotFound();
+    }
+
+    internal IResult Build(HttpContext ctx, string slug, string build)
+    {
+        Record(ctx);
+        return SolderBuildJson.TryGetValue($"{slug}/{build}", out var buildJson)
+            ? Results.Text(buildJson, "application/json")
+            : Results.NotFound();
+    }
+
+    internal IResult Download(HttpContext ctx, string path)
+    {
+        Record(ctx);
+        var name = path.Split('/', StringSplitOptions.RemoveEmptyEntries).LastOrDefault() ?? "";
+        return Downloads.TryGetValue(name, out var payload)
+            ? Results.Bytes(payload)
+            : Results.NotFound();
+    }
+
+    private void Record(HttpContext ctx)
+    {
+        var path = ctx.Request.Path.Value + ctx.Request.QueryString.Value;
+        var query = TestHttp.Query(ctx.Request);
+        lock (_recordLock)
+        {
+            LastPath = path;
+            LastQuery.Clear();
+            foreach (var (key, value) in query)
+            {
+                LastQuery[key] = value;
+            }
+        }
+    }
+}
+
+internal static class StubTechnicExtensions
+{
+    /// <summary>Configures the Technic Platform and Solder stub on <c>api.technicpack.net</c>
+    /// over <see cref="Microsoft.AspNetCore.TestHost.TestServer"/>.</summary>
+    public static StubTechnicServer UseTechnicStub(this IWebHostBuilder builder)
+    {
+        var stub = new StubTechnicServer();
+        builder.UseStubEndpoints(endpoints => StubTechnicServer.MapEndpoints(endpoints, () => stub));
+        return stub;
     }
 }
 

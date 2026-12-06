@@ -1,13 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // SPDX-FileCopyrightText: 2026 FlintLauncher Contributors
-//
-// Tests for the Technic platform: the Platform API URL building and search/metadata
-// parsing (including the url-vs-solder detection), the SingleZipPackInstallTask over the
-// three pack flavors (bin/version.json, bin/modpack.jar, vanilla), the Solder pack install
-// (build JSON -> md5-verified mod downloads -> extraction -> postProcess) and the pack
-// processor's component writing — all against the stub Technic/Solder server. Each test
-// drives its own TechnicClient pointed at the stub (the former process-global
-// BaseUrl/ApiBuild hooks are per-instance state now).
 
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -20,17 +12,19 @@ using Xunit;
 
 namespace FlintLauncher.Tests;
 
-public class TechnicTests : IDisposable
+public class TechnicTests : IClassFixture<StubFixture<StubTechnicServer>>, IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), $"flint-technic-{Guid.NewGuid():N}");
     private readonly TestGlobalSettings _global = new();
-    private readonly StubTechnicServer _server = new();
-    private readonly TechnicClient _api;
+    private readonly StubTechnicServer _server;
+    private readonly HttpClient _http;
+    private readonly TechnicClient _api = new(new TechnicClientOptions { ApiBuild = "testbuild" });
 
-    public TechnicTests()
+    public TechnicTests(StubFixture<StubTechnicServer> stub)
     {
         Directory.CreateDirectory(_root);
-        _api = new TechnicClient(new TechnicClientOptions { BaseUrl = _server.Url + "/", ApiBuild = "testbuild" });
+        _server = stub.Reset();
+        _http = stub.Client;
     }
 
     /// <summary>The URL and response shape the search operation selects for a term.</summary>
@@ -50,7 +44,6 @@ public class TechnicTests : IDisposable
 
     public void Dispose()
     {
-        _server.Dispose();
         try
         {
             Directory.Delete(_root, recursive: true);
@@ -76,8 +69,8 @@ public class TechnicTests : IDisposable
         _server.Downloads[zipName] = await File.ReadAllBytesAsync(zipPath);
 
         var list = CreateList();
-        var task = new SingleZipPackInstallTask(new Uri($"{_server.Url}/{zipName}"), minecraftVersion,
-            TestNet.Http);
+        var task = new SingleZipPackInstallTask(new Uri($"{_server.Url}{zipName}"), minecraftVersion,
+            _http);
         task.SetName(name);
         var wrapped = list.WrapInstanceTask(task);
         try
@@ -127,7 +120,7 @@ public class TechnicTests : IDisposable
                                      {"name":"No Icon","slug":"noicon"}
                                  ]}
                                  """;
-        var response = await _api.Search.ForTerm("").SendTo(TestNet.Http);
+        var response = await _api.Search.ForTerm("").SendTo(_http);
         Assert.Equal("testbuild", _server.LastQuery["build"]);
 
         var packs = TechnicPackIndex.LoadSearchResults(response);
@@ -424,13 +417,13 @@ public class TechnicTests : IDisposable
                     ["name"] = "Solder Mod",
                     ["version"] = "1.0",
                     ["md5"] = Convert.ToHexString(MD5.HashData(modBytes)).ToLowerInvariant(),
-                    ["url"] = $"{_server.Url}/files/soldermod.zip",
+                    ["url"] = $"{_server.Url}files/soldermod.zip",
                 }),
         }.ToJsonString();
         _server.Downloads["soldermod.zip"] = modBytes;
 
         var list = CreateList();
-        var task = new SolderPackInstallTask(new Uri(_server.Url), "testpack", "1.0.0", minecraftVersion: "", TestNet.Http);
+        var task = new SolderPackInstallTask(new Uri(_server.Url.TrimEnd('/')), "testpack", "1.0.0", minecraftVersion: "", _http);
         task.SetName("Solder Imported");
         var wrapped = list.WrapInstanceTask(task);
         await wrapped(TestContext.Current.CancellationToken);
@@ -460,13 +453,13 @@ public class TechnicTests : IDisposable
                 {
                     ["name"] = "Solder Mod",
                     ["md5"] = new string('0', 32),
-                    ["url"] = $"{_server.Url}/files/soldermod.zip",
+                    ["url"] = $"{_server.Url}files/soldermod.zip",
                 }),
         }.ToJsonString();
         _server.Downloads["soldermod.zip"] = modBytes;
 
         var list = CreateList();
-        var task = new SolderPackInstallTask(new Uri(_server.Url), "testpack", "1.0.0", minecraftVersion: "", TestNet.Http);
+        var task = new SolderPackInstallTask(new Uri(_server.Url.TrimEnd('/')), "testpack", "1.0.0", minecraftVersion: "", _http);
         task.SetName("Solder BadMd5");
         var wrapped = list.WrapInstanceTask(task);
         await Assert.ThrowsAnyAsync<Exception>(() => wrapped(TestContext.Current.CancellationToken));
@@ -478,7 +471,7 @@ public class TechnicTests : IDisposable
         // the surfaced parse error keeps the requireDocument wrapping around the node parse
         _server.SolderBuildJson["testpack/1.0.0"] = """{"minecraft":}""";
         var list = CreateList();
-        var task = new SolderPackInstallTask(new Uri(_server.Url), "testpack", "1.0.0", minecraftVersion: "", TestNet.Http);
+        var task = new SolderPackInstallTask(new Uri(_server.Url.TrimEnd('/')), "testpack", "1.0.0", minecraftVersion: "", _http);
         task.SetName("Solder BadManifest");
         var wrapped = list.WrapInstanceTask(task);
         var ex = await Assert.ThrowsAnyAsync<Exception>(() => wrapped(TestContext.Current.CancellationToken));
@@ -498,7 +491,7 @@ public class TechnicTests : IDisposable
         }.ToJsonString();
 
         var list = CreateList();
-        var task = new SolderPackInstallTask(new Uri(_server.Url), "vanillapack", "2.0", minecraftVersion: "1.12.2", TestNet.Http);
+        var task = new SolderPackInstallTask(new Uri(_server.Url.TrimEnd('/')), "vanillapack", "2.0", minecraftVersion: "1.12.2", _http);
         task.SetName("Solder Vanilla");
         var wrapped = list.WrapInstanceTask(task);
         await wrapped(TestContext.Current.CancellationToken);

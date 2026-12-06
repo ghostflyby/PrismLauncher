@@ -14,26 +14,32 @@ using Xunit;
 
 namespace FlintLauncher.Tests;
 
-public class SkinApiTests : IDisposable
+public class SkinApiTests : IClassFixture<StubFixture<AuthStubServer>>, IDisposable
 {
-    private readonly AuthStubServer _server = new();
+    private readonly AuthStubServer _server;
     private readonly string _dir = Path.Combine(Path.GetTempPath(), $"flint-skins-{Guid.NewGuid():N}");
+    private readonly HttpClient _http;
 
-    /// <summary>The endpoints hook for the requests under test, pointed at the stub.</summary>
+    /// <summary>The endpoints hook for the requests under test: the production defaults over
+    /// the test transport.</summary>
     private readonly AuthEndpointsOptions _auth;
 
-    public SkinApiTests()
+    public SkinApiTests(StubFixture<AuthStubServer> stub)
     {
-        _auth = ServicesAt(_server.BaseUrl);
+        _server = stub.Reset();
+        _http = stub.Client;
+        _auth = new AuthEndpointsOptions { Http = _http };
     }
 
     /// <summary>An auth context whose Minecraft services base is <paramref name="baseUrl"/>.</summary>
-    private static AuthEndpointsOptions ServicesAt(string baseUrl) =>
-        new() { Mojang = new MojangClient(new MojangClientOptions { MinecraftServices = baseUrl }) };
+    private static AuthEndpointsOptions ServicesAt(string baseUrl, HttpClient http) => new()
+    {
+        Http = http,
+        Mojang = new MojangClient(new MojangClientOptions { MinecraftServices = baseUrl }),
+    };
 
     public void Dispose()
     {
-        _server.Dispose();
         try
         {
             Directory.Delete(_dir, recursive: true);
@@ -100,7 +106,7 @@ public class SkinApiTests : IDisposable
     public async Task SkinUpload_Server_Error_Fails_The_Request()
     {
         // the stub answers 404 for unknown paths; point the upload at one
-        var dead = ServicesAt(_server.BaseUrl + "/nowhere");
+        var dead = ServicesAt("https://api.minecraftservices.com/nowhere", _http);
 
         var request = SkinUpload.Make("SKIN_TOKEN", [1, 2, 3], "slim", dead);
         var failure = await Assert.ThrowsAsync<MojangApiException>(() => request.SendAsync());

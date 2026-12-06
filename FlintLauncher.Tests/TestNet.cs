@@ -5,10 +5,31 @@ using FlintLauncher.Core.Net;
 
 namespace FlintLauncher.Tests;
 
-/// <summary>The one client the fixtures share where a test only needs an HttpClient to
-/// reach its local stub (no proxy or user-agent assertions). A test that asserts on
-/// transport behavior constructs its own handler pair instead.</summary>
+/// <summary>Shared <see cref="HttpClient"/> factories for tests: the real loopback client,
+/// clients over an in-memory transport, and an in-process failing client.</summary>
 internal static class TestNet
 {
     public static readonly HttpClient Http = NetPrimaryHandler.CreateClient();
+
+    private static readonly HttpClient UnreachableClient = Over(new UnreachableHandler());
+
+    /// <summary>A client over the given in-memory transport with the production retry and
+    /// user-agent stack above it.</summary>
+    public static HttpClient Over(HttpMessageHandler transport) => new(
+        new RetryHandler { InnerHandler = new NetPrimaryHandler(transport) },
+        disposeHandler: false)
+    {
+        Timeout = Timeout.InfiniteTimeSpan,
+    };
+
+    /// <summary>An in-process client whose requests immediately fail with a transport error,
+    /// without opening any socket.</summary>
+    public static HttpClient Unreachable() => UnreachableClient;
+
+    private sealed class UnreachableHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request, CancellationToken cancellationToken) =>
+            throw new HttpRequestException($"Simulated unreachable host: {request.RequestUri}");
+    }
 }

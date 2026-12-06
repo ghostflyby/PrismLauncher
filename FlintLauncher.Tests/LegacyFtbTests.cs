@@ -7,29 +7,34 @@
 // process-global to restore).
 
 using System.IO.Compression;
-using System.Net;
-using System.Text;
 using System.Text.Json;
+using FlintLauncher.Core;
 using FlintLauncher.Core.Instances;
 using FlintLauncher.Core.ModPlatform.LegacyFtb;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
 using Xunit;
 
 namespace FlintLauncher.Tests;
 
-public class LegacyFtbTests : IDisposable
+public class LegacyFtbTests : IClassFixture<StubFixture<StubLegacyFtbServer>>, IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), $"flint-legacy-ftb-{Guid.NewGuid():N}");
     private readonly TestGlobalSettings _global = new();
-    private readonly StubLegacyFtbServer _server = new();
+    private readonly StubLegacyFtbServer _server;
+    private readonly HttpClient _http;
 
-    public LegacyFtbTests()
+    public LegacyFtbTests(StubFixture<StubLegacyFtbServer> stub)
     {
         Directory.CreateDirectory(_root);
+        _server = stub.Reset();
+        _http = stub.Client;
     }
 
     public void Dispose()
     {
-        _server.Dispose();
         try
         {
             Directory.Delete(_root, recursive: true);
@@ -101,7 +106,7 @@ public class LegacyFtbTests : IDisposable
             });
 
         var list = CreateList();
-        var task = new LegacyFtbPackInstallTask(pack, "1.2.3", TestNet.Http) { CdnBaseUrl = _server.Url + "/" };
+        var task = new LegacyFtbPackInstallTask(pack, "1.2.3", _http) { CdnBaseUrl = _server.Url };
         task.SetName("Legacy FTB Forge");
         var wrapped = list.WrapInstanceTask(task);
         await wrapped(TestContext.Current.CancellationToken);
@@ -138,7 +143,7 @@ public class LegacyFtbTests : IDisposable
             });
 
         var list = CreateList();
-        var task = new LegacyFtbPackInstallTask(pack, "2.0.0", TestNet.Http) { CdnBaseUrl = _server.Url + "/" };
+        var task = new LegacyFtbPackInstallTask(pack, "2.0.0", _http) { CdnBaseUrl = _server.Url };
         task.SetName("Legacy FTB JarMods");
         var wrapped = list.WrapInstanceTask(task);
         await wrapped(TestContext.Current.CancellationToken);
@@ -165,7 +170,7 @@ public class LegacyFtbTests : IDisposable
             });
 
         var list = CreateList();
-        var task = new LegacyFtbPackInstallTask(pack, "1.0", TestNet.Http) { CdnBaseUrl = _server.Url + "/" };
+        var task = new LegacyFtbPackInstallTask(pack, "1.0", _http) { CdnBaseUrl = _server.Url };
         task.SetName("Legacy FTB Private");
         var wrapped = list.WrapInstanceTask(task);
         await wrapped(TestContext.Current.CancellationToken);
@@ -185,7 +190,7 @@ public class LegacyFtbTests : IDisposable
             });
 
         var list = CreateList();
-        var task = new LegacyFtbPackInstallTask(pack, "0.1", TestNet.Http) { CdnBaseUrl = _server.Url + "/" };
+        var task = new LegacyFtbPackInstallTask(pack, "0.1", _http) { CdnBaseUrl = _server.Url };
         task.SetName("Legacy FTB Bare");
         var wrapped = list.WrapInstanceTask(task);
         var ex = await Assert.ThrowsAnyAsync<Exception>(() => wrapped(TestContext.Current.CancellationToken));
@@ -194,50 +199,25 @@ public class LegacyFtbTests : IDisposable
 }
 
 /// <summary>
-/// Routes a local HttpListener as a legacy FTB CDN stub:
-///   GET /static/modpacks.xml       -> ModpacksXml
-///   GET /static/thirdparty.xml     -> ThirdPartyXml
-///   GET /static/{code}.xml         -> PrivateXmls[code]
-///   GET /modpacks/... or /privatepacks/... -> Archives[path]
+/// A legacy FTB CDN stub mounted with <see cref="StubLegacyFtbExtensions.UseLegacyFtbStub"/>
+/// on dist.creeper.host:
+///   GET /FTB2/static/modpacks.xml       -> ModpacksXml
+///   GET /FTB2/static/thirdparty.xml     -> ThirdPartyXml
+///   GET /FTB2/static/{code}.xml         -> PrivateXmls[code] (missing -> 404)
+///   GET /FTB2/modpacks/... or /FTB2/privatepacks/... -> Archives[path] (missing -> 404)
 /// </summary>
-internal sealed class StubLegacyFtbServer : IDisposable
+public sealed class StubLegacyFtbServer : IWebHostStub<StubLegacyFtbServer>
 {
-    private readonly HttpListener _listener;
-
-    public StubLegacyFtbServer()
+    public static void MapEndpoints(IEndpointRouteBuilder endpoints, Func<StubLegacyFtbServer> current)
     {
-        // TestPorts owns the port lease AND the rebind-retry (HttpListener cannot adopt the
-        // lease socket, so losing the takeover window retries on a fresh port)
-        (_listener, Url) = PortAllocator.StartHttpListener();
-        _ = Task.Run(async () =>
-        {
-            while (_listener.IsListening)
-            {
-                try
-                {
-                    var context = await _listener.GetContextAsync();
-                    try
-                    {
-                        Handle(context);
-                    }
-                    finally
-                    {
-                        context.Response.Close();
-                    }
-                }
-                catch (HttpListenerException)
-                {
-                    break;
-                }
-                catch (ObjectDisposedException)
-                {
-                    break;
-                }
-            }
-        });
+        var cdn = endpoints.MapGroup("/FTB2").RequireHost("dist.creeper.host");
+        cdn.MapGet("/static/modpacks.xml", () => current().GetModpacksXml());
+        cdn.MapGet("/static/thirdparty.xml", () => current().GetThirdPartyXml());
+        cdn.MapGet("/static/{code}.xml", (string code) => current().GetPrivateXml(code));
+        cdn.MapGet("/{**path}", (string path) => current().GetArchive(path));
     }
-
-    public string Url { get; }
+    /// <summary>The absolute base URL the stub answers on.</summary>
+    public string Url => FlintConfig.Default.LegacyFtbCdnBaseUrl;
 
     public string ModpacksXml { get; set; } = "<modpacks></modpacks>";
     public string ThirdPartyXml { get; set; } = "<modpacks></modpacks>";
@@ -251,55 +231,35 @@ internal sealed class StubLegacyFtbServer : IDisposable
 
     public string? LastArchivePath { get; private set; } = "";
 
-    private void Handle(HttpListenerContext ctx)
+    internal IResult GetModpacksXml() => Results.Text(ModpacksXml, "application/xml");
+
+    internal IResult GetThirdPartyXml() => Results.Text(ThirdPartyXml, "application/xml");
+
+    internal IResult GetPrivateXml(string code) =>
+        PrivateXmls.TryGetValue(code, out var privateXml)
+            ? Results.Text(privateXml, "application/xml")
+            : Results.NotFound();
+
+    internal IResult GetArchive(string path)
     {
-        var url = ctx.Request.Url ?? throw new InvalidOperationException("the HTTP request has no URL");
-        var path = url.AbsolutePath.TrimStart('/');
-
-        byte[] body;
-        if (path == "static/modpacks.xml")
+        if (!Archives.TryGetValue(path, out var archivePath))
         {
-            body = Encoding.UTF8.GetBytes(ModpacksXml);
-        }
-        else if (path == "static/thirdparty.xml")
-        {
-            body = Encoding.UTF8.GetBytes(ThirdPartyXml);
-        }
-        else if (path.StartsWith("static/", StringComparison.Ordinal)
-                 && path.EndsWith(".xml", StringComparison.Ordinal))
-        {
-            var code = path["static/".Length..^".xml".Length];
-            if (!PrivateXmls.TryGetValue(code, out var privateXml))
-            {
-                ctx.Response.StatusCode = 404;
-                return;
-            }
-
-            body = Encoding.UTF8.GetBytes(privateXml);
-        }
-        else
-        {
-            if (!Archives.TryGetValue(path, out var archivePath))
-            {
-                ctx.Response.StatusCode = 404;
-                return;
-            }
-
-            LastArchivePath = path;
-            body = File.ReadAllBytes(archivePath);
+            return Results.NotFound();
         }
 
-        ctx.Response.StatusCode = 200;
-        ctx.Response.ContentLength64 = body.Length;
-        ctx.Response.OutputStream.Write(body);
+        LastArchivePath = path;
+        return Results.Bytes(File.ReadAllBytes(archivePath), "application/zip");
     }
+}
 
-    public void Dispose()
+internal static class StubLegacyFtbExtensions
+{
+    /// <summary>Configures the legacy FTB CDN stub on <c>dist.creeper.host</c> over
+    /// <see cref="Microsoft.AspNetCore.TestHost.TestServer"/>.</summary>
+    public static StubLegacyFtbServer UseLegacyFtbStub(this IWebHostBuilder builder)
     {
-        try
-        {
-            _listener.Close();
-        }
-        catch (ObjectDisposedException) { }
+        var stub = new StubLegacyFtbServer();
+        builder.UseStubEndpoints(endpoints => StubLegacyFtbServer.MapEndpoints(endpoints, () => stub));
+        return stub;
     }
 }

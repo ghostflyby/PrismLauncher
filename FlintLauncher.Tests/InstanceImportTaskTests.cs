@@ -17,25 +17,24 @@ using Xunit;
 namespace FlintLauncher.Tests;
 
 [Collection("ModrinthApi")]
-public class InstanceImportTaskTests : IDisposable
+public class InstanceImportTaskTests : IClassFixture<StubFixture<StubModrinthServer>>, IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), $"flint-import-{Guid.NewGuid():N}");
     private readonly TestGlobalSettings _global = new();
-    private readonly StubModrinthServer _server = new();
-
+    private readonly StubModrinthServer _server;
     private readonly ModrinthClient _modrinth;
     private readonly HttpClient _http;
 
-    public InstanceImportTaskTests()
+    public InstanceImportTaskTests(StubFixture<StubModrinthServer> stub)
     {
         Directory.CreateDirectory(_root);
-        (_modrinth, _http) = TestModrinthApi.At(_server.Url);
-        _modrinth.DownloadHost = "127.0.0.1";
+        _server = stub.Reset();
+        _http = stub.Client;
+        _modrinth = new ModrinthClient { DownloadHost = new Uri(_server.Url).Host };
     }
 
     public void Dispose()
     {
-        _server.Dispose();
         try
         {
             Directory.Delete(_root, recursive: true);
@@ -239,13 +238,13 @@ public class InstanceImportTaskTests : IDisposable
         var mrpackPath = WriteMrpack();
 
         var cacheDir = Path.Combine(_root, "cache");
-        var cache = new HttpMetaCache(new AbsolutePath(Path.Combine(_root, "metacache")));
+        var cache = new HttpMetaCache(new AbsolutePath(Path.Combine(_root, "metacache")))
+        {
+            Http = _http,
+        };
         cache.AddBase("general", new AbsolutePath(cacheDir));
 
-        // the C++ import URL shape (modrinth data/<id>/versions/<id>/...) — the pack id is
-        // derived from it when no extra info is given
-        var packId = "qvIfYCYJ";
-        var source = new Uri($"{_server.Url}/data/{packId}/versions/1.0.0/pack.mrpack");
+        var source = new Uri($"{_server.Url}/pack.mrpack");
         _server.Downloads["pack.mrpack"] = await File.ReadAllBytesAsync(mrpackPath);
 
         await RunImport(source, metaCache: cache);

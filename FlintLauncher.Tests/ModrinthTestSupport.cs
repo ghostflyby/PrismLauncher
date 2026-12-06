@@ -1,72 +1,59 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // SPDX-FileCopyrightText: 2026 FlintLauncher Contributors
-//
-// Test doubles for the Modrinth layer tests: a stub Modrinth API/download server (free-port
-// HttpListener pattern, see NetTests) and a synthetic .mrpack builder (index +
-// overrides + mods with real hashes).
 
 using System.IO.Compression;
-using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
 
 namespace FlintLauncher.Tests;
 
 /// <summary>
-/// Routes a local HttpListener as a Modrinth API stub:
-///   POST /version_files          -> {hash: version} for the registered hashes
-///   POST /version_files/update   -> same map (update check)
-///   GET  /version_file/{hash}    -> single version (echoes VersionFiles[/hash] or the first)
-///   GET  /version/{id}           -> VersionsById[id] (pinned-version dependency lookup)
-///   GET  /project/{id}/version   -> ProjectVersions[id] (dependency version list)
-///   GET  /project/{id}           -> Projects[id]
-///   GET  /search                 -> {"hits":[]}
-///   GET  /&lt;name&gt;                -> Downloads[name] (e.g. mod.bin)
+/// A Modrinth API stub mounted with <see cref="StubModrinthExtensions.UseModrinthStub"/> on
+/// api.modrinth.com:
+///   POST /v2/version_files          -> {hash: version} for the registered hashes
+///   POST /v2/version_files/update   -> same map (update check)
+///   GET  /v2/version_file/{hash}    -> single version (VersionFiles[hash]; unknown -> 404)
+///   GET  /v2/version/{id}           -> VersionsById[id] (pinned-version dependency lookup)
+///   GET  /v2/project/{id}/version   -> ProjectVersions[id] (dependency version list)
+///   GET  /v2/project/{id}/description -> DescriptionText
+///   GET  /v2/project/{id}           -> Projects[id] (unknown -> 404)
+///   GET  /v2/tag/category           -> CategoriesJson
+///   GET  /v2/search                 -> {"hits":[]}
+///   GET  /v2/&lt;name&gt;                -> Downloads[name] (e.g. mod.bin; unknown -> 404)
 /// </summary>
-internal sealed class StubModrinthServer : IDisposable
+public sealed class StubModrinthServer : IWebHostStub<StubModrinthServer>
 {
-    private readonly HttpListener _listener;
+    public const string BaseUrl = "https://api.modrinth.com/v2";
+
+    public static void MapEndpoints(IEndpointRouteBuilder endpoints, Func<StubModrinthServer> current)
+    {
+        var api = endpoints.MapGroup("/v2").RequireHost("api.modrinth.com");
+        api.MapPost("/version_files", (HttpRequest req) => current().VersionFilesAsync(req));
+        api.MapPost("/version_files/update", (HttpRequest req) => current().VersionFilesAsync(req));
+        api.MapGet("/version_file/{hash}", (HttpRequest req, string hash) => current().VersionFileAsync(req, hash));
+        api.MapGet("/version/{id}", (HttpRequest req, string id) => current().VersionByIdAsync(req, id));
+        api.MapGet("/project/{id}/version", (HttpRequest req, string id) => current().ProjectVersionsAsync(req, id));
+        api.MapGet("/project/{id}/description", (HttpRequest req, string id) => current().DescriptionAsync(req, id));
+        api.MapGet("/project/{id}", (HttpRequest req, string id) => current().ProjectAsync(req, id));
+        api.MapGet("/tag/category", (HttpRequest req) => current().CategoriesAsync(req));
+        api.MapGet("/search", (HttpRequest req) => current().SearchAsync(req));
+        api.MapGet("/{name}", (HttpRequest req, string name) => current().DownloadAsync(req, name));
+    }
+
+    private readonly Lock _recordLock = new();
     private readonly Dictionary<string, string> _versionFiles = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _projects = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _projectVersions = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _versionsById = new(StringComparer.Ordinal);
     private readonly Dictionary<string, byte[]> _downloads = new(StringComparer.Ordinal);
 
-    public StubModrinthServer()
-    {
-        // TestPorts owns the port lease AND the rebind-retry (HttpListener cannot adopt the
-        // lease socket, so losing the takeover window retries on a fresh port)
-        (_listener, Url) = PortAllocator.StartHttpListener();
-        _ = Task.Run(async () =>
-        {
-            while (_listener.IsListening)
-            {
-                try
-                {
-                    var context = await _listener.GetContextAsync();
-                    try
-                    {
-                        Handle(context);
-                    }
-                    finally
-                    {
-                        context.Response.Close();
-                    }
-                }
-                catch (HttpListenerException)
-                {
-                    break;
-                }
-                catch (ObjectDisposedException)
-                {
-                    break;
-                }
-            }
-        });
-    }
-
-    public string Url { get; }
+    /// <summary>The absolute base URL the stub answers on; payload builders use it for download links.</summary>
+    public string Url => BaseUrl;
 
     public Dictionary<string, string> VersionFiles => _versionFiles;
 
@@ -81,140 +68,118 @@ internal sealed class StubModrinthServer : IDisposable
     /// <summary>Payloads served per path suffix, e.g. Downloads["mod.bin"] (missing -> 404).</summary>
     public Dictionary<string, byte[]> Downloads => _downloads;
 
+    public string CategoriesJson { get; set; } = "[]";
+
+    public string? DescriptionText { get; set; } = "";
+
     /// <summary>"METHOD path" of every request, in order (for endpoint-hit assertions).</summary>
     public List<string> Requests { get; } = [];
 
     // last request info (single-request tests only)
     public string? LastPath { get; private set; } = "";
     public Dictionary<string, string> LastQuery { get; } = new(StringComparer.Ordinal);
-    public Dictionary<string, string> LastHeaders { get; } = new(StringComparer.Ordinal);
-    public Dictionary<string, string> LastDownloadHeaders { get; } = new(StringComparer.Ordinal);
+    public Dictionary<string, string> LastHeaders { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public Dictionary<string, string> LastDownloadHeaders { get; } = new(StringComparer.OrdinalIgnoreCase);
     public byte[]? LastBody { get; private set; }
 
-    private void Handle(HttpListenerContext ctx)
+    internal async Task<IResult> VersionFilesAsync(HttpRequest request)
     {
-        var url = ctx.Request.Url ?? throw new InvalidOperationException("the HTTP request has no URL");
-        var path = url.PathAndQuery;
-        LastPath = path;
-        Requests.Add($"{ctx.Request.HttpMethod} {path}");
-        LastHeaders.Clear();
-        foreach (var key in ctx.Request.Headers.AllKeys)
-        {
-            if (key is not null)
-            {
-                LastHeaders[key] = ctx.Request.Headers[key] ?? "";
-            }
-        }
+        await RecordAsync(request);
+        return Results.Bytes(VersionFilesMap(), "application/json");
+    }
 
-        LastQuery.Clear();
-        foreach (var key in ctx.Request.QueryString.AllKeys)
-        {
-            if (key is not null)
-            {
-                LastQuery[key] = ctx.Request.QueryString[key] ?? "";
-            }
-        }
+    internal async Task<IResult> VersionFileAsync(HttpRequest request, string hash)
+    {
+        await RecordAsync(request);
+        return _versionFiles.TryGetValue(hash, out var version)
+            ? Results.Text(version, "application/json")
+            : Results.NotFound();
+    }
 
-        if (path.Contains(".bin", StringComparison.Ordinal))
+    internal async Task<IResult> VersionByIdAsync(HttpRequest request, string id)
+    {
+        await RecordAsync(request);
+        return _versionsById.TryGetValue(id, out var pinned)
+            ? Results.Text(pinned, "application/json")
+            : Results.NotFound();
+    }
+
+    internal async Task<IResult> ProjectVersionsAsync(HttpRequest request, string id)
+    {
+        await RecordAsync(request);
+        return Results.Text(_projectVersions.GetValueOrDefault(id, "[]"), "application/json");
+    }
+
+    internal async Task<IResult> DescriptionAsync(HttpRequest request, string id)
+    {
+        _ = id;
+        await RecordAsync(request);
+        return Results.Text(DescriptionText ?? "", "text/plain");
+    }
+
+    internal async Task<IResult> ProjectAsync(HttpRequest request, string id)
+    {
+        await RecordAsync(request);
+        return _projects.TryGetValue(id, out var project)
+            ? Results.Text(project, "application/json")
+            : Results.NotFound();
+    }
+
+    internal async Task<IResult> CategoriesAsync(HttpRequest request)
+    {
+        await RecordAsync(request);
+        return Results.Text(CategoriesJson, "application/json");
+    }
+
+    internal async Task<IResult> SearchAsync(HttpRequest request)
+    {
+        await RecordAsync(request);
+        return Results.Text("""{"hits":[]}""", "application/json");
+    }
+
+    internal async Task<IResult> DownloadAsync(HttpRequest request, string name)
+    {
+        await RecordAsync(request, recordDownloadHeaders: true);
+        return _downloads.TryGetValue(name, out var payload)
+            ? Results.Bytes(payload)
+            : Results.NotFound();
+    }
+
+    private async Task RecordAsync(HttpRequest request, bool recordDownloadHeaders = false)
+    {
+        var path = request.Path.Value + request.QueryString.Value;
+        var headers = TestHttp.Headers(request);
+        var query = TestHttp.Query(request);
+        var body = await TestHttp.ReadBodyAsync(request);
+
+        lock (_recordLock)
         {
-            LastDownloadHeaders.Clear();
-            foreach (var key in ctx.Request.Headers.AllKeys)
+            LastPath = path;
+            Requests.Add($"{request.Method} {path}");
+
+            LastHeaders.Clear();
+            foreach (var (key, value) in headers)
             {
-                if (key is not null)
+                LastHeaders[key] = value;
+            }
+
+            if (recordDownloadHeaders)
+            {
+                LastDownloadHeaders.Clear();
+                foreach (var (key, value) in headers)
                 {
-                    LastDownloadHeaders[key] = ctx.Request.Headers[key] ?? "";
+                    LastDownloadHeaders[key] = value;
                 }
             }
-        }
 
-        if (ctx.Request.HasEntityBody)
-        {
-            using var ms = new MemoryStream();
-            ctx.Request.InputStream.CopyTo(ms);
-            LastBody = ms.ToArray();
-        }
-        else
-        {
-            LastBody = null;
-        }
-
-        byte[] body;
-        if (ctx.Request.HttpMethod == "POST" && path.EndsWith("/version_files/update", StringComparison.Ordinal))
-        {
-            body = VersionFilesMap();
-        }
-        else if (ctx.Request.HttpMethod == "POST" && path.EndsWith("/version_files", StringComparison.Ordinal))
-        {
-            body = VersionFilesMap();
-        }
-        else if (path.Contains("/version_file/", StringComparison.Ordinal))
-        {
-            var hash = path[(path.IndexOf("/version_file/", StringComparison.Ordinal) + "/version_file/".Length)..]
-                .Split('?')[0];
-            if (!_versionFiles.TryGetValue(hash, out var version))
+            LastQuery.Clear();
+            foreach (var (key, value) in query)
             {
-                // the real API answers 404 for an unknown hash
-                ctx.Response.StatusCode = 404;
-                return;
+                LastQuery[key] = value;
             }
 
-            body = Encoding.UTF8.GetBytes(version);
+            LastBody = body.Length == 0 ? null : body;
         }
-        else if (path.Contains("/version/", StringComparison.Ordinal))
-        {
-            // GET /version/{id} (a dependency pinned to a specific version); the real API
-            // answers 404 for an unknown id
-            var id = path[(path.IndexOf("/version/", StringComparison.Ordinal) + "/version/".Length)..].Split('?')[0];
-            if (!_versionsById.TryGetValue(id, out var pinned))
-            {
-                ctx.Response.StatusCode = 404;
-                return;
-            }
-
-            body = Encoding.UTF8.GetBytes(pinned);
-        }
-        else if (path.Contains("/project/", StringComparison.Ordinal) && path.Contains("/version", StringComparison.Ordinal))
-        {
-            // GET /project/{id}/version (the dependency version list)
-            var marker = "/project/";
-            var id = path[(path.IndexOf(marker, StringComparison.Ordinal) + marker.Length)..]
-                .Split('/')[0].Split('?')[0];
-            body = Encoding.UTF8.GetBytes(_projectVersions.GetValueOrDefault(id, "[]"));
-        }
-        else if (path.Contains("/project/", StringComparison.Ordinal))
-        {
-            var id = path[(path.IndexOf("/project/", StringComparison.Ordinal) + "/project/".Length)..].Split('?')[0];
-            if (!_projects.TryGetValue(id, out var project))
-            {
-                // the real API answers 404 for an unknown project
-                ctx.Response.StatusCode = 404;
-                return;
-            }
-
-            body = Encoding.UTF8.GetBytes(project);
-        }
-        else if (path.Contains("/search", StringComparison.Ordinal))
-        {
-            body = Encoding.UTF8.GetBytes("""{"hits":[]}""");
-        }
-        else
-        {
-            var slash = path.LastIndexOf('/');
-            var name = slash >= 0 ? path[(slash + 1)..] : path;
-            if (_downloads.TryGetValue(name, out var payload))
-            {
-                body = payload;
-            }
-            else
-            {
-                ctx.Response.StatusCode = 404;
-                return;
-            }
-        }
-
-        ctx.Response.StatusCode = 200;
-        ctx.Response.ContentLength64 = body.Length;
-        ctx.Response.OutputStream.Write(body);
     }
 
     private byte[] VersionFilesMap()
@@ -227,14 +192,17 @@ internal sealed class StubModrinthServer : IDisposable
 
         return Encoding.UTF8.GetBytes(obj.ToJsonString());
     }
+}
 
-    public void Dispose()
+internal static class StubModrinthExtensions
+{
+    /// <summary>Configures the Modrinth API stub on <c>api.modrinth.com</c> over
+    /// <see cref="Microsoft.AspNetCore.TestHost.TestServer"/>.</summary>
+    public static StubModrinthServer UseModrinthStub(this IWebHostBuilder builder)
     {
-        try
-        {
-            _listener.Close();
-        }
-        catch (ObjectDisposedException) { }
+        var stub = new StubModrinthServer();
+        builder.UseStubEndpoints(endpoints => StubModrinthServer.MapEndpoints(endpoints, () => stub));
+        return stub;
     }
 }
 

@@ -18,8 +18,8 @@ using FlintLauncher.Core.Launch.Steps;
 using FlintLauncher.Core.Minecraft.Worlds;
 using FlintLauncher.Core.Net;
 using FlintLauncher.Core.State;
-using FlintLauncher.Web;
 using JdkFind;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.DependencyInjection;
 using NbtSharp;
@@ -288,7 +288,7 @@ public class CoverageFixSettingsApiTests
 public class CoverageFixWorldsApiTests : IAsyncDisposable
 {
     private readonly string _dataDir = Path.Combine(Path.GetTempPath(), $"flint-fix4-{Guid.NewGuid():N}");
-    private WaveApiHost? _host;
+    private FlintApiHost? _host;
 
     private static void SeededWorld(string worldDir, string name, long seed)
     {
@@ -326,7 +326,7 @@ public class CoverageFixWorldsApiTests : IAsyncDisposable
     {
         await WaveSeed.InstanceAsync(_dataDir, "w-four", "Worlds Four");
         SeededWorld(Path.Combine(SavesDir, "world_one"), "World One", 42);
-        _host = await WaveApiHost.StartAsync(_dataDir);
+        _host = await FlintApiHost.StartAsync(homeDir: _dataDir);
 
         var copy = await _host.PostAsync("/api/v1/instances/w-four/worlds/world_one/copy",
             new { name = "World One Copy" });
@@ -358,7 +358,7 @@ public class CoverageFixWorldsApiTests : IAsyncDisposable
         await WaveSeed.InstanceAsync(_dataDir, "w-four", "Worlds Four");
         SeededWorld(Path.Combine(SavesDir, "world_one"), "World One", 123456789);
         File.WriteAllBytes(Path.Combine(SavesDir, "world_one", "icon.png"), [1, 2, 3]);
-        _host = await WaveApiHost.StartAsync(_dataDir);
+        _host = await FlintApiHost.StartAsync(homeDir: _dataDir);
 
         var response = await _host.Client.GetAsync("/api/v1/instances/w-four/worlds/world_one");
         response.EnsureSuccessStatusCode();
@@ -505,16 +505,13 @@ public class CoverageFixLaunchJoinApiTests
 
         // the paste stub: records the last decoded content, answers mclo.gs-style
         string? lastPasteContent = null;
-        using var pasteStub = new ApiStubServer(async ctx =>
+        await using var pasteStub = await TestStubBuilderExtensions.StartHttpStubAsync(async ctx =>
         {
-            using var reader = new StreamReader(ctx.Request.InputStream, Encoding.UTF8);
-            var raw = await reader.ReadToEndAsync();
+            var raw = Encoding.UTF8.GetString(await TestHttp.ReadBodyAsync(ctx.Request));
             lastPasteContent = QueryHelpers.ParseQuery(raw).GetValueOrDefault("content").ToString();
 
-            var bytes = Encoding.UTF8.GetBytes("""{"success":true,"url":"https://mclo.gs/FLINT1"}""");
-            ctx.Response.ContentType = "application/json";
-            await ctx.Response.OutputStream.WriteAsync(bytes);
-            ctx.Response.Close();
+            await TestHttp.WriteAsync(ctx.Response, 200,
+                """{"success":true,"url":"https://mclo.gs/FLINT1"}""", "application/json");
         });
 
         var dataDir = Path.Combine(Path.GetTempPath(), $"flint-api-join-{Guid.NewGuid():N}");
@@ -540,20 +537,12 @@ public class CoverageFixLaunchJoinApiTests
 
         try
         {
-            // the token is host-injected (--api-token) — no token file exists to read
-            var apiToken = Guid.NewGuid().ToString("N");
-            var app = await WebHostBuilder.BuildWebApplicationAsync(
-                [
-                    "--home-dir", dataDir,
-                    "--api-token", apiToken,
-                    "--urls", "http://127.0.0.1:0",
-                ],
-                // the launch pipeline's jar lookups resolve against this install root
-                paths: FlintPaths.FromHomeDir(new AbsolutePath(dataDir)) with { InstallRoot = launcherRoot });
-            await app.StartAsync();
-            using var client = new HttpClient();
-            client.BaseAddress = new Uri(app.Urls.First());
-            client.DefaultRequestHeaders.Add("X-Api-Token", apiToken);
+            await using var host = await FlintApiHost.StartAsync(
+                paths: FlintPaths.FromHomeDir(new AbsolutePath(dataDir)) with { InstallRoot = launcherRoot },
+                transport: pasteStub.GetTestServer().CreateHandler(),
+                homeDir: dataDir,
+                deleteHomeOnDispose: false);
+            var client = host.Client;
             Environment.CurrentDirectory = dataDir;
 
             // seed the java probe cache in the launcher state (the former settings-key
@@ -561,7 +550,7 @@ public class CoverageFixLaunchJoinApiTests
             var javaHome = Path.Combine(dataDir, "java-home");
             Directory.CreateDirectory(javaHome);
             await File.WriteAllTextAsync(Path.Combine(javaHome, "release"), "JAVA_VERSION=\"17.0.2\"\n");
-            await app.Services.GetRequiredService<LauncherStateStore>().UpdateAsync(state => state with
+            await host.Services.GetRequiredService<LauncherStateStore>().UpdateAsync(state => state with
             {
                 Java = state.Java with
                 {
@@ -598,7 +587,7 @@ public class CoverageFixLaunchJoinApiTests
                 group = "api",
                 values = new Dictionary<string, object>
                 {
-                    ["PastebinCustomAPIBase"] = pasteStub.Url,
+                    ["PastebinCustomAPIBase"] = "https://api.mclo.gs/1",
                 },
             });
             Assert.Equal(HttpStatusCode.NoContent, pastePut.StatusCode);

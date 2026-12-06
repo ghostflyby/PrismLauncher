@@ -5,18 +5,22 @@
 
 using FlintLauncher.Core.Minecraft.Resources;
 using FlintLauncher.Core.ModPlatform;
+using FlintLauncher.ExternalApi.Modrinth;
 using TruePath;
 using Xunit;
 
 namespace FlintLauncher.Tests;
 
-public class EnsureMetadataTaskTests : IDisposable
+public class EnsureMetadataTaskTests : IClassFixture<StubFixture<StubModrinthServer>>, IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), $"flint-ensure-meta-{Guid.NewGuid():N}");
+    private readonly HttpClient _http;
 
-    public EnsureMetadataTaskTests()
+    public EnsureMetadataTaskTests(StubFixture<StubModrinthServer> stub)
     {
         Directory.CreateDirectory(_root);
+        stub.Reset();
+        _http = stub.Client;
     }
 
     public void Dispose()
@@ -52,8 +56,7 @@ public class EnsureMetadataTaskTests : IDisposable
     {
         // the API answers, but with nothing that matches: this is per-resource, so the pass
         // returns the entries rather than throwing
-        using var server = new StubModrinthServer();
-        var (modrinth, http) = TestModrinthApi.At(server.Url);
+        var modrinth = new ModrinthClient();
 
         var indexDir = new AbsolutePath(Path.Combine(_root, ".index"));
         var resources = new Dictionary<string, Resource>
@@ -61,7 +64,7 @@ public class EnsureMetadataTaskTests : IDisposable
             ["only"] = new(Path.Combine(_root, "only.jar")),
         };
 
-        var task = new EnsureMetadataTask(resources, indexDir, ResourceProvider.Modrinth, modrinth, http);
+        var task = new EnsureMetadataTask(resources, indexDir, ResourceProvider.Modrinth, modrinth, _http);
         var failures = await task.RunAsync(TestContext.Current.CancellationToken);
 
         Assert.Single(failures);
@@ -73,8 +76,7 @@ public class EnsureMetadataTaskTests : IDisposable
     {
         // the API answers, but knows none of these hashes. Each must be reported once: the
         // sweep removes entries as it reports them, so walking the live set would throw.
-        using var server = new StubModrinthServer();
-        var (modrinth, http) = TestModrinthApi.At(server.Url);
+        var modrinth = new ModrinthClient();
 
         var indexDir = new AbsolutePath(Path.Combine(_root, ".index"));
         var resources = new Dictionary<string, Resource>
@@ -84,7 +86,7 @@ public class EnsureMetadataTaskTests : IDisposable
             ["leftover-c"] = new(Path.Combine(_root, "c.jar")),
         };
 
-        var task = new EnsureMetadataTask(resources, indexDir, ResourceProvider.Modrinth, modrinth, http);
+        var task = new EnsureMetadataTask(resources, indexDir, ResourceProvider.Modrinth, modrinth, _http);
         var failures = await task.RunAsync(TestContext.Current.CancellationToken);
 
         Assert.Equal(3, failures.Count);

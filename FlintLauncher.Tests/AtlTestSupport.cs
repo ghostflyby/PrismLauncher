@@ -1,66 +1,46 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // SPDX-FileCopyrightText: 2026 FlintLauncher Contributors
-//
-// Test doubles for the ATLauncher layer tests: a stub ATL CDN/API server (free-port
-// HttpListener pattern, see ModrinthTestSupport) serving packsnew.json, share-codes,
-// per-version Configs.json/Configs.zip and mod downloads, plus a synthetic pack fixture
-// (Configs.json + Configs.zip + mod payloads with real md5/sha1 checksums).
 
 using System.IO.Compression;
-using System.Net;
 using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json.Nodes;
 using FlintLauncher.ExternalApi.AtLauncher;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
 
 namespace FlintLauncher.Tests;
 
 /// <summary>
-/// Routes a local HttpListener as an ATLauncher CDN/API stub:
-///   GET /launcher/json/packsnew.json                      -> PacksNewJson
-///   GET /share-codes/{code}                               -> ShareCodes[code]
-///   GET /packs/{safe}/{ver}/Configs.json                  -> ConfigsJson["{safe}/{ver}"]
-///   GET /packs/{safe}/{ver}/Configs.zip                   -> ConfigsZip["{safe}/{ver}"]
-///   GET /&lt;anything else&gt;                                  -> Downloads[last path segment]
+/// An ATLauncher CDN/API stub mounted with <see cref="StubAtlExtensions.UseAtlStub"/> on
+/// api.atlauncher.com and download.nodecdn.net:
+///   GET /v1/share-codes/{code}                               -> ShareCodes[code] (missing -> 404)
+///   GET /containers/atl/launcher/json/packsnew.json          -> PacksNewJson
+///   GET /containers/atl/packs/{safe}/versions/{version}/Configs.json -> ConfigsJson["{safe}/{version}"]
+///   GET /containers/atl/packs/{safe}/versions/{version}/Configs.zip  -> ConfigsZip["{safe}/{version}"]
+///   GET /containers/atl/&lt;anything else&gt;                       -> Downloads[last path segment]
 /// </summary>
-internal sealed class StubAtlServer : IDisposable
+public sealed class StubAtlServer : IWebHostStub<StubAtlServer>
 {
-    private readonly HttpListener _listener;
+    public const string BaseUrl = "https://download.nodecdn.net/containers/atl/";
 
-    public StubAtlServer()
+    public static void MapEndpoints(IEndpointRouteBuilder endpoints, Func<StubAtlServer> current)
     {
-        // TestPorts owns the port lease AND the rebind-retry (HttpListener cannot adopt the
-        // lease socket, so losing the takeover window retries on a fresh port)
-        (_listener, Url) = PortAllocator.StartHttpListener();
-        _ = Task.Run(async () =>
-        {
-            while (_listener.IsListening)
-            {
-                try
-                {
-                    var context = await _listener.GetContextAsync();
-                    try
-                    {
-                        Handle(context);
-                    }
-                    finally
-                    {
-                        context.Response.Close();
-                    }
-                }
-                catch (HttpListenerException)
-                {
-                    break;
-                }
-                catch (ObjectDisposedException)
-                {
-                    break;
-                }
-            }
-        });
+        endpoints.MapGet("/v1/share-codes/{code}", (string code) => current().ShareCode(code))
+            .RequireHost("api.atlauncher.com");
+
+        var cdn = endpoints.MapGroup("/containers/atl").RequireHost("download.nodecdn.net");
+        cdn.MapGet("/launcher/json/packsnew.json", () => current().PacksNew());
+        cdn.MapGet("/packs/{safe}/versions/{version}/Configs.json",
+            (string safe, string version) => current().GetConfigsJson(safe, version));
+        cdn.MapGet("/packs/{safe}/versions/{version}/Configs.zip",
+            (string safe, string version) => current().GetConfigsZip(safe, version));
+        cdn.MapGet("/{**path}", (string path) => current().Download(path));
     }
 
-    public string Url { get; }
+    /// <summary>The absolute base URL the stub answers on; payload builders use it for download links.</summary>
+    public string Url => BaseUrl;
 
     public string PacksNewJson { get; set; } = "[]";
 
@@ -75,84 +55,41 @@ internal sealed class StubAtlServer : IDisposable
     /// <summary>Payloads served per path segment name, e.g. Downloads["required.jar"].</summary>
     public Dictionary<string, byte[]> Downloads { get; } = new(StringComparer.Ordinal);
 
-    private void Handle(HttpListenerContext ctx)
+    internal IResult PacksNew() => Results.Text(PacksNewJson, "application/json");
+
+    internal IResult ShareCode(string code) =>
+        ShareCodes.TryGetValue(code, out var shareCode)
+            ? Results.Text(shareCode, "application/json")
+            : Results.NotFound();
+
+    internal IResult GetConfigsJson(string safe, string version) =>
+        ConfigsJson.TryGetValue($"{safe}/{version}", out var configsJson)
+            ? Results.Text(configsJson, "application/json")
+            : Results.NotFound();
+
+    internal IResult GetConfigsZip(string safe, string version) =>
+        ConfigsZip.TryGetValue($"{safe}/{version}", out var configsZip)
+            ? Results.Bytes(configsZip, "application/zip")
+            : Results.NotFound();
+
+    internal IResult Download(string path)
     {
-        var url = ctx.Request.Url ?? throw new InvalidOperationException("the HTTP request has no URL");
-        var path = url.AbsolutePath;
-
-        byte[] body;
-        if (path == "/launcher/json/packsnew.json")
-        {
-            body = Encoding.UTF8.GetBytes(PacksNewJson);
-        }
-        else if (path.StartsWith("/share-codes/", StringComparison.Ordinal))
-        {
-            var code = path["/share-codes/".Length..];
-            if (!ShareCodes.TryGetValue(code, out var shareCode))
-            {
-                ctx.Response.StatusCode = 404;
-                return;
-            }
-
-            body = Encoding.UTF8.GetBytes(shareCode);
-        }
-        else if (path.StartsWith("/packs/", StringComparison.Ordinal)
-                 && path.EndsWith("/Configs.json", StringComparison.Ordinal))
-        {
-            var key = ConfigsKey(path, "/Configs.json");
-            if (!ConfigsJson.TryGetValue(key, out var configsJson))
-            {
-                ctx.Response.StatusCode = 404;
-                return;
-            }
-
-            body = Encoding.UTF8.GetBytes(configsJson);
-        }
-        else if (path.StartsWith("/packs/", StringComparison.Ordinal)
-                 && path.EndsWith("/Configs.zip", StringComparison.Ordinal))
-        {
-            var key = ConfigsKey(path, "/Configs.zip");
-            if (!ConfigsZip.TryGetValue(key, out var configsZip))
-            {
-                ctx.Response.StatusCode = 404;
-                return;
-            }
-
-            body = configsZip;
-        }
-        else
-        {
-            var name = path.Split('/', StringSplitOptions.RemoveEmptyEntries).LastOrDefault() ?? "";
-            if (!Downloads.TryGetValue(name, out var payload))
-            {
-                ctx.Response.StatusCode = 404;
-                return;
-            }
-
-            body = payload;
-        }
-
-        ctx.Response.StatusCode = 200;
-        ctx.Response.ContentLength64 = body.Length;
-        ctx.Response.OutputStream.Write(body);
+        var name = path.Split('/', StringSplitOptions.RemoveEmptyEntries).LastOrDefault() ?? "";
+        return Downloads.TryGetValue(name, out var payload)
+            ? Results.Bytes(payload)
+            : Results.NotFound();
     }
+}
 
-    /// <summary>"/packs/{safe}/versions/{ver}/Configs.json" -> "{safe}/{ver}".</summary>
-    private static string ConfigsKey(string path, string suffix)
+internal static class StubAtlExtensions
+{
+    /// <summary>Configures the ATLauncher CDN and API stub on the official hosts over
+    /// <see cref="Microsoft.AspNetCore.TestHost.TestServer"/>.</summary>
+    public static StubAtlServer UseAtlStub(this IWebHostBuilder builder)
     {
-        var relative = path.TrimStart('/');                     // packs/{safe}/versions/{ver}{suffix}
-        var middle = relative["packs/".Length..^suffix.Length]; // {safe}/versions/{ver}
-        var separator = middle.IndexOf("/versions/", StringComparison.Ordinal);
-        return middle[..separator] + "/" + middle[(separator + "/versions/".Length)..];
-    }
-
-    public void Dispose()
-    {
-        try
-        {
-            _listener.Close();
-        }
-        catch (ObjectDisposedException) { }
+        var stub = new StubAtlServer();
+        builder.UseStubEndpoints(endpoints => StubAtlServer.MapEndpoints(endpoints, () => stub));
+        return stub;
     }
 }
 

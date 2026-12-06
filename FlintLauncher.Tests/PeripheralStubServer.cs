@@ -1,30 +1,29 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // SPDX-FileCopyrightText: 2026 FlintLauncher Contributors
-//
-// In-process HttpListener stub for the peripheral-feature tests (Imgur upload/album, news feed,
-// paste uploads) — the same free-port pattern as AuthStubServer/NetTests' TestHttpServer.
-// Every request is recorded with its raw body bytes (multipart bodies are binary) and the
-// response is driven by the Responder delegate.
 
-using System.Net;
 using System.Text;
+using FlintLauncher.ExternalApi.Paste;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
 using Xunit;
 
 namespace FlintLauncher.Tests;
 
-internal sealed class PeripheralStubServer : IDisposable
+public sealed class PeripheralStubServer : IWebHostStub<PeripheralStubServer>
 {
-    private readonly HttpListener _listener;
+    private static readonly string[] Hosts =
+    [
+        "api.imgur.com",
+        "mclo.gs",
+        "hastebin.com",
+        ..PasteClient.Types.Select(type => new Uri(type.DefaultBase).Host),
+    ];
 
-    public PeripheralStubServer()
-    {
-        // TestPorts owns the port lease AND the rebind-retry (HttpListener cannot adopt the
-        // lease socket, so losing the takeover window retries on a fresh port)
-        (_listener, BaseUrl) = PortAllocator.StartHttpListener();
-        _ = Task.Run(ListenLoop);
-    }
-
-    public string BaseUrl { get; }
+    public static void MapEndpoints(IEndpointRouteBuilder endpoints, Func<PeripheralStubServer> current) =>
+        endpoints.Map("/{**path}", ctx => current().HandleAsync(ctx)).RequireHost(Hosts);
+    private readonly Lock _recordLock = new();
 
     public List<CapturedRequest> Requests { get; } = [];
 
@@ -34,89 +33,43 @@ internal sealed class PeripheralStubServer : IDisposable
     /// <summary>The last recorded request for a path, or null.</summary>
     public CapturedRequest? Request(string path)
     {
-        lock (Requests)
+        lock (_recordLock)
         {
             return Requests.LastOrDefault(r => r.Path == path);
         }
     }
 
-    public void Dispose()
+    internal async Task HandleAsync(HttpContext ctx)
     {
-        try
-        {
-            _listener.Close();
-        }
-        catch (ObjectDisposedException) { }
-    }
-
-    private async Task ListenLoop()
-    {
-        while (_listener.IsListening)
-        {
-            HttpListenerContext context;
-            try
-            {
-                context = await _listener.GetContextAsync();
-            }
-            catch (Exception)
-            {
-                break;
-            }
-
-            try
-            {
-                Handle(context);
-            }
-            catch (Exception)
-            {
-                // never let a stub bug crash the listener loop
-            }
-            finally
-            {
-                try
-                {
-                    context.Response.Close();
-                }
-                catch (Exception)
-                {
-                    // best-effort close: the client has already moved on
-                }
-            }
-        }
-    }
-
-    private void Handle(HttpListenerContext ctx)
-    {
-        using var bodyStream = new MemoryStream();
-        ctx.Request.InputStream.CopyTo(bodyStream);
-
-        var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var key in ctx.Request.Headers.AllKeys)
-        {
-            if (key is not null)
-            {
-                headers[key] = ctx.Request.Headers[key] ?? "";
-            }
-        }
-
-        var url = ctx.Request.Url ?? throw new InvalidOperationException("the HTTP request has no URL");
-        var recorded = new CapturedRequest(ctx.Request.HttpMethod, url.AbsolutePath, headers,
-            bodyStream.ToArray());
-        lock (Requests)
+        var body = await TestHttp.ReadBodyAsync(ctx.Request);
+        var recorded = new CapturedRequest(
+            ctx.Request.Method,
+            ctx.Request.Path.Value ?? "",
+            TestHttp.Headers(ctx.Request),
+            body);
+        lock (_recordLock)
         {
             Requests.Add(recorded);
         }
 
-        var (status, body, reason) = Responder?.Invoke(recorded) ?? (200, "{}", "OK");
-        ctx.Response.StatusCode = status;
-        ctx.Response.StatusDescription = reason;
-        var bytes = Encoding.UTF8.GetBytes(body);
-        ctx.Response.ContentLength64 = bytes.Length;
-        ctx.Response.OutputStream.Write(bytes);
+        var (status, responseBody, reason) = Responder?.Invoke(recorded) ?? (200, "{}", "OK");
+        await TestHttp.WriteAsync(ctx.Response, status, responseBody, reason: reason);
     }
 }
 
-internal sealed record CapturedRequest(
+internal static class StubPeripheralExtensions
+{
+    /// <summary>Configures the peripheral stub on the official Imgur and paste-provider
+    /// hosts over <see cref="Microsoft.AspNetCore.TestHost.TestServer"/>.</summary>
+    public static PeripheralStubServer UsePeripheralStub(this IWebHostBuilder builder)
+    {
+        var stub = new PeripheralStubServer();
+        builder.UseStubEndpoints(endpoints => PeripheralStubServer.MapEndpoints(endpoints, () => stub));
+        return stub;
+    }
+}
+
+public sealed record CapturedRequest(
     string Method,
     string Path,
     Dictionary<string, string> Headers,

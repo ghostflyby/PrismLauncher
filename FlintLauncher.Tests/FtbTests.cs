@@ -1,12 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // SPDX-FileCopyrightText: 2026 FlintLauncher Contributors
-//
-// Tests for the FTB App API platform: the /modpack/all index, the pack description and the
-// version payload parsing, and the end-to-end pack install against the stub servers (instance
-// layout, component ids, files by their path/type, sha1 verification, CurseForge resolution
-// and the blocked file flow) — the Flame stub backs the CurseForge file resolver. Each test
-// suite builds its own FtbClient/FlameClient clients pointed at the stubs (per-instance BaseUrl,
-// nothing process-global to restore).
 
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -20,31 +13,28 @@ using Xunit;
 
 namespace FlintLauncher.Tests;
 
-public class FtbTests : IDisposable
+public class FtbTests : IClassFixture<StubFixture<StubFtbServer, StubFlameServer>>, IDisposable
 {
     private readonly ModrinthClient _modrinthApi;
     private readonly HttpClient _http;
     private readonly FlameClient _flameApi = new();
-    private readonly FtbClient _ftbApi;
+    private readonly FtbClient _ftbApi = new();
     private readonly string _root = Path.Combine(Path.GetTempPath(), $"flint-ftb-{Guid.NewGuid():N}");
     private readonly TestGlobalSettings _global = new();
-    private readonly StubFtbServer _server = new();
-    private readonly StubFlameServer _flameServer = new();
+    private readonly StubFtbServer _server;
+    private readonly StubFlameServer _flameServer;
     private readonly byte[] _cfBytes = "ftb curseforge-resolved mod payload"u8.ToArray();
 
-    public FtbTests()
+    public FtbTests(StubFixture<StubFtbServer, StubFlameServer> stub)
     {
-        (_modrinthApi, _http) = TestModrinthApi.Unreachable();
+        (_modrinthApi, _) = TestModrinthApi.Unreachable();
         Directory.CreateDirectory(_root);
-        _ftbApi = new FtbClient(new FtbClientOptions { BaseUrl = _server.Url });
-        // the FTB install resolves CurseForge-only files through the Flame layer
-        _flameApi.Options.BaseUrl = _flameServer.Url;
+        (_server, _flameServer) = stub.Reset();
+        _http = stub.Client;
     }
 
     public void Dispose()
     {
-        _server.Dispose();
-        _flameServer.Dispose();
         try
         {
             Directory.Delete(_root, recursive: true);
@@ -75,7 +65,7 @@ public class FtbTests : IDisposable
     {
         _server.ModpacksIndexJson = """{"packs":[42, 43]}""";
 
-        var packs = await _ftbApi.Packs.All().SendTo(TestNet.Http);
+        var packs = await _ftbApi.Packs.All().SendTo(_http);
 
         Assert.Equal(new[] { 42, 43 }, packs);
     }
@@ -86,7 +76,7 @@ public class FtbTests : IDisposable
         var fixture = FtbPackFixture.Create();
         _server.Modpacks[FtbPackFixture.PackId.ToString()] = fixture.PackJson ?? "";
 
-        var pack = await _ftbApi.Packs.ById(FtbPackFixture.PackId).SendTo(TestNet.Http);
+        var pack = await _ftbApi.Packs.ById(FtbPackFixture.PackId).SendTo(_http);
 
         Assert.Equal(42, pack.Id);
         Assert.Equal("Test FTB Pack", pack.Name);
@@ -119,7 +109,7 @@ public class FtbTests : IDisposable
         fixture.Register(_server);
 
         var version = await _ftbApi.Packs.Version(FtbPackFixture.PackId, FtbPackFixture.VersionId)
-            .SendTo(TestNet.Http);
+            .SendTo(_http);
 
         Assert.Equal(FtbPackFixture.VersionId, version.Id);
         Assert.Equal(42, version.Parent);

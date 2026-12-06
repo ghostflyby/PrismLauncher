@@ -23,27 +23,23 @@ using PackwizModel = FlintLauncher.Core.ModPlatform.Packwiz.Packwiz;
 namespace FlintLauncher.Tests;
 
 [Collection("ModrinthApi")]
-public class GetModDependenciesTaskTests : IDisposable
+public class GetModDependenciesTaskTests : IClassFixture<StubFixture<StubModrinthServer>>, IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), $"flint-deps-{Guid.NewGuid():N}");
-    private readonly StubModrinthServer _server = new();
+    private readonly StubModrinthServer _server;
     private readonly ModInstallTestEnv _env;
-
-    private readonly ModrinthClient _modrinth;
+    private readonly ModrinthClient _modrinth = new();
     private readonly HttpClient _http;
 
-    public GetModDependenciesTaskTests()
+    public GetModDependenciesTaskTests(StubFixture<StubModrinthServer> stub)
     {
         Directory.CreateDirectory(_root);
-        (_modrinth, _http) = TestModrinthApi.At(_server.Url);
+        _server = stub.Reset();
+        _http = stub.Client;
         _env = new ModInstallTestEnv(_root);
     }
 
-    public void Dispose()
-    {
-        _server.Dispose();
-        _env.Dispose();
-    }
+    public void Dispose() => _env.Dispose();
 
     private string ModsDir => Path.Combine(_root, "mods");
 
@@ -279,25 +275,23 @@ public class GetModDependenciesTaskTests : IDisposable
 }
 
 [Collection("FlameApi")]
-public class GetModDependenciesFlameTests : IDisposable
+public class GetModDependenciesFlameTests : IClassFixture<StubFixture<StubFlameServer>>, IDisposable
 {
     private readonly FlameClient _flameApi = new();
     private readonly string _root = Path.Combine(Path.GetTempPath(), $"flint-deps-flame-{Guid.NewGuid():N}");
-    private readonly StubFlameServer _server = new();
+    private readonly StubFlameServer _server;
     private readonly ModInstallTestEnv _env;
+    private readonly HttpClient _http;
 
-    public GetModDependenciesFlameTests()
+    public GetModDependenciesFlameTests(StubFixture<StubFlameServer> stub)
     {
         Directory.CreateDirectory(_root);
-        _flameApi.Options.BaseUrl = _server.Url;
+        _server = stub.Reset();
+        _http = stub.Client;
         _env = new ModInstallTestEnv(_root);
     }
 
-    public void Dispose()
-    {
-        _server.Dispose();
-        _env.Dispose();
-    }
+    public void Dispose() => _env.Dispose();
 
     [Fact]
     public async Task FlameDependency_ResolvedThroughFileIds()
@@ -334,7 +328,7 @@ public class GetModDependenciesFlameTests : IDisposable
         };
 
         var task = new GetModDependenciesTask(instance, model,
-            [new GetModDependenciesTask.PackDependency(packA, verA)], modrinth: TestModrinthApi.Unreachable().Client, http: TestModrinthApi.Unreachable().Http, flame: _flameApi);
+            [new GetModDependenciesTask.PackDependency(packA, verA)], modrinth: TestModrinthApi.Unreachable().Client, http: _http, flame: _flameApi);
         await task.RunAsync(CancellationToken.None);
 
         var dep = Assert.Single(task.GetDependencies());

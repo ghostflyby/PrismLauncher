@@ -1,18 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // SPDX-FileCopyrightText: 2026 FlintLauncher Contributors
-//
-// Tests for the Net stack: download-completion checksum/verify gates, HttpMetaCache
-// persistence (Prism-compatible JSON index), and live requests against a local HTTP server
-// (304 revalidation, checksums, retry).
 
 using System.Net;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
-using System.Text;
 using FlintLauncher.Core.Net;
 using FlintLauncher.Core.Tasks;
 using FlintLauncher.ExternalApi.Ftb;
 using FlintLauncher.ExternalApi.Paste;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.TestHost;
 using TruePath;
 using TruePath.SystemIo;
 using Xunit;
@@ -39,16 +37,11 @@ public class NetTests : IDisposable
     [Fact]
     public async Task Download_WrongChecksum_FailsAndLeavesNoTarget()
     {
-        using var server = new TestHttpServer(ctx =>
-        {
-            var body = "hello world"u8.ToArray();
-            ctx.Response.StatusCode = 200;
-            ctx.Response.ContentLength64 = body.Length;
-            ctx.Response.OutputStream.Write(body);
-        });
+        await using var app = await TestStubBuilderExtensions.StartStubAppAsync(e => e.MapGet("/file", () => Results.Text("hello world")));
+        using var client = app.GetTestClient();
 
         var target = TempPath("checksum.bin");
-        var request = HttpDownloadTask.ToFile(new Uri(server.Url + "/file"), new AbsolutePath(target), TestNet.Http);
+        var request = HttpDownloadTask.ToFile(new Uri($"{TestStubBuilderExtensions.DefaultBaseUrl}/file"), new AbsolutePath(target), client);
         request.RequireChecksum(HashAlgorithmName.SHA1, new string('0', 40));
 
         await Assert.ThrowsAsync<InvalidOperationException>(
@@ -59,16 +52,11 @@ public class NetTests : IDisposable
     [Fact]
     public async Task Download_ChecksumHex_IsCaseInsensitive()
     {
-        using var server = new TestHttpServer(ctx =>
-        {
-            var body = "hello world"u8.ToArray();
-            ctx.Response.StatusCode = 200;
-            ctx.Response.ContentLength64 = body.Length;
-            ctx.Response.OutputStream.Write(body);
-        });
+        await using var app = await TestStubBuilderExtensions.StartStubAppAsync(e => e.MapGet("/file", () => Results.Text("hello world")));
+        using var client = app.GetTestClient();
 
         var target = TempPath("checksum-case.bin");
-        var request = HttpDownloadTask.ToFile(new Uri(server.Url + "/file"), new AbsolutePath(target), TestNet.Http);
+        var request = HttpDownloadTask.ToFile(new Uri($"{TestStubBuilderExtensions.DefaultBaseUrl}/file"), new AbsolutePath(target), client);
         request.RequireChecksum(HashAlgorithmName.SHA1,
             Convert.ToHexString(SHA1.HashData("hello world"u8.ToArray())).ToUpperInvariant());
 
@@ -79,16 +67,11 @@ public class NetTests : IDisposable
     [Fact]
     public async Task Download_VerifyGate_Rejection_FailsAndLeavesNoTarget()
     {
-        using var server = new TestHttpServer(ctx =>
-        {
-            var body = "unparseable-body"u8.ToArray();
-            ctx.Response.StatusCode = 200;
-            ctx.Response.ContentLength64 = body.Length;
-            ctx.Response.OutputStream.Write(body);
-        });
+        await using var app = await TestStubBuilderExtensions.StartStubAppAsync(e => e.MapGet("/file", () => Results.Text("unparseable-body")));
+        using var client = app.GetTestClient();
 
         var target = TempPath("gate.bin");
-        var request = HttpDownloadTask.ToFile(new Uri(server.Url + "/file"), new AbsolutePath(target), TestNet.Http);
+        var request = HttpDownloadTask.ToFile(new Uri($"{TestStubBuilderExtensions.DefaultBaseUrl}/file"), new AbsolutePath(target), client);
         request.Verify(_ => false);
 
         await Assert.ThrowsAsync<InvalidOperationException>(
@@ -99,14 +82,11 @@ public class NetTests : IDisposable
     [Fact]
     public async Task Download_EmptyBody_WithChecksumOfEmpty_Commits()
     {
-        using var server = new TestHttpServer(ctx =>
-        {
-            ctx.Response.StatusCode = 200;
-            ctx.Response.ContentLength64 = 0;
-        });
+        await using var app = await TestStubBuilderExtensions.StartStubAppAsync(e => e.MapGet("/file", () => Results.Bytes([])));
+        using var client = app.GetTestClient();
 
         var target = TempPath("empty.bin");
-        var request = HttpDownloadTask.ToFile(new Uri(server.Url + "/file"), new AbsolutePath(target), TestNet.Http);
+        var request = HttpDownloadTask.ToFile(new Uri($"{TestStubBuilderExtensions.DefaultBaseUrl}/file"), new AbsolutePath(target), client);
         request.RequireChecksum(HashAlgorithmName.SHA1,
             Convert.ToHexString(SHA1.HashData([])).ToLowerInvariant());
 
@@ -118,14 +98,11 @@ public class NetTests : IDisposable
     [Fact]
     public async Task Download_EmptyBody_WithNonEmptyChecksum_Fails()
     {
-        using var server = new TestHttpServer(ctx =>
-        {
-            ctx.Response.StatusCode = 200;
-            ctx.Response.ContentLength64 = 0;
-        });
+        await using var app = await TestStubBuilderExtensions.StartStubAppAsync(e => e.MapGet("/file", () => Results.Bytes([])));
+        using var client = app.GetTestClient();
 
         var target = TempPath("empty-bad.bin");
-        var request = HttpDownloadTask.ToFile(new Uri(server.Url + "/file"), new AbsolutePath(target), TestNet.Http);
+        var request = HttpDownloadTask.ToFile(new Uri($"{TestStubBuilderExtensions.DefaultBaseUrl}/file"), new AbsolutePath(target), client);
         request.RequireChecksum(HashAlgorithmName.SHA1, new string('0', 40));
 
         await Assert.ThrowsAsync<InvalidOperationException>(
@@ -144,7 +121,7 @@ public class NetTests : IDisposable
 
         long timestamp;
         {
-            using var cache = new HttpMetaCache(new AbsolutePath(indexPath));
+            using var cache = new HttpMetaCache(new AbsolutePath(indexPath)) { Http = TestNet.Http };
             cache.AddBase("META", new AbsolutePath(basePath));
 
             var file = Path.Combine(basePath, "net.minecraft/index.json");
@@ -190,7 +167,7 @@ public class NetTests : IDisposable
         Assert.Contains("\"base\":\"路径/é/日本語\"", json);
         Assert.DoesNotContain("\\u8DEF", json);
 
-        using var cache2 = new HttpMetaCache(new AbsolutePath(indexPath));
+        using var cache2 = new HttpMetaCache(new AbsolutePath(indexPath)) { Http = TestNet.Http };
         cache2.AddBase("META", new AbsolutePath(basePath));
         cache2.Load();
 
@@ -209,7 +186,7 @@ public class NetTests : IDisposable
         var file = Path.Combine(basePath, "f.json");
         File.WriteAllText(file, "{}");
 
-        using var cache = new HttpMetaCache(new AbsolutePath(indexPath));
+        using var cache = new HttpMetaCache(new AbsolutePath(indexPath)) { Http = TestNet.Http };
         cache.AddBase("general", new AbsolutePath(basePath));
         var entry = cache.ResolveEntry("general", "f.json");
         entry.IsStale = false;
@@ -244,7 +221,7 @@ public class NetTests : IDisposable
         File.WriteAllText(file, "{}");
 
         // seed a valid ledger exactly like MetaCache_SaveLoad_RoundTrip
-        using (var cache = new HttpMetaCache(new AbsolutePath(indexPath)))
+        using (var cache = new HttpMetaCache(new AbsolutePath(indexPath)) { Http = TestNet.Http })
         {
             cache.AddBase("general", new AbsolutePath(basePath));
             var entry = cache.ResolveEntry("general", "f.json");
@@ -262,7 +239,7 @@ public class NetTests : IDisposable
         // ledger file (here: chmod 000) must not make the host fail to start.
         File.SetUnixFileMode(indexPath, UnixFileMode.None);
 
-        var cache2 = new HttpMetaCache(new AbsolutePath(indexPath));
+        var cache2 = new HttpMetaCache(new AbsolutePath(indexPath)) { Http = TestNet.Http };
         cache2.AddBase("general", new AbsolutePath(basePath));
         var ex = Record.Exception(cache2.Load);
         Assert.Null(ex);
@@ -286,7 +263,7 @@ public class NetTests : IDisposable
         File.WriteAllText(file, "{}");
 
         // seed a valid ledger (as above) so the test can tell "skipped" from "loaded"
-        using (var cache = new HttpMetaCache(new AbsolutePath(indexPath)))
+        using (var cache = new HttpMetaCache(new AbsolutePath(indexPath)) { Http = TestNet.Http })
         {
             cache.AddBase("general", new AbsolutePath(basePath));
             var entry = cache.ResolveEntry("general", "f.json");
@@ -303,7 +280,7 @@ public class NetTests : IDisposable
         // ledger held under an exclusive handle (FileShare.None) must not make Load() throw.
         using (File.Open(indexPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
         {
-            using var cache2 = new HttpMetaCache(new AbsolutePath(indexPath));
+            using var cache2 = new HttpMetaCache(new AbsolutePath(indexPath)) { Http = TestNet.Http };
             cache2.AddBase("general", new AbsolutePath(basePath));
             var ex = Record.Exception(cache2.Load);
             Assert.Null(ex);
@@ -334,7 +311,7 @@ public class NetTests : IDisposable
         File.WriteAllText(file, "{}");
 
         // seed a valid entry exactly like MetaCache_SaveLoad_RoundTrip
-        using var cache = new HttpMetaCache(new AbsolutePath(indexPath));
+        using var cache = new HttpMetaCache(new AbsolutePath(indexPath)) { Http = TestNet.Http };
         cache.AddBase("general", new AbsolutePath(basePath));
         var entry = cache.ResolveEntry("general", "locked.json");
         entry.IsStale = false;
@@ -361,16 +338,11 @@ public class NetTests : IDisposable
     [Fact]
     public async Task Download_ToFile_WithChecksum()
     {
-        using var server = new TestHttpServer(ctx =>
-        {
-            var body = "file-content-0123456789"u8.ToArray();
-            ctx.Response.StatusCode = 200;
-            ctx.Response.ContentLength64 = body.Length;
-            ctx.Response.OutputStream.Write(body);
-        });
+        await using var app = await TestStubBuilderExtensions.StartStubAppAsync(e => e.MapGet("/file", () => Results.Text("file-content-0123456789")));
+        using var client = app.GetTestClient();
 
         var target = TempPath("download.bin");
-        var request = HttpDownloadTask.ToFile(new Uri(server.Url + "/file"), new AbsolutePath(target), TestNet.Http);
+        var request = HttpDownloadTask.ToFile(new Uri($"{TestStubBuilderExtensions.DefaultBaseUrl}/file"), new AbsolutePath(target), client);
         request.RequireChecksum(
             HashAlgorithmName.SHA1,
             Convert.ToHexString(SHA1.HashData("file-content-0123456789"u8.ToArray())).ToLowerInvariant());
@@ -384,31 +356,29 @@ public class NetTests : IDisposable
     {
         var servedBody = "cached-body"u8.ToArray();
         var requestCount = 0;
-        using var server = new TestHttpServer(ctx =>
+        await using var app = await TestStubBuilderExtensions.StartStubAppAsync(e => e.MapGet("/thing.txt", (HttpContext ctx) =>
         {
             requestCount++;
-            var etag = "\"v1\"";
-            if (ctx.Request.Headers["If-None-Match"] == etag)
+            const string etag = "\"v1\"";
+            if (ctx.Request.Headers.IfNoneMatch == etag)
             {
-                ctx.Response.StatusCode = 304;
-                return;
+                return Results.StatusCode(StatusCodes.Status304NotModified);
             }
 
-            ctx.Response.StatusCode = 200;
-            ctx.Response.Headers["ETag"] = etag;
-            ctx.Response.ContentLength64 = servedBody.Length;
-            ctx.Response.OutputStream.Write(servedBody);
-        });
+            ctx.Response.Headers.ETag = etag;
+            return Results.Bytes(servedBody);
+        }));
+        using var client = app.GetTestClient();
 
         var indexPath = TempPath("metacache");
         var basePath = TempPath("cache");
         Directory.CreateDirectory(basePath);
-        var cache = new HttpMetaCache(new AbsolutePath(indexPath));
+        var cache = new HttpMetaCache(new AbsolutePath(indexPath)) { Http = client };
         cache.AddBase("general", new AbsolutePath(basePath));
 
         // first fetch: downloads and records the entry
         var entry = cache.ResolveEntry("general", "thing.txt");
-        var first = HttpDownloadTask.Cached(cache, new Uri(server.Url + "/thing.txt"), entry, RequestOptions.MakeEternal);
+        var first = HttpDownloadTask.Cached(cache, new Uri($"{TestStubBuilderExtensions.DefaultBaseUrl}/thing.txt"), entry, RequestOptions.MakeEternal);
         await first.DownloadAsync(null, CancellationToken.None);
         Assert.Equal(1, requestCount);
         Assert.Equal("cached-body", await entry.GetFullPath().ReadAllTextAsync());
@@ -417,7 +387,7 @@ public class NetTests : IDisposable
         // second fetch: server answers 304, local data is used (no rewrite)
         var entry2 = cache.ResolveEntry("general", "thing.txt");
         Assert.False(entry2.IsStale);
-        var second = HttpDownloadTask.Cached(cache, new Uri(server.Url + "/thing.txt"), entry2);
+        var second = HttpDownloadTask.Cached(cache, new Uri($"{TestStubBuilderExtensions.DefaultBaseUrl}/thing.txt"), entry2);
         await second.DownloadAsync(null, CancellationToken.None);
         Assert.Equal(2, requestCount);
         Assert.Equal("cached-body", await entry2.GetFullPath().ReadAllTextAsync());
@@ -548,25 +518,21 @@ public class NetTests : IDisposable
     public async Task Download_AutoRetry_On429()
     {
         var attempts = 0;
-        using var server = new TestHttpServer(ctx =>
+        await using var app = await TestStubBuilderExtensions.StartStubAppAsync(e => e.MapGet("/x", (HttpContext ctx) =>
         {
-            attempts++;
-            if (attempts < 3)
+            if (Interlocked.Increment(ref attempts) < 3)
             {
-                ctx.Response.StatusCode = 429;
-                ctx.Response.Headers["Retry-After"] = "0";
-                return;
+                ctx.Response.Headers.RetryAfter = "0";
+                return Results.StatusCode(StatusCodes.Status429TooManyRequests);
             }
 
-            ctx.Response.StatusCode = 200;
-            var body = "ok"u8.ToArray();
-            ctx.Response.ContentLength64 = body.Length;
-            ctx.Response.OutputStream.Write(body);
-        });
+            return Results.Text("ok");
+        }));
 
         var target = TempPath("retry-429.txt");
-        var request = HttpDownloadTask.ToFile(new Uri(server.Url + "/x"), new AbsolutePath(target),
-            TestNet.Http, RequestOptions.AutoRetry);
+        using var client = TestNet.Over(app.GetTestServer().CreateHandler());
+        var request = HttpDownloadTask.ToFile(new Uri($"{TestStubBuilderExtensions.DefaultBaseUrl}/x"), new AbsolutePath(target),
+            client, RequestOptions.AutoRetry);
         await request.DownloadAsync(null, CancellationToken.None);
         Assert.Equal(3, attempts);
         Assert.Equal("ok", await File.ReadAllTextAsync(target));
@@ -579,26 +545,25 @@ public class NetTests : IDisposable
         // refresh of changed content (validate consumed the hash against the old value)
         // and left the entry md5 stale forever
         var requestCount = 0;
-        using var server = new TestHttpServer(ctx =>
+        await using var app = await TestStubBuilderExtensions.StartStubAppAsync(e => e.MapGet("/thing.txt", (HttpContext ctx) =>
         {
             requestCount++;
             var (etag, body) = requestCount == 1
                 ? ("\"v1\"", "content-v1"u8.ToArray())
                 : ("\"v2\"", "content-v2-updated"u8.ToArray());
-            ctx.Response.StatusCode = 200;
-            ctx.Response.Headers["ETag"] = etag;
-            ctx.Response.ContentLength64 = body.Length;
-            ctx.Response.OutputStream.Write(body);
-        });
+            ctx.Response.Headers.ETag = etag;
+            return Results.Bytes(body);
+        }));
+        using var client = app.GetTestClient();
 
         var indexPath = TempPath("metacache");
         var basePath = TempPath("cache");
         Directory.CreateDirectory(basePath);
-        var cache = new HttpMetaCache(new AbsolutePath(indexPath));
+        var cache = new HttpMetaCache(new AbsolutePath(indexPath)) { Http = client };
         cache.AddBase("general", new AbsolutePath(basePath));
 
         var entry = cache.ResolveEntry("general", "thing.txt");
-        var first = HttpDownloadTask.Cached(cache, new Uri(server.Url + "/thing.txt"), entry);
+        var first = HttpDownloadTask.Cached(cache, new Uri($"{TestStubBuilderExtensions.DefaultBaseUrl}/thing.txt"), entry);
         await first.DownloadAsync(null, CancellationToken.None);
         Assert.Equal("content-v1", await entry.GetFullPath().ReadAllTextAsync());
         Assert.Equal("\"v1\"", entry.Etag);
@@ -609,7 +574,7 @@ public class NetTests : IDisposable
         // refresh must succeed and re-record the new body's md5/etag
         var entry2 = cache.ResolveEntry("general", "thing.txt");
         Assert.False(entry2.IsStale);
-        var second = HttpDownloadTask.Cached(cache, new Uri(server.Url + "/thing.txt"), entry2);
+        var second = HttpDownloadTask.Cached(cache, new Uri($"{TestStubBuilderExtensions.DefaultBaseUrl}/thing.txt"), entry2);
         await second.DownloadAsync(null, CancellationToken.None);
         Assert.Equal("content-v2-updated", await entry2.GetFullPath().ReadAllTextAsync());
         Assert.Equal("\"v2\"", entry2.Etag);
@@ -623,26 +588,25 @@ public class NetTests : IDisposable
         // a body that fails verification is not committed and leaves the ledger entry
         // exactly as it was (old md5/etag preserved for the next resolve)
         var requestCount = 0;
-        using var server = new TestHttpServer(ctx =>
+        await using var app = await TestStubBuilderExtensions.StartStubAppAsync(e => e.MapGet("/thing.txt", (HttpContext ctx) =>
         {
             requestCount++;
             var (etag, body) = requestCount == 1
                 ? ("\"v1\"", "content-v1"u8.ToArray())
                 : ("\"v2\"", "content-v2-poisoned"u8.ToArray());
-            ctx.Response.StatusCode = 200;
-            ctx.Response.Headers["ETag"] = etag;
-            ctx.Response.ContentLength64 = body.Length;
-            ctx.Response.OutputStream.Write(body);
-        });
+            ctx.Response.Headers.ETag = etag;
+            return Results.Bytes(body);
+        }));
+        using var client = app.GetTestClient();
 
         var indexPath = TempPath("metacache");
         var basePath = TempPath("cache");
         Directory.CreateDirectory(basePath);
-        var cache = new HttpMetaCache(new AbsolutePath(indexPath));
+        var cache = new HttpMetaCache(new AbsolutePath(indexPath)) { Http = client };
         cache.AddBase("general", new AbsolutePath(basePath));
 
         var entry = cache.ResolveEntry("general", "thing.txt");
-        var first = HttpDownloadTask.Cached(cache, new Uri(server.Url + "/thing.txt"), entry);
+        var first = HttpDownloadTask.Cached(cache, new Uri($"{TestStubBuilderExtensions.DefaultBaseUrl}/thing.txt"), entry);
         await first.DownloadAsync(null, CancellationToken.None);
         Assert.Equal(Convert.ToHexString(MD5.HashData("content-v1"u8.ToArray())).ToLowerInvariant(),
             entry.Md5Sum);
@@ -651,7 +615,7 @@ public class NetTests : IDisposable
         // must not commit over the target or update the entry
         var entry2 = cache.ResolveEntry("general", "thing.txt");
         Assert.False(entry2.IsStale);
-        var second = HttpDownloadTask.Cached(cache, new Uri(server.Url + "/thing.txt"), entry2);
+        var second = HttpDownloadTask.Cached(cache, new Uri($"{TestStubBuilderExtensions.DefaultBaseUrl}/thing.txt"), entry2);
         second.RequireChecksum(HashAlgorithmName.SHA1,
             Convert.ToHexString(SHA1.HashData("content-v1"u8.ToArray())).ToLowerInvariant());
         await Assert.ThrowsAsync<InvalidOperationException>(
@@ -667,22 +631,17 @@ public class NetTests : IDisposable
     {
         // the sha256 gate and the ledger md5 bookkeeping ride one download: verification
         // consumes the temp-file hash, the ledger records the downloaded body's own md5
-        using var server = new TestHttpServer(ctx =>
-        {
-            var body = "verified-content"u8.ToArray();
-            ctx.Response.StatusCode = 200;
-            ctx.Response.ContentLength64 = body.Length;
-            ctx.Response.OutputStream.Write(body);
-        });
+        await using var app = await TestStubBuilderExtensions.StartStubAppAsync(e => e.MapGet("/verified.txt", () => Results.Text("verified-content")));
+        using var client = app.GetTestClient();
 
         var indexPath = TempPath("metacache");
         var basePath = TempPath("cache");
         Directory.CreateDirectory(basePath);
-        var cache = new HttpMetaCache(new AbsolutePath(indexPath));
+        var cache = new HttpMetaCache(new AbsolutePath(indexPath)) { Http = client };
         cache.AddBase("general", new AbsolutePath(basePath));
 
         var entry = cache.ResolveEntry("general", "verified.txt");
-        var dl = HttpDownloadTask.Cached(cache, new Uri(server.Url + "/verified.txt"), entry);
+        var dl = HttpDownloadTask.Cached(cache, new Uri($"{TestStubBuilderExtensions.DefaultBaseUrl}/verified.txt"), entry);
         dl.RequireChecksum(HashAlgorithmName.SHA256,
             Convert.ToHexString(SHA256.HashData("verified-content"u8.ToArray())).ToLowerInvariant());
         await dl.DownloadAsync(null, CancellationToken.None);
@@ -695,16 +654,11 @@ public class NetTests : IDisposable
     [Fact]
     public async Task FlintHttp_StatusGate_Carries_The_Truncated_Body()
     {
-        using var server = new TestHttpServer(ctx =>
-        {
-            ctx.Response.StatusCode = 404;
-            var body = "nope"u8.ToArray();
-            ctx.Response.ContentLength64 = body.Length;
-            ctx.Response.OutputStream.Write(body);
-        });
+        await using var app = await TestStubBuilderExtensions.StartStubAppAsync(e => e.MapGet("/missing", () => Results.Text("nope", statusCode: 404)));
+        using var client = app.GetTestClient();
 
         var ex = await Assert.ThrowsAsync<FlintHttpException>(() => FlintHttp.GetStringAsync(
-            TestNet.Http, new HttpRequestMessage(HttpMethod.Get, server.Url + "/missing")));
+            client, new HttpRequestMessage(HttpMethod.Get, $"{TestStubBuilderExtensions.DefaultBaseUrl}/missing")));
 
         Assert.Contains("HTTP status 404 for", ex.Reason);
         Assert.Contains("nope", ex.Reason);
@@ -713,10 +667,8 @@ public class NetTests : IDisposable
     [Fact]
     public async Task FlintHttp_ConnectionError_Surfaces_As_FlintHttpException()
     {
-        // port 9 (discard): connection refused — the envelope callers catch
-        // FlintHttpException, so the transport error must arrive as one
         var ex = await Assert.ThrowsAsync<FlintHttpException>(() => FlintHttp.GetStringAsync(
-            TestNet.Http, new HttpRequestMessage(HttpMethod.Get, "http://127.0.0.1:9/x")));
+            TestNet.Unreachable(), new HttpRequestMessage(HttpMethod.Get, "http://unreachable.invalid/x")));
 
         Assert.NotEmpty(ex.Reason);
     }
@@ -724,11 +676,12 @@ public class NetTests : IDisposable
     [Fact]
     public async Task Download_Fails_On404_WithStatus()
     {
-        using var server = new TestHttpServer(ctx => { ctx.Response.StatusCode = 404; });
+        await using var app = await TestStubBuilderExtensions.StartStubAppAsync(e => e.MapGet("/missing", () => Results.NotFound()));
+        using var client = app.GetTestClient();
 
         var target = TempPath("missing.bin");
-        var request = HttpDownloadTask.ToFile(new Uri(server.Url + "/missing"), new AbsolutePath(target),
-            TestNet.Http);
+        var request = HttpDownloadTask.ToFile(new Uri($"{TestStubBuilderExtensions.DefaultBaseUrl}/missing"), new AbsolutePath(target),
+            client);
         var failure = await Assert.ThrowsAsync<InvalidOperationException>(() =>
             request.DownloadAsync(null, CancellationToken.None));
 
@@ -738,22 +691,17 @@ public class NetTests : IDisposable
     [Fact]
     public async Task RunAllAsync_RunsManyRequests()
     {
-        using var server = new TestHttpServer(ctx =>
-        {
-            var url = ctx.Request.Url ?? throw new InvalidOperationException("the HTTP request has no URL");
-            var body = Encoding.UTF8.GetBytes(url.AbsolutePath);
-            ctx.Response.StatusCode = 200;
-            ctx.Response.ContentLength64 = body.Length;
-            ctx.Response.OutputStream.Write(body);
-        });
+        await using var app = await TestStubBuilderExtensions.StartStubAppAsync(e =>
+            e.MapGet("/{**path}", (HttpContext ctx) => Results.Text(ctx.Request.Path.Value ?? "")));
+        using var client = app.GetTestClient();
 
         List<HttpDownloadTask> downloads = [];
         var targets = new List<string>();
         for (var i = 0; i < 5; i++)
         {
             var target = TempPath($"item{i}.txt");
-            downloads.Add(HttpDownloadTask.ToFile(new Uri($"{server.Url}/item{i}"), new AbsolutePath(target),
-                TestNet.Http));
+            downloads.Add(HttpDownloadTask.ToFile(new Uri($"{TestStubBuilderExtensions.DefaultBaseUrl}/item{i}"), new AbsolutePath(target),
+                client));
             targets.Add(target);
         }
 
@@ -763,55 +711,6 @@ public class NetTests : IDisposable
         for (var i = 0; i < targets.Count; i++)
         {
             Assert.Equal($"/item{i}", await File.ReadAllTextAsync(targets[i]));
-        }
-    }
-
-    private sealed class TestHttpServer : IDisposable
-    {
-        private readonly HttpListener _listener;
-
-        public TestHttpServer(Action<HttpListenerContext> handler)
-        {
-            // TestPorts owns the port lease AND the rebind-retry (HttpListener cannot adopt
-            // the lease socket, so losing the takeover window retries on a fresh port)
-            (_listener, Url) = PortAllocator.StartHttpListener();
-            _ = Task.Run(async () =>
-            {
-                while (_listener.IsListening)
-                {
-                    try
-                    {
-                        var context = await _listener.GetContextAsync();
-                        try
-                        {
-                            handler(context);
-                        }
-                        finally
-                        {
-                            context.Response.Close();
-                        }
-                    }
-                    catch (HttpListenerException)
-                    {
-                        break;
-                    }
-                    catch (ObjectDisposedException)
-                    {
-                        break;
-                    }
-                }
-            });
-        }
-
-        public string Url { get; }
-
-        public void Dispose()
-        {
-            try
-            {
-                _listener.Close();
-            }
-            catch (ObjectDisposedException) { }
         }
     }
 }

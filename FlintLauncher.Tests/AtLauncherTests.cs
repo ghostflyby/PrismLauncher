@@ -1,13 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // SPDX-FileCopyrightText: 2026 FlintLauncher Contributors
-//
-// Tests for the ATLauncher platform: packsnew.json index parsing, share-code responses,
-// and the end-to-end pack install (Configs.json fetch -> Configs.zip download+extraction
-// with sha1 verification -> md5-verified mod downloads -> instance creation with the
-// net.minecraft/loader components, jar mods and the optional-mod selection honored) —
-// all against the stub ATL server. Each test drives its own AtLauncherClient pointed
-// at the stub (the former process-global DownloadServerUrl/ApiBaseUrl hooks are
-// per-instance state now).
 
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -21,28 +13,23 @@ using Xunit;
 
 namespace FlintLauncher.Tests;
 
-public class AtLauncherTests : IDisposable
+public class AtLauncherTests : IClassFixture<StubFixture<StubAtlServer>>, IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), $"flint-atl-{Guid.NewGuid():N}");
     private readonly TestGlobalSettings _global = new();
-    private readonly StubAtlServer _server = new();
-    private readonly AtLauncherClient _api;
+    private readonly StubAtlServer _server;
+    private readonly HttpClient _http;
+    private readonly AtLauncherClient _api = new();
 
-    public AtLauncherTests()
+    public AtLauncherTests(StubFixture<StubAtlServer> stub)
     {
         Directory.CreateDirectory(_root);
-        // both URL hooks point at the stub (note the trailing slash like the C++ defaults)
-        _api = new AtLauncherClient(new AtLauncherClientOptions
-        {
-            DownloadServerUrl = _server.Url + "/",
-            ApiBaseUrl = _server.Url + "/",
-        });
+        _server = stub.Reset();
+        _http = stub.Client;
     }
 
     public void Dispose()
     {
-        // (the meta lookup hooks are per-task state now — nothing process-global to reset)
-        _server.Dispose();
         try
         {
             Directory.Delete(_root, recursive: true);
@@ -89,7 +76,7 @@ public class AtLauncherTests : IDisposable
     {
         fixture.Register(_server);
         var list = CreateList();
-        var task = new AtLauncherPackInstallTask(fixture.PackName, fixture.VersionName, api: _api, http: TestNet.Http)
+        var task = new AtLauncherPackInstallTask(fixture.PackName, fixture.VersionName, api: _api, http: _http)
         {
             OptionalModsSelection = optionalSelection ?? new Dictionary<string, bool>
             {
@@ -140,7 +127,7 @@ public class AtLauncherTests : IDisposable
                 ["versions"] = new JsonArray(),
             }).ToJsonString();
 
-        var packs = await _api.Packs.Index().SendTo(TestNet.Http);
+        var packs = await _api.Packs.Index().SendTo(_http);
 
         Assert.Equal(2, packs.Count);
         Assert.Equal(1, packs[0].Id);
@@ -180,7 +167,7 @@ public class AtLauncherTests : IDisposable
             },
         }.ToJsonString();
 
-        var response = await _api.ShareCodes.ByCode("goodcode").SendTo(TestNet.Http);
+        var response = await _api.ShareCodes.ByCode("goodcode").SendTo(_http);
 
         Assert.False(response.Error);
         var shareCode = response.Data!;
@@ -301,7 +288,7 @@ public class AtLauncherTests : IDisposable
         fixture.Register(_server);
 
         var list = CreateList();
-        var task = new AtLauncherPackInstallTask(fixture.PackName, fixture.VersionName, api: _api, http: TestNet.Http);
+        var task = new AtLauncherPackInstallTask(fixture.PackName, fixture.VersionName, api: _api, http: _http);
         task.SetName("ATL NoConfigs");
         var wrapped = list.WrapInstanceTask(task);
         await wrapped(TestContext.Current.CancellationToken);
@@ -321,7 +308,7 @@ public class AtLauncherTests : IDisposable
         fixture.Register(_server);
 
         var list = CreateList();
-        var task = new AtLauncherPackInstallTask(fixture.PackName, fixture.VersionName, api: _api, http: TestNet.Http);
+        var task = new AtLauncherPackInstallTask(fixture.PackName, fixture.VersionName, api: _api, http: _http);
         task.SetName("ATL BadSha");
         var wrapped = list.WrapInstanceTask(task);
         await Assert.ThrowsAnyAsync<Exception>(() => wrapped(TestContext.Current.CancellationToken));
@@ -344,7 +331,7 @@ public class AtLauncherTests : IDisposable
         fixture.Register(_server);
 
         var list = CreateList();
-        var task = new AtLauncherPackInstallTask(fixture.PackName, fixture.VersionName, api: _api, http: TestNet.Http);
+        var task = new AtLauncherPackInstallTask(fixture.PackName, fixture.VersionName, api: _api, http: _http);
         task.SetName("ATL BadMd5");
         var wrapped = list.WrapInstanceTask(task);
         await Assert.ThrowsAnyAsync<Exception>(() => wrapped(TestContext.Current.CancellationToken));
@@ -357,11 +344,14 @@ public class AtLauncherTests : IDisposable
         fixture.Register(_server);
 
         var cacheDir = Path.Combine(_root, "cache");
-        var cache = new HttpMetaCache(new AbsolutePath(Path.Combine(_root, "metacache")));
+        var cache = new HttpMetaCache(new AbsolutePath(Path.Combine(_root, "metacache")))
+        {
+            Http = _http,
+        };
         cache.AddBase("ATLauncherPacks", new AbsolutePath(cacheDir));
 
         var list = CreateList();
-        var task = new AtLauncherPackInstallTask(fixture.PackName, fixture.VersionName, api: _api, http: TestNet.Http)
+        var task = new AtLauncherPackInstallTask(fixture.PackName, fixture.VersionName, api: _api, http: _http)
         {
             MetaCache = cache,
             OptionalModsSelection = new Dictionary<string, bool> { ["Optional Selected"] = true },
@@ -393,7 +383,7 @@ public class AtLauncherTests : IDisposable
         _server.ConfigsJson[$"{fixture.SafeName}/{fixture.VersionName}"] = """{"version":"1.0.0"}""";
 
         var list = CreateList();
-        var task = new AtLauncherPackInstallTask(fixture.PackName, fixture.VersionName, api: _api, http: TestNet.Http);
+        var task = new AtLauncherPackInstallTask(fixture.PackName, fixture.VersionName, api: _api, http: _http);
         task.SetName("ATL BadJson");
         var wrapped = list.WrapInstanceTask(task);
         var ex = await Assert.ThrowsAnyAsync<Exception>(() => wrapped(TestContext.Current.CancellationToken));
@@ -436,7 +426,7 @@ public class AtLauncherTests : IDisposable
     {
         var fixture = AtlPackFixture.Create("""{"type":"fabric","choose":true,"metadata":{"loader":"","latest":false,"recommended":false}}""");
         var list = CreateList();
-        var task = new AtLauncherPackInstallTask(fixture.PackName, fixture.VersionName, api: _api, http: TestNet.Http)
+        var task = new AtLauncherPackInstallTask(fixture.PackName, fixture.VersionName, api: _api, http: _http)
         {
             OptionalModsSelection = new Dictionary<string, bool>(),
             ChooseLoaderVersion = (uid, mcVersion) =>
@@ -472,7 +462,7 @@ public class AtLauncherTests : IDisposable
         fixture.Register(_server);
 
         var list = CreateList();
-        var task = new AtLauncherPackInstallTask(fixture.PackName, fixture.VersionName, api: _api, http: TestNet.Http);
+        var task = new AtLauncherPackInstallTask(fixture.PackName, fixture.VersionName, api: _api, http: _http);
         task.SetName("ATL MainClass");
         var wrapped = list.WrapInstanceTask(task);
         await wrapped(TestContext.Current.CancellationToken);
@@ -496,7 +486,7 @@ public class AtLauncherTests : IDisposable
         fixture.Register(_server);
 
         var list = CreateList();
-        var task = new AtLauncherPackInstallTask(fixture.PackName, fixture.VersionName, api: _api, http: TestNet.Http);
+        var task = new AtLauncherPackInstallTask(fixture.PackName, fixture.VersionName, api: _api, http: _http);
         task.SetName("ATL DepMissing");
         var wrapped = list.WrapInstanceTask(task);
         await wrapped(TestContext.Current.CancellationToken);
@@ -519,7 +509,7 @@ public class AtLauncherTests : IDisposable
 
         string? displayed = null;
         var list = CreateList();
-        var task = new AtLauncherPackInstallTask(fixture.PackName, fixture.VersionName, api: _api, http: TestNet.Http)
+        var task = new AtLauncherPackInstallTask(fixture.PackName, fixture.VersionName, api: _api, http: _http)
         {
             DisplayMessage = message => displayed = message,
         };
