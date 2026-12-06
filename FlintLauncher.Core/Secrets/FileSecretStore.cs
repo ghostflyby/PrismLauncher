@@ -8,7 +8,6 @@
 // unix, atomic writes via the TypedJsonFile mechanism. Future backends (Keychain/DPAPI/
 // libsecret) implement the same interface without touching the consumers.
 
-using System.Text.Json.Serialization.Metadata;
 using TruePath;
 
 namespace FlintLauncher.Core.Secrets;
@@ -27,7 +26,7 @@ public interface ISecretStore
 }
 
 /// <summary>The on-disk payload of the transitional backend: one flat name → secret map.
-/// Registered in FlintJsonContext with the rest of the TypedJsonFile roots.</summary>
+/// Registered in StoreJsonContext with the rest of the TypedJsonFile roots.</summary>
 public sealed record SecretsFile
 {
     public const int CurrentVersion = 1;
@@ -41,9 +40,9 @@ public sealed record SecretsFile
 /// <summary>The transitional file backend: &lt;data-root&gt;/secrets.json, 0600 on unix,
 /// atomic temp+rename writes. Not thread-safe across instances; the host keeps exactly one
 /// and serializes through it (a single file, a single writer).</summary>
-public sealed class FileSecretStore(AbsolutePath filePath, JsonTypeInfo<SecretsFile> typeInfo) : ISecretStore
+public sealed class FileSecretStore(AbsolutePath filePath) : ISecretStore
 {
-    private readonly TypedJsonFile<SecretsFile> _file = new(filePath, typeInfo);
+    private readonly TypedJsonFile<SecretsFile> _file = new(filePath, StoreJsonContext.Default.SecretsFile);
 
     /// <summary>The backing file (data-root/secrets.json for the host's instance).</summary>
     public AbsolutePath FilePath => _file.FilePath;

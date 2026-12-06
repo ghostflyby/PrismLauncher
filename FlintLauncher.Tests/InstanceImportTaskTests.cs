@@ -126,19 +126,24 @@ public class InstanceImportTaskTests : IDisposable
         await RunImport(new Uri(zipPath));
 
         // the extracted pack folder landed in the staging instance dir and was renamed; the
-        // staging conversion carried the cfg payload into instance.json and the import
-        // fixups (fresh uuid, new name, playtime reset) wrote over it
+        // staging conversion carried the cfg payload into the Flint files and the import
+        // fixups (fresh uuid, new name, playtime reset) wrote over them
         var instanceDir = Path.Combine(_root, "instances", "Imported");
         Assert.True(Directory.Exists(instanceDir));
         var json = await File.ReadAllTextAsync(Path.Combine(instanceDir, "instance.json"));
         Assert.Contains("Imported", json);
         // the pack's payload survived the conversion (icon — no user override —, notes, and
-        // the gate-true memory override)
+        // the gate-true memory override in its placement's settings file)
         Assert.Contains("custom-pack-icon", json);
         Assert.Contains("pack notes", json);
-        Assert.Contains("2048", json);
+        Assert.Contains("2048",
+            await File.ReadAllTextAsync(Path.Combine(instanceDir, ".local", "settings.json")));
         Assert.DoesNotContain("Original Name", json);
-        Assert.True(File.Exists(Path.Combine(instanceDir, ".minecraft", "options.txt")));
+        // the game directory settled by a rename as the staging folder converted into
+        // Flint's layout (docs/reform/LAYERING.md section 8): the zip's .minecraft is now
+        // minecraft, and the game files moved with it
+        Assert.False(Directory.Exists(Path.Combine(instanceDir, ".minecraft")));
+        Assert.True(File.Exists(Path.Combine(instanceDir, "minecraft", "options.txt")));
         // the cfg itself rides along untouched
         Assert.Contains("custom-pack-icon",
             await File.ReadAllTextAsync(Path.Combine(instanceDir, "instance.cfg")));

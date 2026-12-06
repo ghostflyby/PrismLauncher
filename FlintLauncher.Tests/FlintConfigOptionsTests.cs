@@ -16,7 +16,6 @@ using System.Text.Json.Nodes;
 using FlintLauncher.Core.Config;
 using FlintLauncher.Core.IO;
 using FlintLauncher.Core.Net;
-using FlintLauncher.Web;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -34,6 +33,8 @@ public class FlintConfigOptionsTests : IDisposable
 
     private AbsolutePath ConfigPath => _dir / "flint.json";
 
+    private AbsolutePath LocalConfigPath => _dir / ".local" / "flint.json";
+
     public FlintConfigOptionsTests() => _dir.CreateDirectory();
 
     public void Dispose()
@@ -46,7 +47,7 @@ public class FlintConfigOptionsTests : IDisposable
     }
 
     private FlintConfigStore NewStore() =>
-        new(ConfigPath, FlintJsonContext.Default.FlintConfigFile, TestValidation.Validation,
+        new(ConfigPath, LocalConfigPath, TestValidation.Validation,
             NullLoggerFactory.Instance.CreateLogger<FlintConfigStore>());
 
     // ------------------------------------------------------------------ the monitor
@@ -61,7 +62,8 @@ public class FlintConfigOptionsTests : IDisposable
         Assert.Equal(120, store.Monitor.CurrentValue.Launcher.RequestTimeout);
         Assert.Same(store.Current, store.Monitor.CurrentValue);
 
-        store.Update(resolved => resolved with { Launcher = resolved.Launcher with { RequestTimeout = 30 } });
+        store.Update(roamable => roamable with { Launcher = roamable.Launcher with { RequestTimeout = 30 } },
+            local => local);
         Assert.Equal(30, store.Monitor.CurrentValue.Launcher.RequestTimeout);
         Assert.Same(store.Current, store.Monitor.CurrentValue);
     }
@@ -159,11 +161,13 @@ public class FlintConfigOptionsTests : IDisposable
         using var subscription = store.Monitor.OnChange(_ => commits++);
 
         // an editor rewrites a partial payload: the fold fills the rest from the defaults
-        ConfigPath.WriteAllText("""{"launcher":{"requestTimeout":120},"proxy":{"proxyPort":3128}}""");
+        // (a non-roaming member edited into the roamable file would be a stale copy — the
+        // non-roaming file wins that overlap)
+        ConfigPath.WriteAllText("""{"launcher":{"requestTimeout":120},"console":{"showConsole":true}}""");
         Assert.True(store.Reload());
         Assert.Equal(120, store.Monitor.CurrentValue.Launcher.RequestTimeout);
-        Assert.Equal(3128, store.Monitor.CurrentValue.Proxy.ProxyPort);
-        Assert.Equal("None", store.Monitor.CurrentValue.Proxy.ProxyType);
+        Assert.True(store.Monitor.CurrentValue.Console.ShowConsole);
+        Assert.Equal("Name", store.Monitor.CurrentValue.Launcher.InstSortMode);
         Assert.Equal(1, commits);
 
         // the same bytes again: nothing new on disk
@@ -287,7 +291,8 @@ public class FlintConfigOptionsTests : IDisposable
         Assert.NotNull(heard);
         Assert.Equal(120, heard.Launcher.RequestTimeout);
         Assert.Equal(120, store.Current.Launcher.RequestTimeout);
-        Assert.Contains("\"requestTimeout\":60", ConfigPath.ReadAllText());
+        Assert.Equal(60, JsonDocument.Parse(ConfigPath.ReadAllText()).RootElement
+            .GetProperty("launcher").GetProperty("requestTimeout").GetInt32());
     }
 
     // ----------------------------------------------------------------- the DI faces

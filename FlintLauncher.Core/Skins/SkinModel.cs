@@ -7,8 +7,8 @@
 // Port of the persistence half of launcher/minecraft/skins/SkinModel.{h,cpp} and
 // SkinList.{h,cpp}: the index.json layout of the skins folder.
 //
-// The index is the typed SkinIndexJson wire (docs/JSON-MIGRATION.md, the Qt write-tail
-// batch): written through the source-generated context, read back through it. The C++
+// The index is the typed SkinIndexJson wire (docs/JSON-MIGRATION.md): written through the
+// source-generated context, read back through it. The C++
 // per-key probing degenerated to "the whole list is empty" on any wrong-kind VALUE (the
 // GetValue<string> throw inside the constructor hit the outer catch) — the typed read
 // keeps that whole-file failure behavior for wrong-kind members; the one tightened edge

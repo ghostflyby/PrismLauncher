@@ -29,16 +29,26 @@ public class JavaArgumentsTests
     public async Task MemoryFlags_Reversed_WhenMinAboveMax()
     {
         using var fixture = new LaunchFixture();
-        // the write path refuses this pair; a file that already carries it is kept on load
+        // the write path refuses this pair; files that already carry it keep it on load.
+        // memory is non-roaming, so the stub must land it in .local/flint.json — the
+        // seeded pair there must not shadow the snapshot
         fixture.Global.StubLoadRaw(fixture.Global.Store.Current with
         {
             Memory = new MemoryConfig { MinMemAlloc = 4096, MaxMemAlloc = 512 },
         });
+        Assert.Equal(4096, fixture.Global.Store.Current.Memory.MinMemAlloc);
+        Assert.Equal(512, fixture.Global.Store.Current.Memory.MaxMemAlloc);
         var instance = await fixture.CreateInstance();
 
         var args = instance.JavaArguments();
 
-        // min >= max: upstream emits -Xms<max> then -Xmx<min>
+        // min (4096) >= max (512): upstream emits -Xms<max> then -Xmx<min> — the values
+        // swap, so the emitted pair is spelled exactly like the seed's normal ordering and
+        // only the absence of the straight pair tells the branch ran
+        Assert.Contains("-Xms512m", args);
+        Assert.Contains("-Xmx4096m", args);
+        Assert.DoesNotContain("-Xms4096m", args);
+        Assert.DoesNotContain("-Xmx512m", args);
         Assert.True(args.IndexOf("-Xms512m") < args.IndexOf("-Xmx4096m"));
     }
 

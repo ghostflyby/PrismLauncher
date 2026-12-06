@@ -50,7 +50,7 @@
 //    (writing false). The RegisterSetting calls STAY — they are where the instance-only
 //    keys' defaults live and the key existence contract for the settings surfaces.
 //    The runtime time trio (lastLaunchTime/lastTimePlayed/totalTimePlayed) is routed to
-//    instance-state.json by the adapter — the reads/writes below are unchanged.
+//    playtime.json by the adapter — the reads/writes below are unchanged.
 //  - The C++ registerPassthrough(setting, nullptr) calls (ConsoleMaxLines/
 //    ConsoleOverflowStop) become plain registrations whose values the adapter resolves from
 //    the user layer — the passthrough pair is global-only, instance writes are dropped.
@@ -102,7 +102,7 @@ public abstract class BaseInstance : INotifyPropertyChanged
         InstanceSettings.RegisterSetting("iconKey", "default");
         InstanceSettings.RegisterSetting("notes", "");
 
-        // the runtime time trio lives in instance-state.json — the adapter routes
+        // the runtime time trio lives in playtime.json — the adapter routes
         // these keys there; the registrations carry their zero defaults
         InstanceSettings.RegisterSetting("lastLaunchTime", 0L);
         InstanceSettings.RegisterSetting("totalTimePlayed", 0L);

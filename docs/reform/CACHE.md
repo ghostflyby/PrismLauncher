@@ -1,7 +1,6 @@
 # Cache/Store 聚类设计（架构革新 · cache）
 
-状态：**决议已定**（2026-10-02）。
-事实输入：[FILE-LAYOUT-ANALYSIS.md](FILE-LAYOUT-ANALYSIS.md) + 2026-10-02 cache 聚类审计（含两个生产缺陷的代码级定位与归因）。
+事实输入：[FILE-LAYOUT-ANALYSIS.md](archive/FILE-LAYOUT-ANALYSIS.md) + cache 聚类审计（含两个生产缺陷的代码级定位与归因）。
 
 ---
 
@@ -9,11 +8,11 @@
 
 | # | 决议 |
 |---|---|
-| **E1** | **五根（C1 修订：四根 → 五根）**：config/data/**store**/cache/state 各自独立可注入，新增 `--store-dir` / `FLINT_STORE_DIR`。store 平台默认：Linux `$XDG_DATA_HOME/flint/store`；macOS `~/Library/Application Support/Flint/store`；Windows `%LOCALAPPDATA%/Flint/store`（机器本地，不 roaming）。 |
+| **E1** | **五根**：config/data/**store**/cache/state 各自独立可注入，新增 `--store-dir` / `FLINT_STORE_DIR`。store 平台默认：Linux `$XDG_DATA_HOME/flint/store`；macOS `~/Library/Application Support/Flint/store`；Windows `%LOCALAPPDATA%/Flint/store`（机器本地，不 roaming）。 |
 | **E2** | **新增 store 生命周期类（内容存储）**：`assets/`、`libraries/`、`java/` 从 cache/data 重新归类为 **store**——它们是"下载与安装同树"的共享安装内容（类 Steam depotcache），**删除 = 功能不可用、GB 级重下**，与 cache"丢失只变慢"本质不同。内部布局不动（Mojang objects/Maven 契约管内部形状，不管挂载根；FILE-LAYOUT #6 不受影响）。**治理语义（单独立类的存在理由）**：对备份工具"可排除（确定性可重建）但禁止自动清理"；内容寻址 → 跨机共享为未来可选能力，不做承诺。 |
 | **E3** | **cache 归属收缩**：`meta/`、账本、`icons/`、`fmllibs/` 归 cache。**账本位置 = cache 根 `metacache.json`（名称保留，用户决议 2）**；meta 内容 `cache/meta/`。FILE-LAYOUT #4 修正：账本跨 store+cache 描述下载状态，不与单目录内容合住，入 cache 根。 |
 | **E4** | **账本与存储分离设计**（用户指令）：存储层 = 挂载表（baseId → store/cache 内相对根）+ key→path 解析，`MetaEntry.BasePath` 运行时字段删除（已验证磁盘格式不落盘，**结构零变化**）；账本层 = 纯单文件下载状态，逻辑键 `(baseId, relativePath)`，JSON 结构保留（version "1"）。 |
-| **E5** | **分层 API**：外层 = 配置完备性**派生视图**（清单驱动，不落盘）——`GET /store/status/libraries/{versionRef}`（走版本清单 libraries[] 逐个查账本+文件存在性+可选校验和 → `{complete, missing[], bytes}`）、`GET /store/status/assets/{assetsId}`（走资产索引 objects），即 `dpkg --verify` 模型；内层 = 账本条目查询（per-file 状态）。孤儿/GC 检测亦清单派生。**账本不记归属**（决议不做）：清单是"配置→文件"关系的唯一事实来源，账本记归属产生第二事实源 + 孤儿 tag GC 负担，派生遍历（万级文件）毫秒级——理由保留，派生变慢再议归属 tag。 |
+| **E5** | **分层 API**：外层 = 配置完备性**派生视图**（清单驱动，不落盘）——`GET /store/status/libraries/{versionRef}`（versionRef 是 net.minecraft 的 meta 版本描述符，如 `1.21.4`；走版本清单 libraries[] 逐个查账本+文件存在性+可选校验和 → `{complete, missing[], bytes}`）、`GET /store/status/assets/{assetsId}`（走资产索引 objects；清单或索引缺失 → 404），即 `dpkg --verify` 模型；内层 = 账本条目查询（per-file 状态）。孤儿/GC 检测亦清单派生。**账本不记归属**（决议不做）：清单是"配置→文件"关系的唯一事实来源，账本记归属产生第二事实源 + 孤儿 tag GC 负担，派生遍历（万级文件）毫秒级——理由保留，派生变慢再议归属 tag。 |
 | **E6** | **base 注册表单源化 + 三缺陷修复**（回归上游形态）：组合根一次注册全部 base（对齐 C++ Application.cpp:1036-1049 的启动全注册形态，Flint 侧按实际需要裁剪）+ **恢复启动 `Load()` 接线**。归因记录：①账本只写不读（`Load()` 生产零调用）②懒 base 未注册（asset_indexes/fmllibs/java → `BasePath=""` → CWD 相对路径落点）③news feed 兜底 `%TEMP%`——**均为移植引入**（C++ 原貌在案），运行时表现待红绿验证。任务内五处 `new HttpMetaCache()` 裸夹具兜底随之删除（测试夹具改盖章注入）。 |
 | **E7** | **news 整体删除**（用户决议：对我们不存在）：`NewsChecker`、`/news` 端点、feed base、`FLINT_NEWS_RSS_URL` env。归因：纯 GUI 功能（C++ 仅 MainWindow 消费），按"GUI-bound 不移植"约定本不该移植。 |
 | **E8** | **存量清理**：目标目录中已存在的 Prism 无后缀 `metacache` 一次性删除（迁移白名单已验证天然不含它，FILE-LAYOUT #3 的"排除"成立，仅剩清理）。 |
@@ -49,5 +48,4 @@
 ## 3. 开放点（归统一迁移批次）
 
 - base 表最终裁剪清单（C++ 17 base 中 modplatform pack 缓存等 Flint 是否需要——导入暂存现用 general）。
-- ~~`/store/status/*` 路由形状与响应 schema~~ **已定**（E5 实施批次落地）：`GET /store/status/libraries/{versionRef}`（versionRef = net.minecraft 的 meta 版本描述符，如 `1.21.4`）与 `GET /store/status/assets/{assetsId}`，响应同型 `{complete, missing[], bytes}`（`StoreStatusReport`，根类型注册进 FlintJsonContext）；派生纯读不落盘（清单/索引缺失 → 404）。
 - store/data 双根在 macOS 同目录树下的嵌套（`App Support/Flint/store` ⊂ `App Support/Flint`）——纯默认值问题，实现时确认无环即可。

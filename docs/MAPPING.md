@@ -3,7 +3,7 @@
 > 规则：每阶段推进时更新本表。状态：`ported` 完整移植（含测试）/ `partial` 部分移植 / `todo` 未开始 / `n/a` 不适用或被平台设施取代 / `GUI-bound` 不移植（RESEARCH.md §8）。
 > C# 侧路径相对仓库顶级项目目录（如 `FlintLauncher.Core/`）。类型注释中必须标注移植来源。
 
-## P0 已完成
+## P0 构建配置
 
 | 原文件 | C# 目标 | 状态 | 备注 |
 |---|---|---|---|
@@ -18,7 +18,7 @@
 | `StringUtils.{h,cpp}` | —（BCL `StringComparer`） | replaced | naturalCompare 用 `CompareOptions.NumericOrdering` + `InvariantCulture`；其余未移植 |
 | `FileSystem.{h,cpp}` | `FlintLauncher.Core/IO/FileSystem.cs` | partial | 平台中立子集（copy/move/delete/combine/原子写等）；reflink/trash/desktop 等记录为 skip |
 | `GZip.{h,cpp}` | — | deleted（GZ UTIL） | 零生产调用方：level.dat 读写由 `NbtFile` 的 gzip/raw 自动探测吸收，日志端点按纯文本读；残留 gz 需求直接用 BCL GZipStream |
-| `Json.{h,cpp}` | `FlintLauncher.Core/Json/JsonUtils.cs` | ported | require/ensure 全家（JsonNode 单 DOM 读模型，2026-10-03 起唯一轨道：element 双轨家族已删除）+ to/from list/map；QVariant 部分不适用 |
+| `Json.{h,cpp}` | `FlintLauncher.Core/Json/QtConverters.cs`；读侧为类型化探针 + 源生成序列化 | replaced | 原 `JsonUtils` 的手工 DOM 读模型由各 wire record 的源生成类型信息取代（[JSON-MIGRATION.md](JSON-MIGRATION.md)）；`QtConverters` 保留 QJsonValue 语义的 converter 家族；QVariant 部分不适用 |
 | `StringUtils`(其余) `Markdown.{h,cpp}` | `FlintLauncher.Core/Text/Markdown.cs` | ported | 手写 cmark 子集 |
 | `Commandline.{h,cpp}` | `FlintLauncher.Core/Text/Commandline.cs` | ported | |
 | `MMCZip.{h,cpp}` | —（BCL `System.IO.Compression`） | replaced | ZipFile/ZipArchive 直接处理创建/解压/合并；createModdedJar 在 `Launch/Steps/ModMinecraftJar.cs`；符号链接/权限位未实现 |
@@ -37,7 +37,7 @@
 | `PSaveFile.h` | `FlintLauncher.Core/IO/FileSystem.cs`（原子写）+ `Net/FileSink.cs` | ported | |
 | `MMCTime.{h,cpp}` | — | todo | 若仅 GUI 使用则 n/a |
 
-## P2 元数据与版本模型（已完成 2026-09-11）
+## P2 元数据与版本模型
 
 | 原文件 | C# 目标 | 状态 | 备注 |
 |---|---|---|---|
@@ -60,7 +60,7 @@
 | `minecraft/MinecraftLoadAndCheck*` `AssetsUtils` | — | todo | P3/P5（依赖 MinecraftInstance） |
 | `minecraft/ProblemProvider.h` `Agent`(结构) `JavaMetadata`(解析半) | `FlintLauncher.Core/Minecraft/ProblemProvider.cs` `Agent.cs` `JavaMetadata.cs` | partial | JavaMetadata 下载半随 P5 java/ |
 
-## P3 实例域（已完成 2026-09-12）
+## P3 实例域
 
 | 原文件 | C# 目标 | 状态 | 备注 |
 |---|---|---|---|
@@ -81,7 +81,7 @@
 | `skins/SkinList`（模型半） | `FlintLauncher.Core/Skins/SkinsLibrary.cs` | ported | D6 方案 B：本地皮肤库（SkinListStore 持久化半现成）；套用=组合 SkinUpload |
 | `RecursiveFileSystemWatcher*` `FileIgnoreProxy*` `FastFileIconProvider*` | — | n/a | GUI/Qt watcher |
 
-## P4 账户（已完成 2026-09-12）
+## P4 账户
 
 | 原文件 | C# 目标 | 状态 | 备注 |
 |---|---|---|---|
@@ -94,7 +94,7 @@
 | Katabasis(libraries) | `Auth/MsaInteractiveStep.cs`（回环回调+换码）+ `MSADeviceCodeStep.cs` | ported | 自定义协议回退处理延后 |
 | 后台 token 刷新调度（QTimer 循环） | — | todo | P5（LaunchController 消费） |
 
-## P5 启动（已完成 2026-09-12）
+## P5 启动
 
 | 原文件 | C# 目标 | 状态 | 备注 |
 |---|---|---|---|
@@ -108,7 +108,7 @@
 | `logs/*` `MessageLevel*` | `FlintLauncher.Core/Launch/LogModel.cs` `MessageLevel.cs` | ported | Log4j XML 解析未移植 |
 | `net/PasteUpload*`、SRV | SrvResolver.cs 已移植；PasteUpload | partial | PasteUpload 归 P7 |
 
-## P6 modplatform（已完成 2026-09-12）
+## P6 modplatform
 
 | 原文件 | C# 目标 | 状态 | 备注 |
 |---|---|---|---|
@@ -160,14 +160,3 @@
 | `rainbow`（颜色工具） | GUI-bound | n/a |
 | `QJsonModel` | GUI-bound | n/a |
 | `qrcodegenerator` | device-code 登录二维码（API 场景可输出 URL，二维码前端事） | n/a（如需可在 Web 层用 SkiaSharp 另议） |
-
-## 迁移注记（2026-10-01，编排工作流批量）
-
-- **JSON 读侧单 DOM**：Modrinth/Flame/Technic/AtLauncher/FTB 家族/Meta/Minecraft 的解析器已统一迁到 JsonNode 读模型（JsonUtils node 侧 Require*/Ensure* 家族）；JsonUtils 的 element 家族保留供未迁移的少数读取点，最终删除待定。
-- **DI 注入进度**：Modrinth/Flame/Technic/AtLauncher/FTB/Imgur 静态类已全部实例化（组合根持有、构造注入 NetStack、可选参数贯穿调用链）；Auth 端点已 AuthEndpointsOptions 注入；启动管线已接 LaunchServices（全部启动钩子静态改实例成员）；FlintLog 静态门面已删除（ILoggerFactory 构造注入）；测试端口分配已收敛 PortAllocator。测试并行保持串行（collections 试验 14 例失败，失败清单记录于提交 e8add2daa 后的编排运行报告，为后续静态清理批次的验收输入）。
-
-## 迁移注记（2026-10-03，静态残余收尾批量）
-
-- **JsonUtils element 双轨家族删除**：Core 10 文件（OneSixVersionFormat/FtbAppPackParse/PackProfile/JavaMetadata/ProfileUtils/Flame PackManifest/MetaEntity/HttpMetaCache/DataPackUtils/FtbAppPaths）+ Web 4 文件（ModPlatformEndpoints/ModPlatformTasks/TechnicEndpoints/ServerStatusPing）的残余读取点全部 node 化后，JsonDocument/JsonElement 轨道的 require*/ensure*、(JsonObject,key) 桥接重载、ToNode/ToOwnedElement 转换缝与缓存 element 站桩全部删除；JsonObject 键控重载保留为纯 node 委托（身份转换优先级防止 2 参 (parent,key) 调用误绑 (value,what) 重载）。零生产调用方的 element 专用成员（RequireByteArray/DateTime/Url/Uuid/ArrayOfStrings、Write/ToText、ToJsonByteArray/DateTime/Uuid）随轨删除。仓库另存若干**局部** System.Text.Json element 解析点（ImgurAPI/PasteUpload/InstanceGroupModel/AssetsUtils/BaseInstance/SkinModel/ExportToModList/MojangVersionFormat/LocalModParse/QtJson 缩进 shim 等）——它们不经 JsonUtils，不属双轨家族，转 node 另立批次。
-- **DI 残余清零**：AtLauncherPackInstallTask 的 MetaVersionDataLookup/RecommendedLoaderVersionLookup、FlameCreationTask 的 RecommendedVersionLookup 由静态改 per-task 注入（测试经构造/初始化器设置，无可污染的全局态）；PasteUpload/SkinUpload 直发改注入 NetStack（端点传 runtime.Net，默认回落 NetStack.Default）；`Http` 静态 shim 删除（消费点仅存测试，已重指 NetStack.Default）。collections 并行试验的失败输入清单按此收敛，重验证随全量测试批次。
-- **TechnicPackProcessor 异步化**：同步 `Run`（内部 `SetComponentVersion(...).GetAwaiter().GetResult()` 阻塞元数据网络解析）改 `async Task<string?> RunAsync`，三个调用点（SingleZip/Solder/InstanceImport）await 直连并贯穿 CancellationToken。

@@ -68,6 +68,7 @@ using FlintLauncher.Core.IO;
 using FlintLauncher.Core.Java;
 using FlintLauncher.Core.Launch;
 using FlintLauncher.Core.Launch.Steps;
+using FlintLauncher.Core.Migration;
 using FlintLauncher.Core.Minecraft;
 using FlintLauncher.Core.Minecraft.Resources;
 using FlintLauncher.Core.Minecraft.Worlds;
@@ -308,28 +309,21 @@ public class MinecraftInstance : BaseInstance, IPackProfileEnv
 
     public override AbsolutePath InstanceConfigFolder() => GameRoot / "config";
 
-    /// <summary>Path to the instance's minecraft directory.</summary>
-    public override AbsolutePath GameRoot
-    {
-        get
-        {
-            var mcDir = InstanceRoot / "minecraft";
-            var dotMcDir = InstanceRoot / ".minecraft";
-
-            if (dotMcDir.Exists() && !mcDir.Exists())
-            {
-                return dotMcDir;
-            }
-
-            return mcDir;
-        }
-    }
+    /// <summary>Path to the instance's minecraft directory — the one name the launcher
+    /// resolves (docs/reform/LAYERING.md section 1): an old .minecraft/ found in an
+    /// instance directory is moved to <c>minecraft/</c> under the instance root
+    /// (<see cref="LegacyInstanceConversion.SettleGameDirectory" />). While that move has
+    /// not landed, the old directory is where the game lies and this stays on it — never
+    /// on a vacant minecraft/.</summary>
+    public override AbsolutePath GameRoot => LegacyInstanceConversion.GameRootOf(InstanceRoot);
 
     /// <summary>Path to the instance's minecraft bin directory.</summary>
     public AbsolutePath BinRoot() => GameRoot / "bin";
 
-    /// <summary>where to put the natives during/before launch</summary>
-    public AbsolutePath GetNativePath() => InstanceRoot / "natives";
+    /// <summary>where to put the natives during/before launch — launcher-owned
+    /// non-roaming state, parked under <c>.local/</c> so it never roams with the
+    /// instance (docs/reform/LAYERING.md section 5).</summary>
+    public AbsolutePath GetNativePath() => InstanceRoot / ".local" / "natives";
 
     /// <summary>where the instance-local libraries should be</summary>
     public AbsolutePath GetLocalLibraryPath() => InstanceRoot / "libraries";

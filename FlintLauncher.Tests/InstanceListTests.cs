@@ -7,9 +7,11 @@
 
 using System.Globalization;
 using System.Text.Json;
+using FlintLauncher.Core.Config;
 using FlintLauncher.Core.Instances;
 using FlintLauncher.Core.IO;
 using FlintLauncher.Core.State;
+using Microsoft.Extensions.Logging;
 using TruePath;
 using Xunit;
 
@@ -116,6 +118,71 @@ public class InstanceListTests : IDisposable
         Assert.Null(list.GetInstanceById("gone"));
         Assert.NotNull(list.GetInstanceById("stay"));
         Assert.NotNull(list.GetInstanceById("new1"));
+    }
+
+    [Fact]
+    public void LoadList_Moves_An_Old_GameRoot_Found_Under_A_Listed_Instance()
+    {
+        // the directory is at the current layout already — its descriptor is versioned, so
+        // no layout pass will touch it — and an old .minecraft/ turns up in it: discovery
+        // moves it (docs/reform/LAYERING.md section 8), and the instance resolves the one
+        // name from its first load
+        MakeInstanceDir("moved", name: "Moved");
+        var instanceDir = Path.Combine(_instancesDir, "moved");
+        Directory.CreateDirectory(Path.Combine(instanceDir, ".minecraft", "saves"));
+        File.WriteAllText(Path.Combine(instanceDir, ".minecraft", "options.txt"), "keepMe=1");
+
+        var list = CreateList();
+        Assert.Equal(InstListError.NoError, list.LoadList());
+
+        Assert.False(Directory.Exists(Path.Combine(instanceDir, ".minecraft")));
+        Assert.Equal("keepMe=1", File.ReadAllText(Path.Combine(instanceDir, "minecraft", "options.txt")));
+        Assert.True(Directory.Exists(Path.Combine(instanceDir, "minecraft", "saves")));
+        Assert.Equal(Path.Combine(instanceDir, "minecraft"), list.GetInstanceById("moved")!.GameRoot.Value);
+    }
+
+    [Fact]
+    public void LoadList_Keeps_An_Instance_On_The_Game_Root_Whose_Move_Did_Not_Land()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return; // posix chmod-based negative case
+        }
+
+        // the descriptor carries its uuid, so constructing the instance writes nothing
+        MakeInstanceDir("stuck", "OneSix", "Stuck", "uuid=0123456789abcdef0123456789abcdef");
+        var instanceDir = Path.Combine(_instancesDir, "stuck");
+        Directory.CreateDirectory(Path.Combine(instanceDir, ".minecraft"));
+        File.WriteAllText(Path.Combine(instanceDir, ".minecraft", "options.txt"), "keepMe=1");
+
+        // the directory takes no rename
+        var unixMode = File.GetUnixFileMode(instanceDir);
+        File.SetUnixFileMode(instanceDir, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+        var sink = new TestLogSink();
+        var factory = LoggerFactory.Create(builder => builder.AddProvider(sink));
+        try
+        {
+            var list = new InstanceList([MaterializedDirectory.Ensure(new AbsolutePath(_instancesDir))!],
+                new InstanceEnvironment(null, TestValidation.Validation, factory),
+                new AbsolutePath(_groupFile),
+                [new AbsolutePath(_instancesDir) / "instgroups.json"]);
+
+            // the failed move fails no load: the instance is listed on the old directory —
+            // its game stays reachable — and the move is reported
+            Assert.Equal(InstListError.NoError, list.LoadList());
+            var instance = list.GetInstanceById("stuck");
+            Assert.NotNull(instance);
+            Assert.Equal(Path.Combine(instanceDir, ".minecraft"), instance.GameRoot.Value);
+            Assert.True(sink.Has(LogLevel.Warning, typeof(InstanceList).FullName!, ".minecraft"));
+
+            // the old directory is untouched
+            Assert.Equal("keepMe=1", File.ReadAllText(Path.Combine(instanceDir, ".minecraft", "options.txt")));
+        }
+        finally
+        {
+            factory.Dispose();
+            File.SetUnixFileMode(instanceDir, unixMode);
+        }
     }
 
     [Fact]
@@ -293,6 +360,31 @@ public class InstanceListTests : IDisposable
 
         // the group list survived the file write in memory, too
         Assert.Equal(["Group", "Other"], list.GetGroups());
+    }
+
+    [Fact]
+    public void Group_File_Writes_Indented_And_Reads_Back()
+    {
+        MakeInstanceDir("a", name: "A");
+        var state = TestLauncherState.Create();
+        var list = CreateList(state);
+        Assert.Equal(InstListError.NoError, list.LoadList());
+
+        var a = list.GetInstanceById("a");
+        Assert.NotNull(a);
+        list.SetInstanceGroup("a", "G");
+
+        // the write mode is one property per line — the definitions file is a person-edited
+        // config; only the shape changed, the content stays the group definitions
+        var text = File.ReadAllText(_groupFile);
+        Assert.Contains("\n  \"formatVersion\": 1,", text);
+        Assert.Contains("\n  \"groups\": {", text);
+        Assert.DoesNotContain("hidden", text);
+
+        // a fresh list over the same file reads it back
+        var reloaded = CreateList(state);
+        Assert.Equal(InstListError.NoError, reloaded.LoadList());
+        Assert.Equal("G", reloaded.GetInstanceGroup("a"));
     }
 
     [Fact]
@@ -707,7 +799,7 @@ public class InstanceListTests : IDisposable
         Directory.CreateDirectory(played);
         File.WriteAllLines(Path.Combine(played, "instance.cfg"),
             ["InstanceType=OneSix", "name=P", "totalTimePlayed=3600"]);
-        // the trio reaches launcher-state through the conversion (instance-state.json's seed)
+        // the trio reaches launcher-state through the conversion (playtime.json's seed)
         TestLegacyConversion.Convert(new AbsolutePath(_instancesDir));
 
         // the migration hook is launcher-state.json's Playtime state (the former
@@ -722,6 +814,35 @@ public class InstanceListTests : IDisposable
         // second load does not accumulate again
         list.LoadList();
         Assert.Equal(3600, state.Current.Playtime.Total);
+    }
+
+    [Fact]
+    public void TotalPlayTime_Counts_The_Absorbed_Legacy_State_File()
+    {
+        // the pre-layering upgrade shape: the descriptor exists, the trio still sits in
+        // instance-state.json and playtime.json is absent — the playtime store absorbs the
+        // legacy trio when the list constructs the instance's adapter (LoadInstance), which
+        // happens BEFORE the launcher-wide total migrates at the tail of the load pass, so
+        // the total counts the absorbed real values and not zeros.
+        var played = Path.Combine(_instancesDir, "upgraded");
+        Directory.CreateDirectory(played);
+        File.WriteAllLines(Path.Combine(played, "instance.cfg"),
+            ["InstanceType=OneSix", "name=U", "uuid=0123456789abcdef0123456789abcdef"]);
+        TestLegacyConversion.ConvertOne(new AbsolutePath(played));
+        File.Delete(Path.Combine(played, "playtime.json"));
+        File.WriteAllText(Path.Combine(played, "instance-state.json"),
+            """{"stateVersion":1,"lastLaunchTime":1700000000000,"lastTimePlayed":120,"totalTimePlayed":3600}""");
+
+        var state = TestLauncherState.Create();
+        var list = CreateList(state);
+        Assert.Equal(InstListError.NoError, list.LoadList());
+
+        var inst = list.GetInstanceById("upgraded");
+        Assert.NotNull(inst);
+        Assert.Equal(3600, inst.TotalTimePlayed()); // absorbed, in the live adapter
+        Assert.Equal(3600, state.Current.Playtime.Total); // the total migrated from it
+        Assert.True(state.Current.Playtime.Migrated);
+        Assert.True(File.Exists(Path.Combine(played, "playtime.json"))); // absorb landed
     }
 
     // ---------------------------------------------------------------- staging/commit
@@ -906,12 +1027,13 @@ public class InstanceListTests : IDisposable
         Assert.NotNull(link);
         // the imported dirname became the target's uuid (import conversion)
         Assert.Equal([baseInst.Uuid!], link.GetLinkedInstances());
-        // ...and the conversion persisted (the dual-track write landed the uuid form)
+        // ...and the conversion persisted (the dual-track write landed the uuid form, at the
+        // descriptor root — linkedInstances is instance data, not config)
         using (var doc = JsonDocument.Parse(
                    File.ReadAllText(Path.Combine(_instancesDir, "link", "instance.json"))))
         {
             Assert.Equal([baseInst.Uuid!], doc.RootElement
-                .GetProperty("misc").GetProperty("linkedInstances")
+                .GetProperty("linkedInstances")
                 .EnumerateArray().Select(v => v.GetString()).ToList());
         }
 

@@ -166,7 +166,7 @@ public sealed class ModrinthCreationTask : InstanceTask
             throw new InvalidOperationException("The pack contains files from untrusted sources:\n" + string.Join("\n", UntrustedMods));
         }
 
-        // the staged instance is Flint format from birth (typed instance.json adapter)
+        // the staged instance is Flint format from birth (typed settings adapter)
         var newInstance = new MinecraftInstance(
             new InstanceJsonSettingsObject(StagingPath, Environment ??
                                                         throw new InvalidOperationException(

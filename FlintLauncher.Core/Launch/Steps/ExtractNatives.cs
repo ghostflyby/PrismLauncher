@@ -57,8 +57,7 @@ public sealed class ExtractNatives(LaunchTask parent) : LaunchStep(parent)
 
     public override void FinalizeStep()
     {
-        var instance = Parent.Instance;
-        var targetDir = instance.InstanceRoot / "natives";
+        var targetDir = Parent.Instance.GetNativePath();
         if (targetDir.ExistsDirectory())
         {
             try

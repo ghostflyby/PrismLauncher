@@ -125,7 +125,7 @@ public class FlintValidationTests : IDisposable
     {
         Assert.Empty(Members(new StringRulesProbe("x", "https://a", null, null, null)));
 
-        foreach (var label in new string?[] { null, "", "   " })
+        foreach (var label in new[] { null, "", "   " })
         {
             var outcome = Validation.Validate(new StringRulesProbe(label, "https://a", null, null, null));
             Assert.Equal(["label"], Members(outcome));
@@ -152,7 +152,7 @@ public class FlintValidationTests : IDisposable
     [Fact]
     public void OneOf_Matches_Trimmed_And_Case_Insensitively_And_Passes_Empty_As_Unset()
     {
-        foreach (var mode in new string?[] { null, "", "  ", "cow", " Move " })
+        foreach (var mode in new[] { null, "", "  ", "cow", " Move " })
         {
             Assert.True(Validation.Validate(new StringRulesProbe("x", "https://a", null, mode, null)).Succeeded, mode);
         }

@@ -56,10 +56,10 @@ public class FlintMigrationApiTests
         Assert.Equal(3128, settings.GetProperty("groups").GetProperty("proxy")
             .GetProperty("ProxyPort").GetInt32());
 
-        // the conversion materialized the instance (config half + the trio's state seed) and
-        // the live list sees it
+        // the conversion materialized the instance (config half + the trio's playtime seed)
+        // and the live list sees it
         Assert.True(File.Exists(Path.Combine(instanceDir, "instance.json")));
-        Assert.True(File.Exists(Path.Combine(instanceDir, "instance-state.json")));
+        Assert.True(File.Exists(Path.Combine(instanceDir, "playtime.json")));
         instances = await GetJsonAsync(host, "/api/v1/instances");
         Assert.True(HasInstance(instances, "legacy-inst"));
 

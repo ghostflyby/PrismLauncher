@@ -7,7 +7,7 @@
 // existing VersionFile/Library/Rule/JavaMetadata domain objects. The WRITE side maps the
 // domain objects back onto the *OutJson records and serializes them through the same
 // context — the byte-tested Qt tail (sorted keys, 4-space indent) is retired
-// (docs/JSON-MIGRATION.md, the Qt write-tail batch: patches and mmc-pack have no external
+// (docs/JSON-MIGRATION.md: patches and mmc-pack have no external
 // write consumer; the values are the contract).
 //
 // Failure behavior: required members are enforced by the wire; collection elements are

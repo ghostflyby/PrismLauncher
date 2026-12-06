@@ -213,6 +213,18 @@ public sealed record FlintPaths
     /// <summary>Discovered/created instances.</summary>
     public AbsolutePath InstancesDir => DataRoot / "instances";
 
+    /// <summary>The non-roaming launcher config directory (data/.local). A directory and
+    /// not a file at the data root: the data root is watched recursively and holds the
+    /// icons, the skins and the instances, so only a directory keeps the rest of the tree
+    /// out of the watcher (docs/reform/LAYERING.md section 1).</summary>
+    public AbsolutePath DataLocalDir => DataRoot / ".local";
+
+    /// <summary>The non-roaming launcher config file (data/.local/flint.json): the
+    /// machine-bound half of the launcher config (memory, commands, proxy, directories, …),
+    /// split from the roamable <see cref="ConfigFile"/> by key placement
+    /// (docs/reform/LAYERING.md section 3).</summary>
+    public AbsolutePath DataLocalConfigFile => DataLocalDir / "flint.json";
+
     // ------------------------------------------------------- store-root children
     // Shared installed content ("download and install in one tree" — deleting it means the
     // feature is unusable and GBs re-download, unlike a cache which only gets slow). The

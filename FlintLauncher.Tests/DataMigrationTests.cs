@@ -6,7 +6,6 @@
 // upgrade) and the idempotency decision tree.
 
 using FlintLauncher.Core.Migration;
-using FlintLauncher.Web;
 using TruePath;
 using Xunit;
 
@@ -18,8 +17,7 @@ public class DataMigrationTests : IDisposable
 
     /// <summary>The decision store over a throwaway migration directory.</summary>
     private MigrationDecisionStore Decisions() =>
-        new(new AbsolutePath(Path.Combine(_dir, Guid.NewGuid().ToString("N"), "migration")),
-            FlintJsonContext.Default.MigrationDecisionRecord);
+        new(new AbsolutePath(Path.Combine(_dir, Guid.NewGuid().ToString("N"), "migration")));
 
     public void Dispose()
     {
@@ -245,7 +243,7 @@ public class DataMigrationTests : IDisposable
         // a FILE occupies the migration records path, so every store Write throws
         var blocker = Path.Combine(_dir, "blocked-store-" + Guid.NewGuid().ToString("N"));
         File.WriteAllText(blocker, "a file blocks the migration records directory");
-        var decisions = new MigrationDecisionStore(new AbsolutePath(blocker), FlintJsonContext.Default.MigrationDecisionRecord);
+        var decisions = new MigrationDecisionStore(new AbsolutePath(blocker));
 
         Assert.Equal(DataMigration.MigrationDecision.MarkerPresent,
             DataMigration.Decide(new AbsolutePath(current), new AbsolutePath(old), "PolyMC", PolyMcConfigFile, LauncherConfigFile, decisions));

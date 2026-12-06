@@ -6,10 +6,12 @@
 // writes the INI back — the import is the READ half of the dual-track format determination:
 //
 //   instance directory carries instance.json  -> Flint format (typed reads, JSON writes)
-//   otherwise                                 -> instance.cfg is READ-ONLY; the payload below
-//                                                is materialized in memory and only written
-//                                                to instance.json when the instance's first
-//                                                write happens.
+//   otherwise                                 -> instance.cfg is READ-ONLY; the eager
+//                                                conversion pass (LegacyInstanceConversion)
+//                                                commits the payload below through the
+//                                                stores — instance.json for the descriptor
+//                                                members, the settings files by placement
+//                                                for the config.
 //
 // gate folding: a layered value imports ONLY when its gate (OverrideMemory & co) is
 // present AND true — a gate set to false, or absent (the registered default is false), means
@@ -19,6 +21,11 @@
 // instance.cfg keys in ordinal order, so member keys (JavaPath, MaxMemAlloc, …) always sort
 // BEFORE their Override* gate — the position must never decide the gate, and a member value
 // ("8192" → AsBool=false) must never BE the gate.
+//
+// The import applies each key through the registry, so the placement column routes the
+// value as it lands: the settings families into the settings candidate, the descriptor
+// data into the descriptor candidate (docs/reform/LAYERING.md section 3) — the conversion
+// carries no placement of its own (docs/reform/LAYERING.md section 8).
 //
 // The passthrough pair (ConsoleMaxLines/ConsoleOverflowStop) and the java probe quintet are
 // non-layered: instance values are dropped — the console pair stays global-only and
@@ -34,19 +41,21 @@ public static class InstanceIniImporter
     /// <summary>The legacy instance.cfg name (read side only — Flint never writes it).</summary>
     public const string LegacyFileName = "instance.cfg";
 
-    /// <summary>Import one instance.cfg into the typed instance layer. A missing/unreadable
-    /// file yields an empty payload (the record defaults take over through the fold).</summary>
-    public static InstanceConfigFile Import(AbsolutePath iniPath)
+    /// <summary>Import one instance.cfg into the typed instance layer, split by the
+    /// registry's placement. A missing/unreadable file yields empty payloads (the record
+    /// defaults take over through the fold).</summary>
+    public static InstanceIniImport Import(AbsolutePath iniPath)
     {
         var ini = new IniFile();
-        return ini.LoadFile(iniPath) ? Import(ini) : new InstanceConfigFile();
+        return ini.LoadFile(iniPath) ? Import(ini) : new InstanceIniImport(new InstanceSettingsFile(), new InstanceDescriptorFile());
     }
 
     /// <summary>The same import over an already-parsed file (the conversion pass parses once
     /// and reads the time trio out of the same document).</summary>
-    public static InstanceConfigFile Import(IniFile ini)
+    public static InstanceIniImport Import(IniFile ini)
     {
-        var result = new InstanceConfigFile();
+        var settings = new InstanceSettingsFile();
+        var descriptor = new InstanceDescriptorFile();
 
         // pass 1: collect the gate values — from the Override* keys ONLY, scanning the whole
         // file (INI keys are unique, so a full scan has no first/last ambiguity; the key
@@ -93,9 +102,22 @@ public static class InstanceIniImporter
                 continue;
             }
 
-            result = entry.Apply(result, Variant.FromIniValue(value));
+            // the placement routes the value: a passthrough key has no apply closure, so
+            // its instance-side value is not stored anywhere
+            if (entry.ApplySettings is { } applySettings)
+            {
+                settings = applySettings(settings, Variant.FromIniValue(value));
+            }
+            else if (entry.ApplyDescriptor is { } applyDescriptor)
+            {
+                descriptor = applyDescriptor(descriptor, Variant.FromIniValue(value));
+            }
         }
 
-        return result;
+        return new InstanceIniImport(settings, descriptor);
     }
 }
+
+/// <summary>The imported instance layer, already sorted into the two store candidates by
+/// the registry's placement (docs/reform/LAYERING.md section 3).</summary>
+public sealed record InstanceIniImport(InstanceSettingsFile Settings, InstanceDescriptorFile Descriptor);

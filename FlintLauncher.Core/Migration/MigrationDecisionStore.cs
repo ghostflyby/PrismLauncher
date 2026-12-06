@@ -10,7 +10,6 @@
 // <see cref="DataMigration.Decide"/>.
 
 using System.Text.Json.Serialization;
-using System.Text.Json.Serialization.Metadata;
 using TruePath;
 using TruePath.SystemIo;
 
@@ -55,7 +54,7 @@ public sealed record MigrationDecisionRecord
 
 /// <summary>Reads and writes the per-source decision records under the state root's
 /// migration/ directory. One TypedJsonFile per record file; writes are atomic.</summary>
-public sealed class MigrationDecisionStore(AbsolutePath migrationDir, JsonTypeInfo<MigrationDecisionRecord> typeInfo)
+public sealed class MigrationDecisionStore(AbsolutePath migrationDir)
 {
     /// <summary>The directory the per-source record files live in
     /// (&lt;state-root&gt;/migration).</summary>
@@ -77,7 +76,7 @@ public sealed class MigrationDecisionStore(AbsolutePath migrationDir, JsonTypeIn
         }
 
         // load-or-null: exists ⇒ parse, corrupt ⇒ undecided
-        return new TypedJsonFile<MigrationDecisionRecord>(path, typeInfo).LoadOrNull();
+        return new TypedJsonFile<MigrationDecisionRecord>(path, StoreJsonContext.Default.MigrationDecisionRecord).LoadOrNull();
     }
 
     /// <summary>Write (or replace) the decision record for its source. The source name must
@@ -85,7 +84,8 @@ public sealed class MigrationDecisionStore(AbsolutePath migrationDir, JsonTypeIn
     public void Write(MigrationDecisionRecord record)
     {
         var stem = SourceFileStem(record.Source);
-        new TypedJsonFile<MigrationDecisionRecord>(migrationDir / (stem + ".json"), typeInfo).Save(record);
+        new TypedJsonFile<MigrationDecisionRecord>(migrationDir / (stem + ".json"),
+            StoreJsonContext.Default.MigrationDecisionRecord).Save(record);
     }
 
     /// <summary>Guard the record file name: sources are fixed vocabulary ids (prism,

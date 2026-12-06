@@ -358,25 +358,26 @@ public static class InstanceEndpoints
                 if (settings is InstanceJsonSettingsObject typed)
                 {
                     // the instance's own layer: the derived gate states, every
-                    // instance-layer member that is set (with its EFFECTIVE value — the
-                    // fold over flint.json) and the runtime time trio (instance-state.json).
-                    // Keys the instance layer never set are absent — they inherit.
+                    // instance-layer member that is set — across the settings files and the
+                    // descriptor record, with its EFFECTIVE value (the fold over
+                    // flint.json) — and the runtime time trio (playtime.json). Keys the
+                    // instance layer never set are absent — they inherit.
                     foreach (var entry in InstanceConfigKeys.All
                                  .OrderBy(e => e.Key, StringComparer.Ordinal))
                     {
                         var derivedGate = entry.Key.StartsWith("Override", StringComparison.Ordinal);
                         // NullInstance only registers the BaseInstance key set — type-specific
                         // keys that never registered are absent, like un-set ones
-                        if ((derivedGate || entry.IsSet(typed.ConfigStore.Current)) &&
+                        if ((derivedGate || entry.IsSet(typed.SettingsStore.Current, typed.DescriptorStore.Current)) &&
                             settings.GetSetting(entry.Key) is { } setting)
                         {
                             node[entry.Key] = ToNode(TypedByDefaultKind(setting));
                         }
                     }
 
-                    node["lastLaunchTime"] = typed.StateStore.Current.LastLaunchTime;
-                    node["lastTimePlayed"] = typed.StateStore.Current.LastTimePlayed;
-                    node["totalTimePlayed"] = typed.StateStore.Current.TotalTimePlayed;
+                    node["lastLaunchTime"] = typed.PlaytimeStore.Current.LastLaunchTime;
+                    node["lastTimePlayed"] = typed.PlaytimeStore.Current.LastTimePlayed;
+                    node["totalTimePlayed"] = typed.PlaytimeStore.Current.TotalTimePlayed;
                 }
 
                 var dict = new Dictionary<string, JsonElement>();

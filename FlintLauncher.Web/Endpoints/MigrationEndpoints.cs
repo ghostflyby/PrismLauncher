@@ -242,7 +242,8 @@ public static class MigrationEndpoints
                     }, token)).ConfigureAwait(false);
                     if (result is { } run)
                     {
-                        ReportRefused(handle, [.. run.Config.Rejected, .. run.Instances.Rejected]);
+                        ReportRefused(handle,
+                            [.. run.EvolutionRejected, .. run.Config.Rejected, .. run.Instances.Rejected]);
                     }
                 }
                 finally

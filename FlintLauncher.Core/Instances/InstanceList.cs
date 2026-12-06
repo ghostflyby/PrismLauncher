@@ -80,9 +80,11 @@ using System.Text.Json;
 using FlintLauncher.Core.Config;
 using FlintLauncher.Core.IO;
 using FlintLauncher.Core.Launch;
+using FlintLauncher.Core.Migration;
 using FlintLauncher.Core.Net;
 using FlintLauncher.Core.Settings;
 using FlintLauncher.Core.State;
+using Microsoft.Extensions.Logging;
 using TruePath;
 using TruePath.SystemIo;
 
@@ -179,9 +181,9 @@ public class InstanceList : INotifyCollectionChanged, INotifyPropertyChanged, IR
             canPersist: () => _instancesProbed);
     }
 
-    /// <summary>The typed instance-layer environment: the user-layer flint.json store
-    /// plus the instance.json / instance-state.json type infos. The C++ passed the global
-    /// SettingsObject here; the typed stack replaced it.</summary>
+    /// <summary>The typed instance-layer environment: the user-layer flint.json store, the
+    /// validation engine and the logger factory the instance-side stores take. The C++
+    /// passed the global SettingsObject here; the typed stack replaced it.</summary>
     public InstanceEnvironment Environment { get; }
 
     /// <summary>Injected metadata cache — stamped onto discovered instances (library and
@@ -1027,14 +1029,31 @@ public class InstanceList : INotifyCollectionChanged, INotifyPropertyChanged, IR
         var environment = Environment;
 
         var instanceRoot = RootDirOf(id) / id;
-        // the typed layer stack over instance.json (discovery only lists converted
-        // directories — the legacy conversion pass materialized the file)
+
+        // the game directory settles before the instance exists, whatever its descriptor's
+        // state: an old .minecraft/ found here is moved (docs/reform/LAYERING.md section 8).
+        // A move that does not land fails no load — it is reported, the instance keeps the
+        // old directory (MinecraftInstance.GameRoot), and the next construction retries
+        try
+        {
+            LegacyInstanceConversion.SettleGameDirectory(instanceRoot, environment.LoggerFactory);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            environment.LoggerFactory.CreateLogger<InstanceList>().LogWarning(e,
+                "{InstanceDir}: .minecraft could not be moved to minecraft; the instance keeps using it where it is and the move is retried at the next load",
+                instanceRoot.Value);
+        }
+
+        // the typed layer stack over the instance's settings/descriptor/playtime files
+        // (discovery only lists converted directories — the legacy conversion pass
+        // materialized instance.json)
         var instanceSettings = new InstanceJsonSettingsObject(instanceRoot, environment);
         // register the discriminator before dispatch (BaseInstance would only register it
         // inside the ctor, which the dispatch below decides)
         instanceSettings.RegisterSetting("InstanceType", "OneSix");
 
-        // the format discriminator: instance.json Misc.InstanceType (default OneSix) or the
+        // the format discriminator: instance.json InstanceType (default OneSix) or the
         // imported cfg value
         var instType = Variant.AsString(instanceSettings.Get("InstanceType"));
         BaseInstance inst;
@@ -1184,8 +1203,8 @@ public class InstanceList : INotifyCollectionChanged, INotifyPropertyChanged, IR
             }
 
             child.StagingPath = stagingPath;
-            // the typed instance environment (user flint.json store + instance.json
-            // type infos) replaces the former parent SettingsObject handle
+            // the typed instance environment (user flint.json store + the validation/log
+            // faces) replaces the former parent SettingsObject handle
             child.SetParentEnvironment(parent.Environment);
 
             var committed = false;

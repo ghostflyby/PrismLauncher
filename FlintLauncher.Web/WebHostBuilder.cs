@@ -176,15 +176,14 @@ public static class WebHostBuilder
 
             // secrets: <data>/secrets.json (0600) — the secret trio (ProxyPass,
             // ModrinthToken, FlameKeyOverride) reads and writes here
-            secrets = new FileSecretStore(paths.SecretsFile, FlintJsonContext.Default.SecretsFile);
+            secrets = new FileSecretStore(paths.SecretsFile);
 
             // state load: launcher-state.json (the migration projection writes state keys
             // into it when the user triggers it)
-            state = new LauncherStateStore(paths.LauncherStateFile, FlintJsonContext.Default.LauncherState);
+            state = new LauncherStateStore(paths.LauncherStateFile);
 
             // per-source migration decision records: <state>/migration/<source>.json
-            migrationDecisions = new MigrationDecisionStore(
-                paths.MigrationDir, FlintJsonContext.Default.MigrationDecisionRecord);
+            migrationDecisions = new MigrationDecisionStore(paths.MigrationDir);
 
             // the standard base table, registered exactly once before any use; the ledger
             // Load() runs with the other assembly statements after Build — the persisted
@@ -225,8 +224,7 @@ public static class WebHostBuilder
         // the container-service-backed roots (docs/VALIDATION.md section 4.4): factories
         // that resolve FlintValidation and the loggers from sp — those exist only through
         // the container's options pipeline, so the singletons cannot be built before Build()
-        builder.Services.AddSingleton(sp => new FlintConfigStore(paths.ConfigFile,
-            FlintJsonContext.Default.FlintConfigFile,
+        builder.Services.AddSingleton(sp => new FlintConfigStore(paths.ConfigFile, paths.DataLocalConfigFile,
             sp.GetRequiredService<FlintValidation>(),
             sp.GetRequiredService<ILoggerFactory>().CreateLogger<FlintConfigStore>()));
         // the Options faces over the same store: the closed registrations win over the
@@ -242,8 +240,8 @@ public static class WebHostBuilder
         builder.Services.AddSingleton(metaCache);
         // instance discovery over <data>/instances; the typed environment carries the user
         // flint.json layer, the validation engine and the loggers the instance-side stores
-        // take, and discovered instances also carry the cache, the state store and the
-        // launch-pipeline stamp
+        // take (their type infos come from Core's StoreJsonContext), and discovered
+        // instances also carry the cache, the state store and the launch-pipeline stamp
         builder.Services.AddSingleton(sp =>
         {
             var instanceDirs = MaterializedDirectory.Ensure(paths.InstancesDir)!;
@@ -251,8 +249,6 @@ public static class WebHostBuilder
                 [instanceDirs],
                 new InstanceEnvironment(
                     sp.GetRequiredService<IOptionsMonitor<FlintConfigFile>>(),
-                    FlintJsonContext.Default.InstanceConfigFile,
-                    FlintJsonContext.Default.InstanceStateFile,
                     sp.GetRequiredService<FlintValidation>(),
                     sp.GetRequiredService<ILoggerFactory>()),
                 paths.GroupsFile,
@@ -319,8 +315,67 @@ public static class WebHostBuilder
             // resolution runs the factories in the dependency order: config → dir settings
             // → instances (their environment rides the store's monitor) → icons/skins
             config = app.Services.GetRequiredService<FlintConfigStore>();
+
+            // the launcher's own layout evolves automatically at start
+            // (docs/reform/LAYERING.md section 8), before anything reads the config
+            // further: no watcher is attached yet (the writes raise no reload echo) and the
+            // settings subscription below is built afterwards (its first apply reads the
+            // evolved values). A failed pass is a warning, never an assembly failure — the
+            // pre-layering layout runs fine, the seal stays unwritten, the INI projection
+            // stays gated off, and the next start (or a user-triggered run) retries
+            var startupLog = loggerFactory.CreateLogger(LogCategories.Startup);
+            try
+            {
+                foreach (var value in FlintLayeringEvolution.Run(config, migrationDecisions))
+                {
+                    startupLog.LogWarning(
+                        "the legacy value '{Key}={Value}' of flint.json was not carried over the raw layer, its setting keeps its previous value: {Reason}",
+                        value.Key, value.Value, value.Reason);
+                }
+            }
+            catch (Exception e)
+            {
+                startupLog.LogWarning(e,
+                    "the launcher config layout did not evolve to the raw layer; the next start retries");
+            }
+
             app.Services.GetRequiredService<ConfiguredDirs>();
             var instances = app.Services.GetRequiredService<InstanceList>();
+
+            // the instance half of the start evolution (docs/reform/LAYERING.md section 8):
+            // every instance directory whose descriptor carries no format version moves to
+            // the current layout BEFORE LoadList constructs the adapters — a pass that keeps
+            // the already-discovered instances (soft reload, no adapter rebuild) would leave
+            // the loaded stores as blank snapshots whose next writes erase the evolved files
+            // (a settings write clearing the settings files the evolution landed, an
+            // identity write over the version stamp it laid). It runs inside the instance
+            // lock and before any watcher is attached (its writes raise no reload echo);
+            // one failing directory is logged inside the pass and the start continues — the
+            // directory stays unversioned and the next start retries it
+            try
+            {
+                instanceLock.Wait();
+                try
+                {
+                    var evolved = InstanceLayoutEvolution.Evolve(instances.InstanceDirs, instances.Environment);
+                    foreach (var value in evolved.Rejected)
+                    {
+                        startupLog.LogWarning(
+                            "the legacy value '{Key}' of {Source} was not carried over the settings files, its setting keeps its previous value: {Reason}",
+                            value.Key, value.Source, value.Reason);
+                    }
+                }
+                finally
+                {
+                    instanceLock.Release();
+                }
+            }
+            catch (Exception e)
+            {
+                startupLog.LogWarning(e,
+                    "the instance directories did not evolve to the current layout; the next start retries");
+            }
+
             icons = app.Services.GetRequiredService<IconPool>();
             skins = app.Services.GetRequiredService<SkinsLibrary>();
 
