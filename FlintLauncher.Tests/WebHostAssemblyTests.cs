@@ -22,7 +22,7 @@ namespace FlintLauncher.Tests;
 public class WebHostAssemblyTests
 {
     [Fact]
-    public void Runtime_Assembly_Crash_Is_Diagnosable_In_The_File_Log()
+    public async Task Runtime_Assembly_Crash_Is_Diagnosable_In_The_File_Log()
     {
         var home = Path.Combine(Path.GetTempPath(), $"flint-crash-{Guid.NewGuid():N}");
         try
@@ -34,8 +34,8 @@ public class WebHostAssemblyTests
             // written to the file sink before the exception re-emerges
             File.WriteAllText(Path.Combine(home, "data", "instances"), "occupied by a file");
 
-            var crash = Record.Exception(() =>
-                WebHostBuilder.BuildWebApplication(["--home-dir", home]));
+            var crash = await Record.ExceptionAsync(async () =>
+                await WebHostBuilder.BuildWebApplicationAsync(["--home-dir", home]));
 
             Assert.NotNull(crash); // fail-fast preserved: no half-assembled host, no silent start
             // the crash-path provider is never disposed, so its writer holds the file —
@@ -54,7 +54,7 @@ public class WebHostAssemblyTests
     }
 
     [Fact]
-    public void The_Start_Evolution_Turns_A_Resolved_FlintJson_Into_The_Raw_Pair()
+    public async Task The_Start_Evolution_Turns_A_Resolved_FlintJson_Into_The_Raw_Pair()
     {
         var home = Path.Combine(Path.GetTempPath(), $"flint-evolve-host-{Guid.NewGuid():N}");
         try
@@ -66,7 +66,7 @@ public class WebHostAssemblyTests
             File.WriteAllText(Path.Combine(home, "config", "flint.json"),
                 """{"launcher":{"requestTimeout":120},"memory":{"minMemAlloc":2048},"console":{"showConsole":true}}""");
 
-            using var app = WebHostBuilder.BuildWebApplication(
+            using var app = await WebHostBuilder.BuildWebApplicationAsync(
                 ["--home-dir", home, "--urls", "http://127.0.0.1:0"]);
 
             // the first start produces the raw pair: the explicit roamable members stay,
@@ -91,7 +91,7 @@ public class WebHostAssemblyTests
     }
 
     [Fact]
-    public void The_Start_Evolution_Moves_The_Instance_Directories_Before_LoadList()
+    public async Task The_Start_Evolution_Moves_The_Instance_Directories_Before_LoadList()
     {
         var home = Path.Combine(Path.GetTempPath(), $"flint-inst-evolve-host-{Guid.NewGuid():N}");
         try
@@ -106,7 +106,7 @@ public class WebHostAssemblyTests
             File.WriteAllText(Path.Combine(instance, "instance-state.json"),
                 """{"stateVersion":1,"lastLaunchTime":1700000000000,"lastTimePlayed":120,"totalTimePlayed":3600}""");
 
-            using var app = WebHostBuilder.BuildWebApplication(
+            using var app = await WebHostBuilder.BuildWebApplicationAsync(
                 ["--home-dir", home, "--urls", "http://127.0.0.1:0"]);
 
             // the directory moved to the current layout, and the legacy file stayed in place
@@ -140,7 +140,7 @@ public class WebHostAssemblyTests
     }
 
     [Fact]
-    public void A_Failed_Start_Evolution_Is_A_Warning_The_Host_Still_Starts_And_The_Next_Start_Retries()
+    public async Task A_Failed_Start_Evolution_Is_A_Warning_The_Host_Still_Starts_And_The_Next_Start_Retries()
     {
         var home = Path.Combine(Path.GetTempPath(), $"flint-evolve-fail-{Guid.NewGuid():N}");
         try
@@ -155,7 +155,7 @@ public class WebHostAssemblyTests
 
             // the host still starts: the evolution failure is a logged warning, never an
             // assembly failure — the pre-layering layout runs fine
-            using (WebHostBuilder.BuildWebApplication(
+            using (await WebHostBuilder.BuildWebApplicationAsync(
                 ["--home-dir", home, "--urls", "http://127.0.0.1:0"]))
             using (var logStream = new FileStream(Path.Combine(home, "state", "logs", "Flint-0.log"),
                 FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
@@ -173,7 +173,7 @@ public class WebHostAssemblyTests
             // watches: the config store watches .local/ recursively, and on Windows the
             // name of a watched directory stays taken until the watcher's handle closes
             Directory.Delete(Path.Combine(home, "data", ".local", "flint.json"));
-            using (WebHostBuilder.BuildWebApplication(
+            using (await WebHostBuilder.BuildWebApplicationAsync(
                 ["--home-dir", home, "--urls", "http://127.0.0.1:0"]))
             {
                 Assert.Equal(2048, JsonDocument.Parse(

@@ -18,15 +18,17 @@ using Xunit;
 
 namespace FlintLauncher.Tests;
 
-public class InstanceCopyTests : IDisposable
+public class InstanceCopyTests : IAsyncLifetime
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), $"flint-copy-{Guid.NewGuid():N}");
-    private readonly string _instancesDir;
-    private readonly string _groupFile;
-    private readonly string _sourceDir;
+    private string _instancesDir = "";
+    private string _groupFile = "";
+    private string _sourceDir = "";
     private readonly TestGlobalSettings _global = new();
 
-    public InstanceCopyTests()
+    /// <summary>The fixture layout and its migration pass: the pass awaits, so it cannot
+    /// run in the constructor.</summary>
+    public async ValueTask InitializeAsync()
     {
         Directory.CreateDirectory(_root);
         _instancesDir = Path.Combine(_root, "instances");
@@ -43,7 +45,7 @@ public class InstanceCopyTests : IDisposable
             "MinecraftWinWidth=1280",
         ]);
         // the migration pass a Prism-format source goes through before the list sees it
-        TestLegacyConversion.Convert(new AbsolutePath(_instancesDir));
+        await TestLegacyConversion.ConvertAsync(new AbsolutePath(_instancesDir));
 
         // game root content (default "minecraft" layout)
         var gameRoot = Path.Combine(_sourceDir, "minecraft");
@@ -60,18 +62,25 @@ public class InstanceCopyTests : IDisposable
         File.WriteAllText(Path.Combine(_sourceDir, ".local", "natives", "liblwjgl.dylib"), "natives");
     }
 
-    public void Dispose()
+    public ValueTask DisposeAsync()
     {
         try
         {
             Directory.Delete(_root, recursive: true);
         }
         catch (DirectoryNotFoundException) { }
+
+        return ValueTask.CompletedTask;
     }
 
-    private MinecraftInstance CreateSource() =>
-        new(new InstanceJsonSettingsObject(new AbsolutePath(_sourceDir), _global.Environment),
+    private async Task<MinecraftInstance> CreateSourceAsync()
+    {
+        var source = new MinecraftInstance(
+            new InstanceJsonSettingsObject(new AbsolutePath(_sourceDir), _global.Environment),
             new AbsolutePath(_sourceDir));
+        await source.InitializeAsync();
+        return source;
+    }
 
     private InstanceList CreateList() =>
         new([MaterializedDirectory.Ensure(new AbsolutePath(_instancesDir))!],
@@ -82,7 +91,7 @@ public class InstanceCopyTests : IDisposable
     // ------------------------------------------------------------------ prefs/filters
 
     [Fact]
-    public void Prefs_Defaults_MatchUpstream()
+    public async Task Prefs_Defaults_MatchUpstream()
     {
         var prefs = new InstanceCopyPrefs();
         Assert.True(prefs.AllTrue());
@@ -105,7 +114,7 @@ public class InstanceCopyTests : IDisposable
     }
 
     [Fact]
-    public void Prefs_FiltersAsRegex_MatchUpstreamComposition()
+    public async Task Prefs_FiltersAsRegex_MatchUpstreamComposition()
     {
         var prefs = new InstanceCopyPrefs
         {
@@ -135,10 +144,10 @@ public class InstanceCopyTests : IDisposable
     [Fact]
     public async Task Copy_AllPrefsOn_ProducesNewInstanceWithNewUuid()
     {
-        var source = CreateSource();
+        var source = await CreateSourceAsync();
         var list = CreateList();
         // upstream commits can only persist groups after the startup scan probed the list
-        Assert.Equal(InstListError.NoError, list.LoadList());
+        Assert.Equal(InstListError.NoError, await list.LoadListAsync());
 
         var prefs = new InstanceCopyPrefs(); // everything on
         var task = new InstanceCopyTask(source, prefs);
@@ -177,7 +186,7 @@ public class InstanceCopyTests : IDisposable
         Assert.Equal(1280, copiedSettings.Launch.Window.MinecraftWinWidth);
 
         // reload from disk through the list: id = folder name, new uuid, new name/icon
-        list.LoadList();
+        await list.LoadListAsync();
         var copy = list.GetInstanceById("Source Copy");
         Assert.NotNull(copy);
         Assert.Equal("Source Copy", copy.Name());
@@ -195,7 +204,7 @@ public class InstanceCopyTests : IDisposable
     [Fact]
     public async Task Copy_KeepPlaytimeOff_ResetsPlaytime()
     {
-        var source = CreateSource();
+        var source = await CreateSourceAsync();
         var task = new InstanceCopyTask(source, new InstanceCopyPrefs { KeepPlaytime = false });
         task.SetName("Fresh Copy");
         task.SetParentEnvironment(_global.Environment);
@@ -224,7 +233,7 @@ public class InstanceCopyTests : IDisposable
     [Fact]
     public async Task Copy_WithSavesExcluded_OmitsSaves()
     {
-        var source = CreateSource();
+        var source = await CreateSourceAsync();
         var task = new InstanceCopyTask(source, new InstanceCopyPrefs { CopySaves = false });
         task.SetName("No Saves");
         task.SetParentEnvironment(_global.Environment);
@@ -241,7 +250,7 @@ public class InstanceCopyTests : IDisposable
     [Fact]
     public async Task Copy_TwiceWithSameName_FolderGetsNumericSuffix()
     {
-        var source = CreateSource();
+        var source = await CreateSourceAsync();
         var list = CreateList();
 
         // copying without changing the name: the instance layer's name stays "Source", the
@@ -258,7 +267,7 @@ public class InstanceCopyTests : IDisposable
 
         Assert.True(Directory.Exists(Path.Combine(_instancesDir, "Source(1)")));
 
-        list.LoadList();
+        await list.LoadListAsync();
         var copy = list.GetInstanceById("Source(1)");
         Assert.NotNull(copy);
         Assert.Equal("Source", copy.Name());
@@ -268,7 +277,7 @@ public class InstanceCopyTests : IDisposable
     [Fact]
     public async Task Copy_LinkModes_FailWithClearMessage()
     {
-        var source = CreateSource();
+        var source = await CreateSourceAsync();
 
         var symlinks = new InstanceCopyTask(source, new InstanceCopyPrefs { UseSymLinks = true });
         symlinks.SetParentEnvironment(_global.Environment);

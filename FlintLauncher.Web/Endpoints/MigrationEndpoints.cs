@@ -59,12 +59,12 @@ public static class MigrationEndpoints
         api.WithTags("Migration");
         var group = api.MapGroup("/migration/prism");
 
-        group.MapGet("/candidates", ([FromServices] PrismSourceCatalog catalog) =>
-            Results.Ok(catalog.Detect().Select(ToView).ToArray()))
+        group.MapGet("/candidates", async ([FromServices] PrismSourceCatalog catalog) =>
+            Results.Ok((await catalog.DetectAsync()).Select(ToView).ToArray()))
             .Produces<PrismSourceCandidateView[]>();
 
-        group.MapGet("/plan", ([FromServices] PrismSourceCatalog catalog, [FromServices] FlintPaths paths, string source,
-            [AsParameters] PrismPlanQuery query) =>
+        group.MapGet("/plan", async ([FromServices] PrismSourceCatalog catalog, [FromServices] FlintPaths paths,
+            string source, [AsParameters] PrismPlanQuery query) =>
         {
             var importMode = PrismImportModes.Parse(query.Mode);
 
@@ -76,7 +76,7 @@ public static class MigrationEndpoints
                 return ApiJson.Error("invalid_source", "the source directory is required", 400);
             }
 
-            if (!catalog.IsKnownSource(source))
+            if (!await catalog.IsKnownSourceAsync(source))
             {
                 return ApiJson.Error("invalid_source",
                     $"source directory '{source}' is not a detected migration candidate", 400);
@@ -133,7 +133,7 @@ public static class MigrationEndpoints
             {
                 // the dry-run preview is the same full-inventory enumeration as /plan — the
                 // same probe primitive, the same candidate gate
-                if (!catalog.IsKnownSource(request.Source))
+                if (!await catalog.IsKnownSourceAsync(request.Source))
                 {
                     return ApiJson.Error("invalid_source",
                         $"source directory '{request.Source}' is not a detected migration candidate", 400);
@@ -173,14 +173,14 @@ public static class MigrationEndpoints
                 }
                 finally
                 {
-                    completion.Run();
+                    await completion.RunAsync();
                 }
             }, instanceId: null);
 
             return Results.Accepted($"/api/v1/tasks/{entry.Id}", new TaskAcceptedResponse(entry.Id));
         }).Produces<PrismImportDryRunResponse>().Produces<TaskAcceptedResponse>(202);
 
-        group.MapPost("/decline", ([FromServices] MigrationDecisionStore migrationDecisions, PrismDeclineRequest request) =>
+        group.MapPost("/decline", async ([FromServices] MigrationDecisionStore migrationDecisions, PrismDeclineRequest request) =>
         {
             // the known-directory rule lives on PrismDeclineRequest (same guard as the
             // import — a decline is an auditable record and must never seal the canonical
@@ -195,7 +195,7 @@ public static class MigrationEndpoints
             // as a 500.
             try
             {
-                migrationDecisions.Write(new MigrationDecisionRecord
+                await migrationDecisions.WriteAsync(new MigrationDecisionRecord
                 {
                     Source = name,
                     Decision = MigrationDecisionRecord.Declined,
@@ -213,10 +213,11 @@ public static class MigrationEndpoints
         // ---- the flint side: one manual run over this install's own legacy material -------
         var flint = api.MapGroup("/migration/flint");
 
-        flint.MapGet("/candidates", ([FromServices] FlintPaths paths, [FromServices] MigrationDecisionStore migrationDecisions,
+        flint.MapGet("/candidates", async ([FromServices] FlintPaths paths,
+            [FromServices] MigrationDecisionStore migrationDecisions,
             [FromServices] InstanceList instances) =>
         {
-            var candidates = FlintMigration.Detect(paths, migrationDecisions, instances.InstanceDirs);
+            var candidates = await FlintMigration.DetectAsync(paths, migrationDecisions, instances.InstanceDirs);
             return Results.Ok(new FlintMigrationCandidatesResponse(
                 candidates.LegacyRoot?.Value, candidates.RemountDecided,
                 candidates.IniChainFile?.Value, candidates.PendingInstances, candidates.Any));
@@ -233,13 +234,10 @@ public static class MigrationEndpoints
                 try
                 {
                     FlintMigration.Result? result = null;
-                    await handle.RunAsync(token => Task.Run(() =>
-                    {
-                        result = FlintMigration.RunAll(
+                    await handle.RunAsync(async token => result = await Task.Run(
+                        () => FlintMigration.RunAllAsync(
                             paths, migrationDecisions, config, secrets, state,
-                            instances.InstanceDirs, instances.Environment);
-                        return Task.CompletedTask;
-                    }, token)).ConfigureAwait(false);
+                            instances.InstanceDirs, instances.Environment), token)).ConfigureAwait(false);
                     if (result is { } run)
                     {
                         ReportRefused(handle,
@@ -250,10 +248,10 @@ public static class MigrationEndpoints
                 {
                     // the conversion materialized instance directories: the live list must
                     // see them, serialized like every endpoint mutation of the list
-                    instanceLock.Wait();
+                    await instanceLock.WaitAsync();
                     try
                     {
-                        instances.LoadList();
+                        await instances.LoadListAsync();
                     }
                     finally
                     {

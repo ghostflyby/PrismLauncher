@@ -50,93 +50,109 @@ public sealed class InstanceJsonSettingsObject(AbsolutePath instanceRoot, Instan
     /// config store (bare fixtures) — matching the former unset-global behavior.</summary>
     public FlintConfigFile UserLayer => _userConfig?.CurrentValue ?? FlintConfigFile.Default();
 
-    protected override void ChangeSetting(Setting setting, object? value)
-    {
-        switch (setting.Id)
-        {
-            case "lastLaunchTime":
-                PlaytimeStore.Update(s => s with { LastLaunchTime = Variant.AsLong(value) });
-                break;
-            case "lastTimePlayed":
-                PlaytimeStore.Update(s => s with { LastTimePlayed = Variant.AsLong(value) });
-                break;
-            case "totalTimePlayed":
-                PlaytimeStore.Update(s => s with { TotalTimePlayed = Variant.AsLong(value) });
-                break;
-            default:
-                if (Commit(setting.Id, value))
-                {
-                    // the trio's home lands beside the config on the first write of any kind
-                    PlaytimeStore.EnsureMaterialized();
-                }
+    /// <summary>Completes when the three stores have read their files; until then every
+    /// read resolves over the defaults.</summary>
+    public override Task Loaded => Task.WhenAll(DescriptorStore.Loaded, SettingsStore.Loaded, PlaytimeStore.Loaded);
 
-                break;
-        }
-    }
-
-    protected override void ResetSetting(Setting setting)
+    /// <summary>Persists one key to the one file its placement owns: a descriptor key to
+    /// instance.json, a Roamable or Local key to the settings file its placement owns, the
+    /// runtime time trio to playtime.json. A passthrough key lands in no instance file, and
+    /// no store is touched. The first write of any kind lands playtime.json beside the
+    /// config.</summary>
+    /// <exception cref="InvalidOperationException">The key has no registry entry.</exception>
+    protected override async Task ChangeSettingAsync(Setting setting, object? value,
+        CancellationToken cancellationToken)
     {
         if (IsStateKey(setting.Id))
         {
-            // the trio's registered default is 0 — a reset zeroes the runtime state
-            ChangeSetting(setting, 0L);
+            await PlaytimeStore.UpdateAsync(state => ApplyState(state, setting.Id, value), cancellationToken);
             return;
         }
 
-        if (Commit(setting.Id, null))
+        var entry = InstanceConfigKeys.Resolve(setting.Id) ??
+                    // unknown key with no registry entry: refuse loudly rather than silently dropping
+                    throw new InvalidOperationException($"unknown instance settings key '{setting.Id}'");
+        switch (entry.Placement)
         {
-            PlaytimeStore.EnsureMaterialized();
+            case InstancePlacement.Descriptor:
+                await DescriptorStore.UpdateAsync(current => entry.ApplyDescriptor!(current, value), cancellationToken);
+                break;
+            case InstancePlacement.Local:
+            case InstancePlacement.Roamable:
+                await SettingsStore.UpdateAsync(entry.Placement, current => entry.ApplySettings!(current, value),
+                    cancellationToken);
+                break;
+            default:
+                return;
+        }
+
+        // the trio's home lands beside the config on the first write of any kind
+        await PlaytimeStore.EnsureMaterializedAsync();
+    }
+
+    protected override Task ResetSettingAsync(Setting setting, CancellationToken cancellationToken) =>
+        // the trio's registered default is 0 — a reset zeroes the runtime state
+        IsStateKey(setting.Id)
+            ? ChangeSettingAsync(setting, 0L, cancellationToken)
+            : ChangeSettingAsync(setting, null, cancellationToken);
+
+    // the settings files commit in the pass order: .local first, the roaming file last
+    private static readonly InstancePlacement[] SettingsOrder = [InstancePlacement.Local, InstancePlacement.Roamable];
+
+    /// <summary>Applies the writes file by file — playtime.json, the settings files,
+    /// instance.json last (docs/reform/LAYERING.md section 8) — each as the one update
+    /// carrying its whole share: a rule that refuses one value of a file lands none of that
+    /// file's. A refused file stops the batch there; the files before it stay written.
+    /// <see cref="SettingChanged"/> is raised once per setting whose value landed; a write
+    /// equal to the current value is none.</summary>
+    /// <exception cref="InvalidOperationException">A key has no registry entry.</exception>
+    /// <exception cref="ValidationFailedException">A file's update introduces a rule
+    /// violation; that file and the ones after it are not written.</exception>
+    public override async Task SetManyAsync(
+        IEnumerable<(Setting Setting, object? Value)> writes, CancellationToken cancellationToken = default)
+    {
+        var changed = writes.Where(write => !Equals(write.Setting.Get(), write.Value)).ToArray();
+        var trio = changed.Where(write => IsStateKey(write.Setting.Id)).ToArray();
+        var files = changed.Where(write => !IsStateKey(write.Setting.Id))
+            .Select(write => (write.Setting, write.Value,
+                Entry: InstanceConfigKeys.Resolve(write.Setting.Id) ??
+                        // unknown key with no registry entry: refuse loudly rather than silently dropping
+                        throw new InvalidOperationException($"unknown instance settings key '{write.Setting.Id}'")))
+            .ToArray();
+
+        if (trio.Length != 0)
+        {
+            await PlaytimeStore.UpdateAsync(state => trio.Aggregate(state,
+                (current, write) => ApplyState(current, write.Setting.Id, write.Value)), cancellationToken);
+            Landed(trio);
+        }
+
+        foreach (var placement in SettingsOrder)
+        {
+            if (files.Where(file => file.Entry.Placement == placement).ToArray() is not { Length: > 0 } share)
+            {
+                continue;
+            }
+
+            await SettingsStore.UpdateAsync(placement, current => share.Aggregate(current,
+                (payload, file) => file.Entry.ApplySettings!(payload, file.Value)), cancellationToken);
+            await PlaytimeStore.EnsureMaterializedAsync();
+            Landed(share.Select(file => (file.Setting, file.Value)));
+        }
+
+        if (files.Where(file => file.Entry.Placement == InstancePlacement.Descriptor).ToArray()
+            is { Length: > 0 } descriptor)
+        {
+            await DescriptorStore.UpdateAsync(current => descriptor.Aggregate(current,
+                (payload, file) => file.Entry.ApplyDescriptor!(payload, file.Value)), cancellationToken);
+            await PlaytimeStore.EnsureMaterializedAsync();
+            Landed(descriptor.Select(file => (file.Setting, file.Value)));
         }
     }
 
-    /// <summary>One store commit for every config-backed write of the batch: both
-    /// candidates (settings, descriptor) carry their whole share of the batch and are
-    /// validated before anything is written — a refusal persists nothing. The commits then
-    /// run in the order every instance pass keeps: playtime first, the settings files next,
-    /// instance.json last (docs/reform/LAYERING.md section 8: the store that shares its
-    /// path with a legacy source saves after the stores it feeds).</summary>
-    public override void SetMany(IEnumerable<(Setting Setting, object? Value)> writes)
+    private void Landed(IEnumerable<(Setting Setting, object? Value)> writes)
     {
-        var batch = writes.ToArray();
-        var trio = batch.Where(static write => IsStateKey(write.Setting.Id)).ToArray();
-        var config = batch.Where(static write => !IsStateKey(write.Setting.Id))
-            .Where(static write => !Equals(write.Setting.Get(), write.Value))
-            .ToArray();
-        var entries = config.Select(static write => (
-                write.Setting, write.Value,
-                Entry: InstanceConfigKeys.Resolve(write.Setting.Id) ??
-                       throw new InvalidOperationException($"unknown instance settings key '{write.Setting.Id}'")))
-            .ToArray();
-
-        if (entries.Length > 0)
-        {
-            RefuseIfBatchIntroducesViolations(entries);
-        }
-
-        foreach (var (setting, value) in trio)
-        {
-            setting.Set(value);
-        }
-
-        if (entries.Length > 0)
-        {
-            SettingsStore.Update(
-                roamable => entries.Aggregate(roamable, (payload, write) =>
-                    write.Entry.Placement == InstancePlacement.Roamable
-                        ? write.Entry.ApplySettings!(payload, write.Value)
-                        : payload),
-                local => entries.Aggregate(local, (payload, write) =>
-                    write.Entry.Placement == InstancePlacement.Local
-                        ? write.Entry.ApplySettings!(payload, write.Value)
-                        : payload));
-            DescriptorStore.Update(current => entries.Aggregate(current, (payload, write) =>
-                write.Entry.Placement == InstancePlacement.Descriptor
-                    ? write.Entry.ApplyDescriptor!(payload, write.Value)
-                    : payload));
-            PlaytimeStore.EnsureMaterialized();
-        }
-
-        foreach (var (setting, value, _) in entries)
+        foreach (var (setting, value) in writes)
         {
             EmitSettingChanged(setting, value);
         }
@@ -166,66 +182,14 @@ public sealed class InstanceJsonSettingsObject(AbsolutePath instanceRoot, Instan
 
     public override void ResumeSave() { }
 
-    /// <summary>The placement-routed write of one key. Returns false for a passthrough key:
-    /// nothing lands in any instance file, and no store is touched.</summary>
-    /// <exception cref="InvalidOperationException">The key has no registry entry.</exception>
-    private bool Commit(string key, object? value)
-    {
-        var entry = InstanceConfigKeys.Resolve(key) ??
-                    // unknown key with no registry entry: refuse loudly rather than silently dropping
-                    throw new InvalidOperationException($"unknown instance settings key '{key}'");
-        switch (entry.Placement)
+    /// <summary>The trio's home: one of its three values on the playtime record.</summary>
+    private static InstancePlaytimeFile ApplyState(InstancePlaytimeFile state, string id, object? value) =>
+        id switch
         {
-            case InstancePlacement.Descriptor:
-                DescriptorStore.Update(current => entry.ApplyDescriptor!(current, value));
-                break;
-            case InstancePlacement.Local:
-                SettingsStore.Update(roamable => roamable, current => entry.ApplySettings!(current, value));
-                break;
-            case InstancePlacement.Roamable:
-                SettingsStore.Update(current => entry.ApplySettings!(current, value), local => local);
-                break;
-            default:
-                return false;
-        }
-
-        return true;
-    }
-
-    /// <summary>The batch's refusal check: each store's candidate is judged against the
-    /// failures its current payload already carries, and only the failures the batch
-    /// introduces refuse it — the same contract a single keyed write keeps
-    /// (docs/VALIDATION.md section 1).</summary>
-    /// <exception cref="ValidationFailedException">Carries the failures the batch
-    /// introduces across both stores; nothing was written.</exception>
-    private void RefuseIfBatchIntroducesViolations(
-        IReadOnlyList<(Setting Setting, object? Value, InstanceKeyEntry Entry)> entries)
-    {
-        var settingsCandidate = SettingsStore.Current;
-        var descriptorCandidate = DescriptorStore.Current;
-        foreach (var write in entries)
-        {
-            switch (write.Entry.Placement)
-            {
-                case InstancePlacement.Descriptor:
-                    descriptorCandidate = write.Entry.ApplyDescriptor!(descriptorCandidate, write.Value);
-                    break;
-                case InstancePlacement.Local or InstancePlacement.Roamable:
-                    settingsCandidate = write.Entry.ApplySettings!(settingsCandidate, write.Value);
-                    break;
-            }
-        }
-
-        var introduced = SettingsStore.Validate(settingsCandidate).Failures
-            .Except(SettingsStore.Validate(SettingsStore.Current).Failures)
-            .Concat(DescriptorStore.Validate(descriptorCandidate).Failures
-                .Except(DescriptorStore.Validate(DescriptorStore.Current).Failures))
-            .ToArray();
-        if (introduced.Length > 0)
-        {
-            throw new ValidationFailedException(introduced);
-        }
-    }
+            "lastLaunchTime" => state with { LastLaunchTime = Variant.AsLong(value) },
+            "lastTimePlayed" => state with { LastTimePlayed = Variant.AsLong(value) },
+            _ => state with { TotalTimePlayed = Variant.AsLong(value) },
+        };
 
     private static bool IsStateKey(string id) =>
         id is "lastLaunchTime" or "lastTimePlayed" or "totalTimePlayed";

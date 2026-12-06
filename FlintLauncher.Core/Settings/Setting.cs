@@ -33,10 +33,6 @@ public class Setting(IReadOnlyList<string> synonyms, object? defVal = null)
 
     internal SettingsObject? Storage { get; init; }
 
-    internal event Action<Setting, object?>? SettingChangedInternal;
-
-    internal event Action<Setting>? SettingResetInternal;
-
     public virtual object? Get()
     {
         var storage = Storage;
@@ -49,16 +45,13 @@ public class Setting(IReadOnlyList<string> synonyms, object? defVal = null)
         return test is null ? Default : test;
     }
 
-    public virtual void Set(object? value)
-    {
-        if (!Equals(Get(), value))
-        {
-            SettingChangedInternal?.Invoke(this, value);
-        }
-    }
+    /// <summary>Stores <paramref name="value"/> in place of the current one when they differ;
+    /// completes when the write is on disk.</summary>
+    public virtual Task SetAsync(object? value, CancellationToken cancellationToken = default) =>
+        Equals(Get(), value) ? Task.CompletedTask
+            : Storage?.WriteAsync(this, value, cancellationToken) ?? Task.CompletedTask;
 
-    public virtual void Reset()
-    {
-        SettingResetInternal?.Invoke(this);
-    }
+    /// <summary>Stores the registered default; completes when the write is on disk.</summary>
+    public virtual Task ResetAsync(CancellationToken cancellationToken = default) =>
+        Storage?.ResetValueAsync(this, cancellationToken) ?? Task.CompletedTask;
 }

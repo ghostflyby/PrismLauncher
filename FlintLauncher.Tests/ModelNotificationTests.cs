@@ -36,11 +36,11 @@ public class ModelNotificationTests : IDisposable
         catch (DirectoryNotFoundException) { }
     }
 
-    private static void MakeInstanceDir(AbsolutePath instancesDir, string id, string name)
+    private static async Task MakeInstanceDirAsync(AbsolutePath instancesDir, string id, string name)
     {
         var dir = MaterializedDirectory.Ensure(instancesDir / id)!;
         (dir.Path / "instance.cfg").WriteAllLines(["InstanceType=OneSix", "name=" + name]);
-        TestLegacyConversion.Convert(instancesDir);
+        await TestLegacyConversion.ConvertAsync(instancesDir);
     }
 
     private InstanceList CreateList() =>
@@ -50,11 +50,11 @@ public class ModelNotificationTests : IDisposable
             []);
 
     [Fact]
-    public void Reconcile_FiresExactlyOneReset_PerChangingPass()
+    public async Task Reconcile_FiresExactlyOneReset_PerChangingPass()
     {
-        MakeInstanceDir(_instancesDir, "in-a", "A");
+        await MakeInstanceDirAsync(_instancesDir, "in-a", "A");
         var list = CreateList();
-        list.LoadList();
+        await list.LoadListAsync();
 
         var resets = 0;
         var counts = 0;
@@ -76,24 +76,26 @@ public class ModelNotificationTests : IDisposable
         using var space = new DirectorySpace();
         list.AttachWatcher(space);
 
-        MakeInstanceDir(_instancesDir, "in-b", "B");
+        await MakeInstanceDirAsync(_instancesDir, "in-b", "B");
         (_instancesDir / "in-a").DeleteDirectoryRecursively(); // one pass: remove + add
         space.Pulse(_instancesDir);
+        await list.WatcherReloadsAsync;
         Assert.Equal(1, resets); // the pre-interface version raised twice here
         Assert.Equal(1, counts);
 
         // a pass with no membership change is silent
         space.Pulse(_instancesDir);
+        await list.WatcherReloadsAsync;
         Assert.Equal(1, resets);
         Assert.Equal(1, counts);
 
         // a caller-driven reload over the same state is silent too
-        list.LoadList();
+        await list.LoadListAsync();
         Assert.Equal(1, resets);
     }
 
     [Fact]
-    public void BaseInstance_Setter_RaisesTypedINPC()
+    public async Task BaseInstance_Setter_RaisesTypedINPC()
     {
         var settings = new InstanceJsonSettingsObject(_root / "in-x", _global);
         var inst = new NullInstance(settings, _root / "in-x");
@@ -101,7 +103,7 @@ public class ModelNotificationTests : IDisposable
         var names = new List<string?>();
         inst.PropertyChanged += (_, e) => names.Add(e.PropertyName);
 
-        inst.SetName("renamed");
+        await inst.SetNameAsync("renamed");
         Assert.Contains("Name", names);
         Assert.DoesNotContain(string.Empty, names);
 
@@ -110,7 +112,7 @@ public class ModelNotificationTests : IDisposable
     }
 
     [Fact]
-    public void ResourceFolder_NoChange_Update_IsSilent()
+    public async Task ResourceFolder_NoChange_Update_IsSilent()
     {
         var mods = MaterializedDirectory.Ensure(_root / "mods")!;
         var model = new ModFolderModel(mods, isIndexed: false);

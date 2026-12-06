@@ -63,11 +63,24 @@ the home directory (`FlintConfigFile.cs:405`) — travels as if it were a choice
   launcher store serves the resolved union of its two files; an instance serves the union of
   its settings files over that.
 - Every write is routed by the registry, so a key lands in the file of its placement and in
-  no other: a write of a non-roaming key leaves the roamable file without that member, the
-  stale copy a pre-layering `flint.json` still holds included (section 8). Each file saves
-  atomically on its own; a write that spans both launcher files saves the non-roaming one
-  first. The instance settings object validates the whole batch before any of its stores
-  commits ([VALIDATION.md](../VALIDATION.md)).
+  no other.
+- Every store write is one atomic update of one file, and it is awaited: the update returns
+  once the write is on the storage device. A store runs the updates of its file one at a
+  time, in the order they were given, and its in-memory state — the state last on disk — is
+  replaced as a whole when a write lands. The write goes to a temporary file beside the
+  target and is moved into place. An edit made outside the store since its last read is read
+  before the update function runs; noticing one is best effort — nothing coordinates a writer
+  that is not a store. The update function may run more than once when the file changes
+  before the result lands, so it derives the next content from its argument alone. No update
+  spans two files: a change that touches both is one update per file, the non-roaming
+  launcher file before `flint.json`, the machine-bound instance file before `settings.json`.
+  A refused or failed update leaves the file and the snapshot as they were, and so does a
+  file that disappears or stops reading after it was read: the next update re-creates it from
+  the snapshot. A settings body lands file by file — the keys of one file are one update — and
+  a refused file stops the body there ([VALIDATION.md](../VALIDATION.md)).
+- A store does no IO in its constructor: it reads its files on a thread of its own and serves
+  the defaults until its `Loaded` task completes. The host awaits every store's `Loaded`
+  before it serves a request.
 - The launcher store raises one change token for both of its files: any key's write
   re-applies the network stack and the directory models.
 - The `/settings` groups are views over the stores. GET reads the resolved union — the two
@@ -330,10 +343,10 @@ A config migration moves values, not files. It has two halves:
 
 - **A source reader** turns a legacy layout into key values. The pre-layering Flint layout
   is one more source of the importer, beside Prism and MultiMC.
-- **The ordinary write path of the owning store** takes the values from there: `Update` and
-  `Set` of `FlintConfigStore` at the launcher level, `SetMany` of the instance settings
-  object at the instance level, and the `Update` of the playtime, state and descriptor stores
-  for their members.
+- **The ordinary write path of the owning store** takes the values from there: `UpdateAsync`
+  and `SetAsync` of `FlintConfigStore` at the launcher level, `SetManyAsync` of the instance
+  settings object at the instance level, and the `UpdateAsync` of the playtime, state and
+  descriptor stores for their members.
 
 No migration code splits, renames or rewrites a file. Each store writes its own file, as it
 does for an API write, and the migration inherits what that path already does instead of
@@ -344,8 +357,8 @@ reimplementing it:
 - **The rules.** A migrated value is ruled like any write: one that cannot be read is unset,
   one the rules refuse is not imported and is reported
   ([VALIDATION.md](../VALIDATION.md), section 6).
-- **Persistence.** The store's atomic save. No step writes two files itself. The one order a
-  pass keeps is between stores; it is stated below the table.
+- **Persistence.** The store's atomic save. No step writes two files itself.
+  The one order a pass keeps is between stores; it is stated below the table.
 - **The change faces.** Listeners hear the migrated values as they hear any write.
 - **Re-runnability.** A legacy value never replaces a value that is set. In a raw layer the
   unset member is the signal; a playtime store, whose members cannot be absent, takes a

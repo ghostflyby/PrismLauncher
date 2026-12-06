@@ -370,7 +370,7 @@ public class FlintPathsTests : IDisposable
     // ----------------------------------------------------------------- host fail-fast
 
     [Fact]
-    public void BuildWebApplication_Refuses_An_Unusable_Root_Naming_It()
+    public async Task BuildWebApplication_Refuses_An_Unusable_Root_Naming_It()
     {
         if (OperatingSystem.IsWindows())
         {
@@ -385,8 +385,8 @@ public class FlintPathsTests : IDisposable
             UnixFileMode.UserRead | UnixFileMode.UserExecute);
         try
         {
-            var error = Assert.Throws<InvalidOperationException>(() => WebHostBuilder
-                .BuildWebApplication(["--home-dir", homeRoot]));
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(async () => await WebHostBuilder
+                .BuildWebApplicationAsync(["--home-dir", homeRoot]));
             Assert.Contains("'config'", error.Message);
         }
         finally
@@ -396,12 +396,12 @@ public class FlintPathsTests : IDisposable
     }
 
     [Fact]
-    public void BuildWebApplication_Starts_On_The_Home_Layout_And_Logs_Under_The_State_Root()
+    public async Task BuildWebApplication_Starts_On_The_Home_Layout_And_Logs_Under_The_State_Root()
     {
         using var fixture = TestFlintPaths.UnderHome();
         var homeRoot = fixture.HomeRoot?.Value;
         Assert.NotNull(homeRoot);
-        using var app = WebHostBuilder.BuildWebApplication(["--home-dir", homeRoot]);
+        using var app = await WebHostBuilder.BuildWebApplicationAsync(["--home-dir", homeRoot]);
         // the anchor: the rolling provider opened its file under <state>/logs before any
         // service ran, and the old data-root anchor is gone
         Assert.True((fixture.Paths.StateRoot / "logs").ExistsDirectory());

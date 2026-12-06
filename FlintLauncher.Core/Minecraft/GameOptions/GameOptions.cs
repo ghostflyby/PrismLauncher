@@ -12,19 +12,12 @@
 //    Lines without a ':' are skipped. Neither key nor value is unescaped/trimmed.
 //  - A "version:<int>" line is pulled out of the item list into Version (a failed parse or a
 //    missing line leaves it 0). On save it is written back FIRST, before every item.
-//  - Save rewrites the whole file through a QSaveFile-like temporary file + atomic rename, as
-//    "key:value\n" lines in UTF-8.
-//
-// Deviations: the QAbstractListModel surface (rowCount/columnCount/data/headerData) is not
-// ported; the item list is exposed directly plus small additive helpers (Find/Set/Remove) that
-// operate on the same in-memory list save() writes.
 
 using System.Collections;
 using System.Globalization;
 using System.Security;
 using System.Text;
 using TruePath;
-using TruePath.SystemIo;
 
 namespace FlintLauncher.Core.Minecraft.GameOptions;
 
@@ -32,92 +25,116 @@ public sealed record GameOptionItem(string Key, string Value);
 
 public sealed class GameOptions : IReadOnlyList<GameOptionItem>
 {
-    private readonly List<GameOptionItem> _contents = [];
+    // what the file carries: the items and the "version" line
+    private sealed record Payload(IReadOnlyList<GameOptionItem> Items, int Version);
+
+    private static readonly StateFormat<Payload> Format = new()
+    {
+        Read = async path =>
+        {
+            string content;
+            try
+            {
+                content = await File.ReadAllTextAsync(path.Value);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException
+                                      or NotSupportedException or SecurityException)
+            {
+                return null;
+            }
+
+            var items = new List<GameOptionItem>();
+            return new Payload(items, Parse(content, items));
+        },
+        Write = (path, payload) =>
+            File.WriteAllBytesAsync(path.Value, Render(payload.Items, payload.Version)),
+    };
+
+    private readonly StateStore<Payload> _store;
 
     public GameOptions(AbsolutePath path)
     {
         Path = path;
-        Reload();
+        _store = new StateStore<Payload>(new StateStoreOptions<Payload>
+        {
+            Path = path,
+            Default = () => new Payload([], 0),
+            Format = Format,
+            MaterializeDefault = false,
+        });
     }
 
     /// <summary>The options.txt path (m_path).</summary>
     public AbsolutePath Path { get; }
 
-    /// <summary>Port of isLoaded(): whether the last load opened and parsed the file.</summary>
-    public bool IsLoaded { get; private set; }
+    /// <summary>Completes when the file was read the first time.</summary>
+    public Task Loaded => _store.Loaded;
+
+    /// <summary>Port of isLoaded(): whether the file was there at the store's last
+    /// read.</summary>
+    public bool IsLoaded => _store.Exists;
 
     /// <summary>The "version" line value; 0 when absent (m_version).</summary>
-    public int Version { get; private set; }
+    public int Version => _store.Current.Version;
 
     /// <summary>The loaded key/value pairs (contents), version line excluded.</summary>
-    public IReadOnlyList<GameOptionItem> Contents => _contents;
+    public IReadOnlyList<GameOptionItem> Contents => _store.Current.Items;
 
-    public int Count => _contents.Count;
+    public int Count => Contents.Count;
 
-    public GameOptionItem this[int index] => _contents[index];
+    public GameOptionItem this[int index] => Contents[index];
 
-    public IEnumerator<GameOptionItem> GetEnumerator() => _contents.GetEnumerator();
+    public IEnumerator<GameOptionItem> GetEnumerator() => Contents.GetEnumerator();
 
     IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
 
-    /// <summary>Port of reload(): clears and re-reads the file; keeps the old contents cleared
-    /// even when the file cannot be opened (but keeps the previous Version in that case,
-    /// mirroring the C++ load() which resets version only after a successful open).</summary>
-    public bool Reload()
-    {
-        _contents.Clear();
-        IsLoaded = Load(Path, _contents, out var version);
-        if (IsLoaded)
-        {
-            Version = version;
-        }
+    /// <summary>Port of reload(): re-reads the file; the previous content is kept when the
+    /// file is missing or cannot be opened.</summary>
+    /// <returns>Whether the content was replaced.</returns>
+    public Task<bool> ReloadAsync(CancellationToken cancellationToken = default) =>
+        _store.ReloadAsync(cancellationToken);
 
-        return IsLoaded;
-    }
+    /// <summary>Atomic update of the file. <paramref name="transform"/> receives the items the
+    /// file carries — an outside edit since the last read is read first — and returns the
+    /// items that replace them; the version line is written as loaded. The function may run
+    /// more than once when the file changes before the result lands.</summary>
+    /// <returns>The items that landed, once the write is on disk.</returns>
+    /// <exception cref="IOException">The file kept changing under the update, or it could not
+    /// be written; nothing was written.</exception>
+    public async Task<IReadOnlyList<GameOptionItem>> UpdateAsync(
+        Func<IReadOnlyList<GameOptionItem>, IReadOnlyList<GameOptionItem>> transform,
+        CancellationToken cancellationToken = default) =>
+        (await _store.UpdateAsync(payload => payload with { Items = transform(payload.Items).ToList() },
+            cancellationToken)).Items;
 
-    /// <summary>Port of save(): whole-file rewrite ("version:" line first), through a temporary
-    /// file renamed over the target (QSaveFile::commit).</summary>
-    public bool Save() => Save(Path, _contents, Version);
-
-    // ---- additive data-level edit helpers (operate on the in-memory list; call Save() to write)
+    // ---- additive item helpers (pure: the list an update's function maps)
 
     /// <summary>Finds the first item with the given key.</summary>
-    public GameOptionItem? Find(string key) => _contents.FirstOrDefault(item => item.Key == key);
+    public GameOptionItem? Find(string key) => Contents.FirstOrDefault(item => item.Key == key);
 
-    /// <summary>Additive: sets (adding when absent) the value of key.</summary>
-    public void Set(string key, string value)
+    /// <summary>The items with <paramref name="key"/> carrying <paramref name="value"/>: the
+    /// first item of the key is replaced in place, and an absent key is appended.</summary>
+    public static IReadOnlyList<GameOptionItem> With(IEnumerable<GameOptionItem> items, string key, string value)
     {
-        var index = _contents.FindIndex(item => item.Key == key);
+        var next = items.ToList();
+        var index = next.FindIndex(item => item.Key == key);
         if (index >= 0)
         {
-            _contents[index] = new GameOptionItem(key, value);
+            next[index] = new GameOptionItem(key, value);
         }
         else
         {
-            _contents.Add(new GameOptionItem(key, value));
+            next.Add(new GameOptionItem(key, value));
         }
-    }
 
-    /// <summary>Additive: removes every item with the given key; true when anything was removed.</summary>
-    public bool Remove(string key) => _contents.RemoveAll(item => item.Key == key) > 0;
+        return next;
+    }
 
     // ---------------------------------------------------------------- implementation
 
-    private static bool Load(AbsolutePath path, List<GameOptionItem> contents, out int version)
+    private static int Parse(string content, List<GameOptionItem> contents)
     {
-        version = 0;
-        string content;
-        try
-        {
-            content = File.ReadAllText(path.Value);
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException
-                                      or NotSupportedException or SecurityException)
-        {
-            return false;
-        }
-
-        version = 0;
+        var version = 0;
         // QFile::readLine() splits on '\n' and chops only that character: split with
         // StringSplitOptions.None so empty lines still flow through (and get skipped by the
         // ':' lookup), and keep any '\r' inside the value.
@@ -141,7 +158,7 @@ public sealed class GameOptions : IReadOnlyList<GameOptionItem>
             contents.Add(new GameOptionItem(key, value));
         }
 
-        return true;
+        return version;
     }
 
     /// <summary>QString::toInt() semantics: base 10, optional leading whitespace/sign, no
@@ -157,47 +174,21 @@ public sealed class GameOptions : IReadOnlyList<GameOptionItem>
         return 0;
     }
 
-    private static bool Save(AbsolutePath path, List<GameOptionItem> mapping, int version)
+    /// <summary>The file's content for <paramref name="items"/>: the "version" line first
+    /// when the version is not zero, then every item as "key:value\n", in UTF-8.</summary>
+    private static byte[] Render(IReadOnlyList<GameOptionItem> items, int version)
     {
-        // QSaveFile: the temporary file sits next to the target (same directory, suffixed name)
-        var tempPath = path.Parent is { } parent
-            ? parent / (path.FileName + ".flint-tmp")
-            : new AbsolutePath(path.Value + ".flint-tmp");
-        try
+        var text = new StringBuilder();
+        if (version != 0)
         {
-            using (var @out = new FileStream(tempPath.Value, FileMode.Create, FileAccess.Write, FileShare.None))
-            {
-                if (version != 0)
-                {
-                    var versionLine = $"version:{version.ToString(CultureInfo.InvariantCulture)}\n";
-                    @out.Write(Encoding.UTF8.GetBytes(versionLine));
-                }
-
-                foreach (var item in mapping)
-                {
-                    @out.Write(Encoding.UTF8.GetBytes(item.Key));
-                    @out.Write(":"u8);
-                    @out.Write(Encoding.UTF8.GetBytes(item.Value));
-                    @out.Write("\n"u8);
-                }
-            }
-
-            tempPath.Move(path, overwrite: true);
-            return true;
+            text.Append("version:").Append(version.ToString(CultureInfo.InvariantCulture)).Append('\n');
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException
-                                      or NotSupportedException or SecurityException)
+
+        foreach (var item in items)
         {
-            try
-            {
-                tempPath.Delete();
-            }
-            catch (Exception)
-            {
-                // QSaveFile also silently cancels when it cannot clean up.
-            }
-
-            return false;
+            text.Append(item.Key).Append(':').Append(item.Value).Append('\n');
         }
+
+        return Encoding.UTF8.GetBytes(text.ToString());
     }
 }

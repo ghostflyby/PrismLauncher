@@ -34,33 +34,29 @@ public static class FlintLayeringEvolution
     /// dropped.</summary>
     /// <exception cref="IOException">A config file exists and does not read as a layer;
     /// nothing was written and the seal stays unwritten.</exception>
-    public static IReadOnlyList<RejectedLegacyValue> Run(FlintConfigStore config,
+    public static async Task<IReadOnlyList<RejectedLegacyValue>> RunAsync(FlintConfigStore config,
         MigrationDecisionStore? decisions)
     {
         // the seal is the one-shot gate: a record means the layout is the raw pair already
-        if (decisions?.Read(FlintMigration.LayeringSourceName) is not null)
+        if (decisions is not null && await decisions.ReadAsync(FlintMigration.LayeringSourceName) is not null)
         {
             return [];
         }
 
-        // the raw payloads are read and the dual candidates computed under the store's
-        // mutation lock, so a settings write landing mid-pass is already in the files the
-        // reader sees instead of being reverted by the wholesale replace. Both payloads
-        // come from the disk (the files are the layout the pass recovers): an in-memory
-        // snapshot that a failed save left ahead of the files must not shadow them
-        IReadOnlyList<RejectedLegacyValue> rejected = [];
-        (FlintConfigFile Roamable, FlintConfigFile Local)? commit = null;
-        config.Update(
-            _ =>
-            {
-                ThrowWhenUnreadable(config.FilePath, config.RawRoamable());
-                ThrowWhenUnreadable(config.LocalFilePath, config.RawLocal());
-                (commit, rejected) = ComputeCommit(config.RawRoamable() ?? new FlintConfigFile(),
-                    config.RawLocal() ?? new FlintConfigFile(), config);
-                return commit.Value.Roamable;
-            },
-            _ => commit!.Value.Local);
-        FlintMigration.SealLayeringDecision(decisions);
+        var rawRoamable = await config.RawRoamableAsync();
+        ThrowWhenUnreadable(config.FilePath, rawRoamable);
+        ThrowWhenUnreadable(config.LocalFilePath, await config.RawLocalAsync());
+
+        // the non-roaming file first: flint.json shares its path with the legacy source
+        var rejected = await config.UpdateAsync(ConfigPlacement.Local, local =>
+        {
+            var (payloads, refused) = ComputeCommit(rawRoamable ?? new FlintConfigFile(), local, config);
+            return (payloads.Local, refused);
+        });
+        var rawLocal = await config.RawLocalAsync();
+        await config.UpdateAsync(ConfigPlacement.Roamable, roamable =>
+            ComputeCommit(roamable, rawLocal ?? new FlintConfigFile(), config).Payloads.Roamable);
+        await FlintMigration.SealLayeringDecisionAsync(decisions);
         return rejected;
     }
 
@@ -80,7 +76,7 @@ public static class FlintLayeringEvolution
     /// <summary>The evolution commit for one pair of raw payloads: the reader strips every
     /// member that sits at its record default, the replacement routes the survivors by
     /// placement, the rules prune the candidate's resolved union against the view the
-    /// files served before, and a refused member leaves its payload.</summary>
+    /// payloads served, and a refused member leaves its payload.</summary>
     private static ((FlintConfigFile Roamable, FlintConfigFile Local) Payloads,
         IReadOnlyList<RejectedLegacyValue> Rejected) ComputeCommit(
         FlintConfigFile roamableRaw, FlintConfigFile localRaw, FlintConfigStore config)
@@ -88,7 +84,7 @@ public static class FlintLayeringEvolution
         var (roamable, local) = Evolve(roamableRaw, localRaw);
         var candidate = FlintConfigFold.Fold(roamable, local);
         var (pruned, rejected) = LegacyImportPruning.UserLayer(
-            candidate, config.Current, new IniFile(), "flint.json",
+            candidate, FlintConfigFold.Fold(roamableRaw, localRaw), new IniFile(), "flint.json",
             snapshot => config.Validate(snapshot).Failures);
 
         // the pruning reset the refused members on the resolved view; on the raw payloads

@@ -46,11 +46,11 @@ public class InstanceSettingsStoreTests : IDisposable
     // ------------------------------------------------------------- the placement routing
 
     [Fact]
-    public void Memory_Lands_In_The_Local_File_Window_In_The_Roamable_File()
+    public async Task Memory_Lands_In_The_Local_File_Window_In_The_Roamable_File()
     {
         var store = NewStore();
 
-        store.Update(roamable => roamable, local => local with
+        await store.UpdateAsync(InstancePlacement.Local, local => local with
         {
             Launch = local.Launch with { Memory = new InstanceMemoryConfig { MaxMemAlloc = 4096 } },
         });
@@ -59,10 +59,10 @@ public class InstanceSettingsStoreTests : IDisposable
         Assert.False(store.FilePath.ExistsFile());
         Assert.Equal(4096, FileOf(store.LocalFilePath).Launch.Memory.MaxMemAlloc);
 
-        store.Update(roamable => roamable with
+        await store.UpdateAsync(InstancePlacement.Roamable, roamable => roamable with
         {
             Launch = roamable.Launch with { Window = new InstanceWindowConfig { MinecraftWinWidth = 1280 } },
-        }, local => local);
+        });
 
         Assert.Equal(1280, FileOf(store.FilePath).Launch.Window.MinecraftWinWidth);
         // the merged view carries both placements
@@ -71,13 +71,13 @@ public class InstanceSettingsStoreTests : IDisposable
     }
 
     [Fact]
-    public void GlobalDataPacksPath_Lands_In_The_Local_File_While_Its_Sibling_Roams()
+    public async Task GlobalDataPacksPath_Lands_In_The_Local_File_While_Its_Sibling_Roams()
     {
         // the one instance-only key pair split across the two files (docs/reform/
         // LAYERING.md section 3): the path is machine-local, the enable flag roams
         var store = NewStore();
-        store.Update(roamable => roamable with { GlobalDataPacksEnabled = true }, local => local);
-        store.Update(roamable => roamable, local => local with { GlobalDataPacksPath = "/srv/packs" });
+        await store.UpdateAsync(InstancePlacement.Roamable, roamable => roamable with { GlobalDataPacksEnabled = true });
+        await store.UpdateAsync(InstancePlacement.Local, local => local with { GlobalDataPacksPath = "/srv/packs" });
 
         Assert.Equal(true, FileOf(store.FilePath).GlobalDataPacksEnabled);
         Assert.Equal("/srv/packs", FileOf(store.LocalFilePath).GlobalDataPacksPath);
@@ -85,26 +85,26 @@ public class InstanceSettingsStoreTests : IDisposable
     }
 
     [Fact]
-    public void Profiler_Lands_In_The_Roamable_File()
+    public async Task Profiler_Lands_In_The_Roamable_File()
     {
         // the profiler is config that roamed inside the export record until the split;
         // the descriptor keeps the export metadata only
         var store = NewStore();
-        store.Update(roamable => roamable with { Profiler = "jprofiler" }, local => local);
+        await store.UpdateAsync(InstancePlacement.Roamable, roamable => roamable with { Profiler = "jprofiler" });
 
         Assert.Equal("jprofiler", FileOf(store.FilePath).Profiler);
         Assert.Equal("jprofiler", store.Current.Profiler);
     }
 
     [Fact]
-    public void Descriptor_Keys_Land_In_InstanceJson_Only()
+    public async Task Descriptor_Keys_Land_In_InstanceJson_Only()
     {
         var settings = NewStore();
-        settings.Update(roamable => roamable with { GlobalDataPacksEnabled = true }, local => local);
+        await settings.UpdateAsync(InstancePlacement.Roamable, roamable => roamable with { GlobalDataPacksEnabled = true });
 
         var descriptor = new InstanceDescriptorStore(_root, new InstanceEnvironment(null,
             TestValidation.Validation, NullLoggerFactory.Instance));
-        descriptor.Update(current => current with
+        await descriptor.UpdateAsync(current => current with
         {
             Identity = current.Identity with { Uuid = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", Name = "Split" },
         });
@@ -119,13 +119,13 @@ public class InstanceSettingsStoreTests : IDisposable
     }
 
     [Fact]
-    public void A_Write_Of_One_Placement_Does_Not_Rewrite_The_Other_File()
+    public async Task A_Write_Of_One_Placement_Does_Not_Rewrite_The_Other_File()
     {
         var store = NewStore();
-        store.Update(roamable => roamable with { QuitAfterGameStop = true }, local => local);
+        await store.UpdateAsync(InstancePlacement.Roamable, roamable => roamable with { QuitAfterGameStop = true });
         var roamableBytes = store.FilePath.ReadAllBytes();
 
-        store.Update(roamable => roamable, local => local with
+        await store.UpdateAsync(InstancePlacement.Local, local => local with
         {
             Launch = local.Launch with { Memory = new InstanceMemoryConfig { MinMemAlloc = 512 } },
         });
@@ -136,15 +136,14 @@ public class InstanceSettingsStoreTests : IDisposable
     }
 
     [Fact]
-    public void The_First_Write_After_Construction_Leaves_An_Unchanged_File_Alone()
+    public async Task The_First_Write_After_Construction_Leaves_An_Unchanged_File_Alone()
     {
         var store = NewStore();
-        store.Update(
-            roamable => roamable with { QuitAfterGameStop = true },
-            local => local with
-            {
-                Launch = local.Launch with { Memory = new InstanceMemoryConfig { MinMemAlloc = 512 } },
-            });
+        await store.UpdateAsync(InstancePlacement.Roamable, roamable => roamable with { QuitAfterGameStop = true });
+        await store.UpdateAsync(InstancePlacement.Local, local => local with
+        {
+            Launch = local.Launch with { Memory = new InstanceMemoryConfig { MinMemAlloc = 512 } },
+        });
         var written = new DateTime(2000, 1, 1, 0, 0, 0, DateTimeKind.Utc);
         File.SetLastWriteTimeUtc(store.FilePath.Value, written);
         File.SetLastWriteTimeUtc(store.LocalFilePath.Value, written);
@@ -153,11 +152,11 @@ public class InstanceSettingsStoreTests : IDisposable
         // is does not reach the disk — neither by a write that changes nothing, nor by a
         // write that touches the other placement only
         var reloaded = NewStore();
-        reloaded.Update(roamable => roamable, local => local);
+        await reloaded.UpdateAsync(InstancePlacement.Local, local => local);
         Assert.Equal(written, File.GetLastWriteTimeUtc(reloaded.FilePath.Value));
         Assert.Equal(written, File.GetLastWriteTimeUtc(reloaded.LocalFilePath.Value));
 
-        reloaded.Update(roamable => roamable with { QuitAfterGameStop = false }, local => local);
+        await reloaded.UpdateAsync(InstancePlacement.Roamable, roamable => roamable with { QuitAfterGameStop = false });
         Assert.NotEqual(written, File.GetLastWriteTimeUtc(reloaded.FilePath.Value));
         Assert.Equal(written, File.GetLastWriteTimeUtc(reloaded.LocalFilePath.Value));
     }
@@ -165,7 +164,7 @@ public class InstanceSettingsStoreTests : IDisposable
     // ------------------------------------------------- the family is the unit of placement
 
     [Fact]
-    public void Gate_Families_Sit_Whole_In_One_Settings_File()
+    public async Task Gate_Families_Sit_Whole_In_One_Settings_File()
     {
         // docs/reform/LAYERING.md section 1: the keys one gate covers land in one store;
         // a split family would derive its gate across two files and need two commits
@@ -185,10 +184,10 @@ public class InstanceSettingsStoreTests : IDisposable
     }
 
     [Fact]
-    public void A_Local_Family_Clears_In_One_Local_Commit()
+    public async Task A_Local_Family_Clears_In_One_Local_Commit()
     {
         var store = NewStore();
-        store.Update(roamable => roamable, local => local with
+        await store.UpdateAsync(InstancePlacement.Local, local => local with
         {
             Launch = local.Launch with
             {
@@ -201,7 +200,7 @@ public class InstanceSettingsStoreTests : IDisposable
             FlintConfigFile.Default(), store.Current, InstanceDescriptorFile.Default())));
 
         // the gates write through the registry's own clear, one commit per family
-        store.Update(roamable => roamable, local =>
+        await store.UpdateAsync(InstancePlacement.Local, local =>
             InstanceConfigKeys.Resolve("OverrideJavaLocation")!.ApplySettings!(local, false));
 
         var cleared = FileOf(store.LocalFilePath);
@@ -213,7 +212,7 @@ public class InstanceSettingsStoreTests : IDisposable
     // ------------------------------------------------------------- the load-time warning
 
     [Fact]
-    public void A_Loaded_Rule_Breaking_Local_Payload_Warns_Naming_Both_Files()
+    public async Task A_Loaded_Rule_Breaking_Local_Payload_Warns_Naming_Both_Files()
     {
         // the rule runs over the fold of the two files, so the warning cannot single out
         // the file that carries the violation — it must not name the roamable one alone
@@ -225,6 +224,7 @@ public class InstanceSettingsStoreTests : IDisposable
         {
             var store = new InstanceSettingsStore(_root, new InstanceEnvironment(null,
                 TestValidation.Validation, factory));
+            await store.Loaded;
 
             // the violating value stays — loads keep, they never refuse
             Assert.Equal(4, store.Current.Launch.Memory.MinMemAlloc);

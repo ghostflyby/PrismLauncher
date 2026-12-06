@@ -79,7 +79,7 @@ internal sealed class FlintApiHost : IAsyncDisposable
         var previousCwd = Environment.CurrentDirectory;
         // the token is host-injected (--api-token) — there is no token file to read
         var token = Guid.NewGuid().ToString("N");
-        var app = WebHostBuilder.BuildWebApplication(
+        var app = await WebHostBuilder.BuildWebApplicationAsync(
         [
             "--home-dir", homeDir,
             "--api-token", token,
@@ -581,7 +581,7 @@ public class FlintApiIntegrationTests
         await File.WriteAllTextAsync(Path.Combine(instanceRoot, "mmc-pack.json"),
             """{"formatVersion":1,"components":[{"important":true,"uid":"net.minecraft"}]}""");
         // the migration pass a cfg-only directory goes through before the host lists it
-        TestLegacyConversion.ConvertOne(new AbsolutePath(instanceRoot));
+        await TestLegacyConversion.ConvertOneAsync(new AbsolutePath(instanceRoot));
 
         var root = Path.Combine(dataDir, "scratch");
         Directory.CreateDirectory(root);
@@ -592,7 +592,7 @@ public class FlintApiIntegrationTests
         {
             // the token is host-injected (--api-token) — no token file exists to read
             var apiToken = Guid.NewGuid().ToString("N");
-            var app = WebHostBuilder.BuildWebApplication(
+            var app = await WebHostBuilder.BuildWebApplicationAsync(
                 [
                     "--home-dir", dataDir,
                     "--api-token", apiToken,
@@ -612,7 +612,7 @@ public class FlintApiIntegrationTests
             var javaHome = Path.Combine(dataDir, "java-home");
             Directory.CreateDirectory(javaHome);
             File.WriteAllText(Path.Combine(javaHome, "release"), "JAVA_VERSION=\"17.0.2\"\n");
-            app.Services.GetRequiredService<LauncherStateStore>().Update(state => state with
+            await app.Services.GetRequiredService<LauncherStateStore>().UpdateAsync(state => state with
             {
                 Java = state.Java with
                 {
@@ -996,7 +996,7 @@ public class ApiAuthTests
         var previousCwd = Environment.CurrentDirectory;
         try
         {
-            var app = WebHostBuilder.BuildWebApplication(
+            var app = await WebHostBuilder.BuildWebApplicationAsync(
             [
                 "--home-dir", dataDir,
                 "--urls", "http://127.0.0.1:0",

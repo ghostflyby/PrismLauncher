@@ -1073,6 +1073,7 @@ public sealed partial class AtLauncherPackInstallTask(
             new InstanceJsonSettingsObject(StagingPath, Environment ?? throw new InvalidOperationException(
                 "InstanceTask requires SetParentEnvironment before execution.")),
             StagingPath);
+        await instance.InitializeAsync();
         {
             var components = instance.GetPackProfile();
             components.BuildingFromScratch();
@@ -1129,9 +1130,9 @@ public sealed partial class AtLauncherPackInstallTask(
 
             components.SaveNow();
 
-            instance.SetName(Name());
-            instance.SetIconKey(Icon ?? "");
-            instance.SetManagedPack("atlauncher", PackSafeName, PackName, VersionName, VersionName);
+            await instance.SetNameAsync(Name());
+            await instance.SetIconKeyAsync(Icon ?? "");
+            await instance.SetManagedPackAsync("atlauncher", PackSafeName, PackName, VersionName, VersionName);
 
             _jarMods.Clear();
         }

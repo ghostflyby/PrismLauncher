@@ -43,8 +43,8 @@ public class RealLaunchSmokeTests
         // JavaPath is the instance-layer override: writing the member IS the override (the
         // derived OverrideJavaLocation gate reads true; real Prism instance.cfg files
         // carry the same override as a gated value).
-        instance.Settings.Set("JavaPath", javaPath);
-        fixture.SeedJavaDetection(javaPath, javaUnixTime, languageVersion: 17, vendor: "smoke");
+        await instance.Settings.SetAsync("JavaPath", javaPath);
+        await fixture.SeedJavaDetectionAsync(javaPath, javaUnixTime, languageVersion: 17, vendor: "smoke");
 
         // Resolve the REAL NewLaunch.jar built by the BuildJavaJars MSBuild target (the fake
         // java ignores the classpath; the launch pipeline extracts the launcher jars).
@@ -57,7 +57,7 @@ public class RealLaunchSmokeTests
 
         // post-exit command leaves a marker: proves the steps AFTER the game exit ran
         var postExitMarker = Path.Combine(root, "post-exit-ran");
-        fixture.Global.StubSet("PostExitCommand", $"/usr/bin/touch '{postExitMarker}'");
+        await fixture.Global.StubSetAsync("PostExitCommand", $"/usr/bin/touch '{postExitMarker}'");
 
         // the jar/jar-check lookups resolve against this install root; the factory is the
         // composition point

@@ -187,8 +187,8 @@ public class FlameImportTests : IDisposable
         // the user layer's minimum sits above the pack's recommendation: the override would
         // be a reversed pair, which the instance store refuses — the creation goes through
         // and the instance inherits the global pair
-        _global.StubSet("MaxMemAlloc", 8192);
-        _global.StubSet("MinMemAlloc", 8192);
+        await _global.StubSetAsync("MaxMemAlloc", 8192);
+        await _global.StubSetAsync("MinMemAlloc", 8192);
         var pack = FlamePackBuilder.Create(recommendedRam: 4096);
 
         await AssertInheritsTheGlobalPairAsync(await CreateThroughTheTask(pack, "staging-ram-min"));

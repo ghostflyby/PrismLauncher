@@ -58,18 +58,18 @@ public static class FlintMigration
             LegacyInstanceConversion.Result.None, []);
     }
 
-    public static Candidates Detect(FlintPaths paths, MigrationDecisionStore? decisions,
+    public static async Task<Candidates> DetectAsync(FlintPaths paths, MigrationDecisionStore? decisions,
         IEnumerable<AbsolutePath> instanceRoots)
     {
         // the INI chain is pending only once the layout evolution has sealed: without the
         // seal the projection would run over a still-resolved flint.json, read every
         // materialized default as set and drop every INI value — the candidate view does
         // not propose a half the run would skip
-        var chainPending = decisions?.Read(LayeringSourceName) is not null
-                           && decisions.Read(ConfigSourceName) is null;
+        var chainPending = decisions is not null && await decisions.ReadAsync(LayeringSourceName) is not null
+                           && await decisions.ReadAsync(ConfigSourceName) is null;
         return new Candidates(
             FlintLegacyMigrationProfile.LegacySourceRoot(paths),
-            decisions?.Read(FlintLegacyMigrationProfile.ProfileName) is not null,
+            decisions is not null && await decisions.ReadAsync(FlintLegacyMigrationProfile.ProfileName) is not null,
             chainPending ? FlintConfigImporter.FindChainFile(paths) : null,
             LegacyInstanceConversion.Pending(instanceRoots).Count);
     }
@@ -80,34 +80,34 @@ public static class FlintMigration
     /// instance conversion sweeps the directories. A half's failure never stops the
     /// others; the evolution, the projection and the remount seal their decision records
     /// only over a pass that completed.</summary>
-    public static Result RunAll(FlintPaths paths, MigrationDecisionStore? decisions,
+    public static async Task<Result> RunAllAsync(FlintPaths paths, MigrationDecisionStore? decisions,
         FlintConfigStore config, ISecretStore secrets, LauncherStateStore state,
         IEnumerable<AbsolutePath> instanceRoots, InstanceEnvironment environment)
     {
         IReadOnlyList<RejectedLegacyValue> evolutionRejected = [];
-        TryHalf(() => evolutionRejected = FlintLayeringEvolution.Run(config, decisions));
+        await TryHalfAsync(async () => evolutionRejected = await FlintLayeringEvolution.RunAsync(config, decisions));
 
-        var remount = TryHalf(() => FlintLegacyMigration.ExecuteIfNeeded(paths, decisions),
+        var remount = await TryHalfAsync(() => FlintLegacyMigration.ExecuteIfNeededAsync(paths, decisions),
             FlintLegacyMigration.Result.Skipped);
 
         // the projection half is gated on the evolution's seal: an evolution half the
         // TryHalf swallowed left no record, and projecting onto the still-resolved file
         // would read every materialized default as set — not one INI value would land,
         // while the seal below would bury them for good
-        var configResult = decisions?.Read(LayeringSourceName) is null
+        var configResult = decisions is null || await decisions.ReadAsync(LayeringSourceName) is null
             ? FlintConfigImporter.ImportResult.Idle
-            : TryHalf(() =>
+            : await TryHalfAsync(async () =>
             {
-                var import = FlintConfigImporter.Import(paths, config, secrets, state);
+                var import = await FlintConfigImporter.ImportAsync(paths, config, secrets, state);
                 if (import.ImportedIni is not null)
                 {
-                    SealConfigDecision(decisions);
+                    await SealConfigDecisionAsync(decisions);
                 }
 
                 return import;
             }, FlintConfigImporter.ImportResult.Idle);
 
-        var instances = TryHalf(() => LegacyInstanceConversion.Convert(instanceRoots, environment),
+        var instances = await TryHalfAsync(() => LegacyInstanceConversion.ConvertAsync(instanceRoots, environment),
             LegacyInstanceConversion.Result.None);
         return new Result(remount, configResult, instances, evolutionRejected);
     }
@@ -115,11 +115,16 @@ public static class FlintMigration
     /// <summary>Seal the launcher-layout evolution's one-shot record over a pass that
     /// completed (an idle completion over a fresh layout seals too — the layout is the raw
     /// pair already, and the seal is what unblocks the INI projection).</summary>
-    public static void SealLayeringDecision(MigrationDecisionStore? decisions)
+    public static async Task SealLayeringDecisionAsync(MigrationDecisionStore? decisions)
     {
+        if (decisions is null)
+        {
+            return;
+        }
+
         try
         {
-            decisions?.Write(new MigrationDecisionRecord
+            await decisions.WriteAsync(new MigrationDecisionRecord
             {
                 Source = LayeringSourceName,
                 Decision = MigrationDecisionRecord.Imported,
@@ -137,11 +142,16 @@ public static class FlintMigration
     /// <summary>Seal the config projection's one-shot record over a projection that ran
     /// (RunAll and the prism import completion both seal — the chain file stays on disk, so
     /// without the record the candidate view would propose the projection forever).</summary>
-    public static void SealConfigDecision(MigrationDecisionStore? decisions)
+    public static async Task SealConfigDecisionAsync(MigrationDecisionStore? decisions)
     {
+        if (decisions is null)
+        {
+            return;
+        }
+
         try
         {
-            decisions?.Write(new MigrationDecisionRecord
+            await decisions.WriteAsync(new MigrationDecisionRecord
             {
                 Source = ConfigSourceName,
                 Decision = MigrationDecisionRecord.Imported,
@@ -156,11 +166,11 @@ public static class FlintMigration
         }
     }
 
-    private static T TryHalf<T>(Func<T> half, T idle) where T : class
+    private static async Task<T> TryHalfAsync<T>(Func<Task<T>> half, T idle) where T : class
     {
         try
         {
-            return half();
+            return await half();
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException
                                       or SecurityException or NotSupportedException
@@ -177,11 +187,11 @@ public static class FlintMigration
     /// <summary>The evolution half has no outcome to report — its failure speaks through
     /// the missing seal, which keeps the projection half gated off until a run completes
     /// it.</summary>
-    private static void TryHalf(Action half)
+    private static async Task TryHalfAsync(Func<Task> half)
     {
         try
         {
-            half();
+            await half();
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException
                                       or SecurityException or NotSupportedException

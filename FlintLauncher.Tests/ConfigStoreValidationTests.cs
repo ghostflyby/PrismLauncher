@@ -43,7 +43,7 @@ public class ConfigStoreValidationTests : IDisposable
     // ------------------------------------------------------------- the user layer
 
     [Fact]
-    public void Update_Refuses_A_Rule_Breaking_Value_And_Keeps_Snapshot_File_And_Notifications()
+    public async Task Update_Refuses_A_Rule_Breaking_Value_And_Keeps_Snapshot_File_And_Notifications()
     {
         var sink = new TestLogSink();
         var (store, factory) = NewStore(sink);
@@ -52,11 +52,11 @@ public class ConfigStoreValidationTests : IDisposable
             var commits = 0;
             using var subscription = store.Monitor.OnChange(_ => commits++);
 
-            store.Set("MinMemAlloc", 2048);
+            await store.SetAsync("MinMemAlloc", 2048);
             var persisted = LocalConfigPath.ReadAllText(); // the placement file the write landed in
             Assert.Equal(1, commits);
 
-            var exception = Assert.Throws<ValidationFailedException>(() => store.Set("MinMemAlloc", 4));
+            var exception = await Assert.ThrowsAsync<ValidationFailedException>(async () => await store.SetAsync("MinMemAlloc", 4));
             Assert.Equal(["memory.minMemAlloc"], exception.Failures.Select(static f => f.Member));
 
             // the snapshot, the file and the change faces keep their previous state
@@ -72,7 +72,7 @@ public class ConfigStoreValidationTests : IDisposable
     }
 
     [Fact]
-    public void A_Loaded_Rule_Breaking_Payload_Is_Kept_And_Warns_Once()
+    public async Task A_Loaded_Rule_Breaking_Payload_Is_Kept_And_Warns_Once()
     {
         var sink = new TestLogSink();
         ConfigPath.WriteAllText("""{"memory":{"minMemAlloc":4}}""");
@@ -82,6 +82,7 @@ public class ConfigStoreValidationTests : IDisposable
         {
             var store = new FlintConfigStore(ConfigPath, LocalConfigPath, TestValidation.Validation,
                 factory.CreateLogger<FlintConfigStore>());
+            await store.Loaded;
 
             // the violating value stays — loads keep, they never refuse
             Assert.Equal(4, store.Current.Memory.MinMemAlloc);
@@ -96,25 +97,25 @@ public class ConfigStoreValidationTests : IDisposable
     }
 
     [Fact]
-    public void Reload_Keeps_A_Rule_Breaking_External_Edit_And_Warns_Once()
+    public async Task Reload_Keeps_A_Rule_Breaking_External_Edit_And_Warns_Once()
     {
         var sink = new TestLogSink();
         var (store, factory) = NewStore(sink);
         try
         {
-            store.Set("RequestTimeout", 60);
+            await store.SetAsync("RequestTimeout", 60);
 
             // the violating member is a roamable one: a non-roaming member edited into the
             // roamable file is a stale copy — the fold lets the non-roaming file win
             ConfigPath.WriteAllText(
                 """{"launcher":{"numberOfConcurrentTasks":0,"requestTimeout":120}}""");
-            Assert.True(store.Reload());
+            Assert.True(await store.ReloadAsync());
             Assert.Equal(0, store.Current.Launcher.NumberOfConcurrentTasks);
             Assert.Equal(120, store.Current.Launcher.RequestTimeout);
             Assert.Single(Warnings(sink, typeof(FlintConfigStore).FullName!));
 
             // the watcher echo of the same bytes is silent: no second warning
-            Assert.False(store.Reload());
+            Assert.False(await store.ReloadAsync());
             Assert.Single(Warnings(sink, typeof(FlintConfigStore).FullName!));
         }
         finally
@@ -124,7 +125,7 @@ public class ConfigStoreValidationTests : IDisposable
     }
 
     [Fact]
-    public void An_Inherited_Violation_Stays_Advisory_And_Leaves_The_Store_Writable()
+    public async Task An_Inherited_Violation_Stays_Advisory_And_Leaves_The_Store_Writable()
     {
         var sink = new TestLogSink();
         ConfigPath.WriteAllText("""{"memory":{"minMemAlloc":4}}""");
@@ -136,12 +137,12 @@ public class ConfigStoreValidationTests : IDisposable
 
             // a write the violation is not part of goes through, and the inherited
             // violation stays in the payload (kept at the load, docs/VALIDATION.md section 1)
-            store.Set("RequestTimeout", 90);
+            await store.SetAsync("RequestTimeout", 90);
             Assert.Equal(90, store.Current.Launcher.RequestTimeout);
             Assert.Equal(4, store.Current.Memory.MinMemAlloc);
 
             // the repair write clears the inherited violation
-            store.Set("MinMemAlloc", 2048);
+            await store.SetAsync("MinMemAlloc", 2048);
             Assert.Equal(2048, store.Current.Memory.MinMemAlloc);
         }
         finally
@@ -156,7 +157,7 @@ public class ConfigStoreValidationTests : IDisposable
     // over the settings store
 
     [Fact]
-    public void Instance_Update_Refuses_A_Rule_Breaking_Value_And_Keeps_The_File()
+    public async Task Instance_Update_Refuses_A_Rule_Breaking_Value_And_Keeps_The_File()
     {
         var sink = new TestLogSink();
         var root = _dir / "inst";
@@ -164,18 +165,16 @@ public class ConfigStoreValidationTests : IDisposable
         var (store, factory) = NewInstanceSettingsStore(sink, root);
         try
         {
-            store.Update(roamable => roamable, local => local with
+            await store.UpdateAsync(InstancePlacement.Local, local => local with
             {
                 Launch = local.Launch with { Memory = new InstanceMemoryConfig { MinMemAlloc = 2048 } },
             });
             var persisted = (root / ".local" / "settings.json").ReadAllText();
 
-            var exception = Assert.Throws<ValidationFailedException>(() => store.Update(
-                roamable => roamable,
-                local => local with
-                {
-                    Launch = local.Launch with { Memory = new InstanceMemoryConfig { MinMemAlloc = 4 } },
-                }));
+            var exception = await Assert.ThrowsAsync<ValidationFailedException>(async () => await store.UpdateAsync(InstancePlacement.Local, local => local with
+            {
+                Launch = local.Launch with { Memory = new InstanceMemoryConfig { MinMemAlloc = 4 } },
+            }));
             Assert.Equal(["launch.memory.minMemAlloc"], exception.Failures.Select(static f => f.Member));
 
             // the payload and the file keep their previous state
@@ -189,7 +188,7 @@ public class ConfigStoreValidationTests : IDisposable
     }
 
     [Fact]
-    public void An_Instance_Is_Not_Reported_For_The_User_Layer_s_Violation()
+    public async Task An_Instance_Is_Not_Reported_For_The_User_Layer_s_Violation()
     {
         var sink = new TestLogSink();
         var factory = LoggerFactory.Create(builder => builder.AddProvider(sink));
@@ -212,7 +211,7 @@ public class ConfigStoreValidationTests : IDisposable
     }
 
     [Fact]
-    public void Instance_Inherited_Violation_Stays_Advisory_And_Leaves_The_Store_Writable()
+    public async Task Instance_Inherited_Violation_Stays_Advisory_And_Leaves_The_Store_Writable()
     {
         var sink = new TestLogSink();
         var root = _dir / "inst-inherited";
@@ -226,14 +225,14 @@ public class ConfigStoreValidationTests : IDisposable
             // a write the violation is not part of goes through, and the inherited
             // violation stays in the payload and its file (kept at the load,
             // docs/VALIDATION.md section 1)
-            store.Update(roamable => roamable with { QuitAfterGameStop = true }, local => local);
+            await store.UpdateAsync(InstancePlacement.Roamable, roamable => roamable with { QuitAfterGameStop = true });
             Assert.Equal(4, store.Current.Launch.Memory.MinMemAlloc);
             Assert.Equal(true, store.Current.QuitAfterGameStop);
             Assert.Equal(4, JsonDocument.Parse((root / ".local" / "settings.json").ReadAllText())
                 .RootElement.GetProperty("launch").GetProperty("memory").GetProperty("minMemAlloc").GetInt32());
 
             // the repair write clears the inherited violation; the load warned once
-            store.Update(roamable => roamable, local => local with
+            await store.UpdateAsync(InstancePlacement.Local, local => local with
             {
                 Launch = local.Launch with { Memory = local.Launch.Memory with { MinMemAlloc = 512 } },
             });
@@ -247,7 +246,7 @@ public class ConfigStoreValidationTests : IDisposable
     }
 
     [Fact]
-    public void The_Cfg_Conversion_Drops_A_Value_The_Rules_Refuse_And_Reports_It()
+    public async Task The_Cfg_Conversion_Drops_A_Value_The_Rules_Refuse_And_Reports_It()
     {
         // a parsable-but-out-of-range legacy value is not imported (docs/VALIDATION.md
         // section 6): its member stays unset, the rest of the layer lands through the
@@ -257,19 +256,20 @@ public class ConfigStoreValidationTests : IDisposable
         File.WriteAllText((root / "instance.cfg").Value,
             "[General]\nOverrideMemory=true\nMinMemAlloc=4\nMaxMemAlloc=8192\n");
         var rejected = new List<RejectedLegacyValue>();
-        Assert.True(LegacyInstanceConversion.ConvertOne(root, TestInstanceEnvironment.Default(), rejected));
+        Assert.True(await LegacyInstanceConversion.ConvertOneAsync(root, TestInstanceEnvironment.Default(), rejected));
 
         var refused = Assert.Single(rejected);
         Assert.Equal("MinMemAlloc", refused.Key);
         Assert.Equal("4", refused.Value);
 
         var settings = new InstanceSettingsStore(root, TestInstanceEnvironment.Default());
+        await settings.Loaded;
         Assert.Null(settings.Current.Launch.Memory.MinMemAlloc);
         Assert.Equal(8192, settings.Current.Launch.Memory.MaxMemAlloc);
     }
 
     [Fact]
-    public void Instance_Update_Refuses_A_Minimum_Above_The_Inherited_Maximum()
+    public async Task Instance_Update_Refuses_A_Minimum_Above_The_Inherited_Maximum()
     {
         var root = _dir / "inst-pair";
         root.CreateDirectory();
@@ -277,22 +277,21 @@ public class ConfigStoreValidationTests : IDisposable
 
         // the layer decides the pair the game launches with: the maximum comes from the
         // user layer, and the pair rule names it
-        var exception = Assert.Throws<ValidationFailedException>(() => store.Update(roamable => roamable,
-            current => current with
-            {
-                Launch = current.Launch with { Memory = new InstanceMemoryConfig { MinMemAlloc = 6144 } },
-            }));
+        var exception = await Assert.ThrowsAsync<ValidationFailedException>(async () => await store.UpdateAsync(InstancePlacement.Local, current => current with
+        {
+            Launch = current.Launch with { Memory = new InstanceMemoryConfig { MinMemAlloc = 6144 } },
+        }));
         Assert.Equal(["launch.memory.maxMemAlloc"], exception.Failures.Select(static f => f.Member));
         Assert.False((root / ".local" / "settings.json").ExistsFile());
 
-        store.Update(roamable => roamable, current => current with
+        await store.UpdateAsync(InstancePlacement.Local, current => current with
         {
             Launch = current.Launch with { Memory = new InstanceMemoryConfig { MinMemAlloc = 2048 } },
         });
 
         // the maximum alone would sit below the minimum: one write carrying both sides
         // lands the pair
-        store.Update(roamable => roamable, current => current with
+        await store.UpdateAsync(InstancePlacement.Local, current => current with
         {
             Launch = current.Launch with { Memory = new() { MinMemAlloc = 512, MaxMemAlloc = 1024 } },
         });
@@ -301,7 +300,7 @@ public class ConfigStoreValidationTests : IDisposable
     }
 
     [Fact]
-    public void The_Cfg_Conversion_Drops_The_Side_Of_A_Reversed_Pair_That_Clears_The_Rule()
+    public async Task The_Cfg_Conversion_Drops_The_Side_Of_A_Reversed_Pair_That_Clears_The_Rule()
     {
         // the maximum is the member the pair rule names, but its reset leaves the minimum
         // above the inherited maximum: the minimum is the key that clears the failure
@@ -311,13 +310,14 @@ public class ConfigStoreValidationTests : IDisposable
             "[General]\nOverrideMemory=true\nMinMemAlloc=6144\nMaxMemAlloc=2048\n");
         var user = new TestGlobalSettings();
         var rejected = new List<RejectedLegacyValue>();
-        Assert.True(LegacyInstanceConversion.ConvertOne(root, user, rejected));
+        Assert.True(await LegacyInstanceConversion.ConvertOneAsync(root, user, rejected));
 
         var refused = Assert.Single(rejected);
         Assert.Equal("MinMemAlloc", refused.Key);
         Assert.Equal("6144", refused.Value);
 
         var converted = new InstanceSettingsStore(root, user);
+        await converted.Loaded;
         Assert.Null(converted.Current.Launch.Memory.MinMemAlloc);
         Assert.Equal(2048, converted.Current.Launch.Memory.MaxMemAlloc);
     }
@@ -354,7 +354,7 @@ public class SettingsWriteRefusalApiTests
     {
         await using var host = await FlintApiHost.StartAsync();
         var store = host.Services.GetRequiredService<FlintConfigStore>();
-        store.Set("ProxyPort", 8080);
+        await store.SetAsync("ProxyPort", 8080);
         // the proxy tuple is non-roaming: the write landed in the .local file
         var configPath = Path.Combine(host.HomeDir, "data", ".local", "flint.json");
         var persisted = await File.ReadAllTextAsync(configPath);
@@ -465,8 +465,8 @@ public class SettingsWriteRefusalApiTests
         var id = JsonDocument.Parse(await create.Content.ReadAsStringAsync()).RootElement
             .GetProperty("id").GetString();
 
-        // the batch commits as one store write: the refused key names itself in the
-        // envelope, and the valid write before it lands nothing
+        // the batch lands file by file and the settings file comes first: the refused key
+        // names itself in the envelope, and the descriptor write of the same request lands nothing
         var put = await host.PutAsync($"/api/v1/instances/{Uri.EscapeDataString(id!)}/settings",
             new { overrides = new Dictionary<string, object> { ["notes"] = "kept", ["MinMemAlloc"] = 4 } });
 
@@ -594,7 +594,7 @@ public class SettingsWriteRefusalApiTests
     }
 
     [Fact]
-    public void Every_Global_Key_Declares_Its_Kind()
+    public async Task Every_Global_Key_Declares_Its_Kind()
     {
         // the settings PUT converts by the key's default: a key without one would refuse
         // every write

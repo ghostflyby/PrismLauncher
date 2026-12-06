@@ -43,15 +43,20 @@ public class InstancePlaytimeStoreTests : IDisposable
     private AbsolutePath PlaytimePath => InstanceRoot / "playtime.json";
     private AbsolutePath LegacyPath => InstanceRoot / "instance-state.json";
 
-    private InstancePlaytimeStore NewStore() => new(InstanceRoot, TestInstanceEnvironment.Default());
+    private async Task<InstancePlaytimeStore> NewStoreAsync()
+    {
+        var store = new InstancePlaytimeStore(InstanceRoot, TestInstanceEnvironment.Default());
+        await store.Loaded;
+        return store;
+    }
 
     [Fact]
-    public void FirstLoad_Absorbs_The_Legacy_Trio_And_Lands_It_Through_The_Write_Path()
+    public async Task FirstLoad_Absorbs_The_Legacy_Trio_And_Lands_It_Through_The_Write_Path()
     {
         LegacyPath.WriteAllText(
             """{"stateVersion":1,"lastLaunchTime":1700000000000,"lastTimePlayed":120,"totalTimePlayed":3600}""");
 
-        var store = NewStore();
+        var store = await NewStoreAsync();
 
         // the trio rides store.Update: the in-memory snapshot AND playtime.json on disk
         Assert.Equal(1700000000000, store.Current.LastLaunchTime);
@@ -66,20 +71,20 @@ public class InstancePlaytimeStoreTests : IDisposable
         // read-and-migrate: the legacy file stays in place, byte for byte, and a later
         // construction reads playtime.json only (the legacy value never wins again)
         var legacyBefore = LegacyPath.ReadAllText();
-        var reloaded = NewStore();
+        var reloaded = await NewStoreAsync();
         Assert.Equal(3600, reloaded.Current.TotalTimePlayed);
         Assert.Equal(legacyBefore, LegacyPath.ReadAllText());
     }
 
     [Fact]
-    public void An_Existing_Playtime_File_Is_Never_Overwritten_By_The_Legacy_Value()
+    public async Task An_Existing_Playtime_File_Is_Never_Overwritten_By_The_Legacy_Value()
     {
         PlaytimePath.WriteAllText(
             """{"stateVersion":1,"lastLaunchTime":111,"lastTimePlayed":22,"totalTimePlayed":33}""");
         LegacyPath.WriteAllText(
             """{"stateVersion":1,"lastLaunchTime":1700000000000,"lastTimePlayed":120,"totalTimePlayed":3600}""");
 
-        var store = NewStore();
+        var store = await NewStoreAsync();
 
         Assert.Equal(111, store.Current.LastLaunchTime);
         Assert.Equal(33, store.Current.TotalTimePlayed);
@@ -91,14 +96,14 @@ public class InstancePlaytimeStoreTests : IDisposable
     }
 
     [Fact]
-    public void The_Absorb_Runs_The_Legacy_Trio_Through_The_Evolution_Gate()
+    public async Task The_Absorb_Runs_The_Legacy_Trio_Through_The_Evolution_Gate()
     {
         // an older-schema legacy payload is stamped up exactly like the store's own load:
         // the playtime.json the absorb lands carries the current version, not the legacy one
         LegacyPath.WriteAllText(
             """{"stateVersion":0,"lastLaunchTime":1700000000000,"lastTimePlayed":120,"totalTimePlayed":3600}""");
 
-        var store = NewStore();
+        var store = await NewStoreAsync();
 
         Assert.Equal(InstancePlaytimeFile.CurrentVersion, store.Current.StateVersion);
         Assert.Equal(3600, store.Current.TotalTimePlayed);
@@ -109,21 +114,21 @@ public class InstancePlaytimeStoreTests : IDisposable
     }
 
     [Fact]
-    public void The_Absorb_Hands_A_Newer_Legacy_Stamp_To_The_Downgrade_Policy()
+    public async Task The_Absorb_Hands_A_Newer_Legacy_Stamp_To_The_Downgrade_Policy()
     {
         // the same downgrade policy as the store's own load: a newer stamp stays visible
         // (the evolve owner decides), it is not papered over with the current version
         LegacyPath.WriteAllText(
             """{"stateVersion":2,"totalTimePlayed":3600}""");
 
-        var store = NewStore();
+        var store = await NewStoreAsync();
 
         Assert.Equal(2, store.Current.StateVersion);
         Assert.Equal(3600, store.Current.TotalTimePlayed);
     }
 
     [Fact]
-    public void An_IO_Failure_Skips_The_Absorb_And_The_Next_Construction_Retries()
+    public async Task An_IO_Failure_Skips_The_Absorb_And_The_Next_Construction_Retries()
     {
         if (OperatingSystem.IsWindows())
         {
@@ -145,7 +150,7 @@ public class InstancePlaytimeStoreTests : IDisposable
             // absorb's save fails, so playtime.json does not exist and the legacy file is
             // intact (the in-memory snapshot may carry the trio — Update swaps before
             // saving — but nothing persisted)
-            var store = NewStore();
+            var store = await NewStoreAsync();
             Assert.False(store.Exists);
             Assert.True(LegacyPath.ExistsFile());
             Assert.False(PlaytimePath.ExistsFile());
@@ -154,7 +159,7 @@ public class InstancePlaytimeStoreTests : IDisposable
             // unabsorbable state file without a failure
             var global = new TestGlobalSettings();
             var list = global.BareInstanceList(_instancesDir);
-            Assert.Equal(InstListError.NoError, list.LoadList());
+            Assert.Equal(InstListError.NoError, await list.LoadListAsync());
             Assert.NotNull(list.GetInstanceById("inst"));
             Assert.False(PlaytimePath.ExistsFile());
             Assert.True(LegacyPath.ExistsFile());
@@ -162,7 +167,7 @@ public class InstancePlaytimeStoreTests : IDisposable
             // the gate is "only until the file exists": once the directory accepts writes
             // again, the next construction absorbs the still-present legacy trio
             File.SetUnixFileMode(_instanceDir, unixMode);
-            var retry = NewStore();
+            var retry = await NewStoreAsync();
             Assert.Equal(3600, retry.Current.TotalTimePlayed);
             Assert.True(retry.Exists);
         }

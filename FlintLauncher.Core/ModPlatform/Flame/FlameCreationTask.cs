@@ -264,6 +264,7 @@ public sealed partial class FlameCreationTask : InstanceTask
                                                         throw new InvalidOperationException(
                                                             "InstanceTask requires SetParentEnvironment before execution.")),
             StagingPath);
+        await _newInstance.InitializeAsync();
         var mcVersion = _pack.Minecraft.Version;
 
         // Hack to correct some 'special sauce'...
@@ -290,22 +291,22 @@ public sealed partial class FlameCreationTask : InstanceTask
 
         if (Icon != "default")
         {
-            _newInstance.SetIconKey(Icon ?? "");
+            await _newInstance.SetIconKeyAsync(Icon ?? "");
         }
         else
         {
             if (_pack.Name.Contains("Direwolf20", StringComparison.Ordinal))
             {
-                _newInstance.SetIconKey("steve");
+                await _newInstance.SetIconKeyAsync("steve");
             }
             else if (_pack.Name.Contains("FTB", StringComparison.Ordinal)
                      || _pack.Name.Contains("Feed The Beast", StringComparison.Ordinal))
             {
-                _newInstance.SetIconKey("ftb_logo");
+                await _newInstance.SetIconKeyAsync("ftb_logo");
             }
             else
             {
-                _newInstance.SetIconKey("flame");
+                await _newInstance.SetIconKeyAsync("flame");
             }
         }
 
@@ -339,7 +340,7 @@ public sealed partial class FlameCreationTask : InstanceTask
             {
                 // writing MaxMemAlloc sets the instance-layer member, which IS the override
                 // (the derived OverrideMemory gate reads true; no gate write exists)
-                _newInstance.Settings.Set("MaxMemAlloc", Math.Min(recommendedRam, MemoryConfig.MaximumAlloc));
+                await _newInstance.Settings.SetAsync("MaxMemAlloc", Math.Min(recommendedRam, MemoryConfig.MaximumAlloc));
             }
             else if (recommendedRam >= MemoryConfig.MinimumAlloc)
             {
@@ -358,9 +359,9 @@ public sealed partial class FlameCreationTask : InstanceTask
             FileOps.DeletePath(jarmodsPath);
         }
 
-        SetManagedPack(_newInstance);
+        await SetManagedPackAsync(_newInstance);
 
-        _newInstance.SetName(Name());
+        await _newInstance.SetNameAsync(Name());
         _newInstance.SaveNow();
 
         // ---------------------------------------------------------- resolve + download
@@ -412,16 +413,16 @@ public sealed partial class FlameCreationTask : InstanceTask
         return loaderVersion;
     }
 
-    private void SetManagedPack(MinecraftInstance instance)
+    private async Task SetManagedPackAsync(MinecraftInstance instance)
     {
         // Don't add managed info to packs without an ID (most likely imported from ZIP)
         if (_managedId.Length != 0)
         {
-            instance.SetManagedPack("flame", _managedId, _pack.Name, _managedVersionId, _pack.Version);
+            await instance.SetManagedPackAsync("flame", _managedId, _pack.Name, _managedVersionId, _pack.Version);
         }
         else
         {
-            instance.SetManagedPack("flame", "", Name(), "", "");
+            await instance.SetManagedPackAsync("flame", "", Name(), "", "");
         }
     }
 

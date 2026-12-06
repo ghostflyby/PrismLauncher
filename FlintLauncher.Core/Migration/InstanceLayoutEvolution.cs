@@ -44,7 +44,7 @@ public static class InstanceLayoutEvolution
     /// <summary>Evolve every pending instance directory under the roots. Idempotent (the
     /// version gate closes each directory as it finishes); a failing directory is counted,
     /// logged and the walk continues — one bad directory never stops a start.</summary>
-    public static Result Evolve(IEnumerable<AbsolutePath> roots, InstanceEnvironment environment)
+    public static async Task<Result> EvolveAsync(IEnumerable<AbsolutePath> roots, InstanceEnvironment environment)
     {
         var logger = environment.LoggerFactory.CreateLogger(typeof(InstanceLayoutEvolution).FullName!);
         var converted = 0;
@@ -54,7 +54,7 @@ public static class InstanceLayoutEvolution
         {
             try
             {
-                if (EvolveOne(dir, environment, rejected))
+                if (await EvolveOneAsync(dir, environment, rejected))
                 {
                     converted++;
                 }
@@ -73,8 +73,8 @@ public static class InstanceLayoutEvolution
         return new Result(converted, failed, rejected);
     }
 
-    /// <summary>Evolve one pre-layering instance directory. The stores construct first (the
-    /// playtime store's construction absorbs a pre-layering instance-state.json — the only
+    /// <summary>Evolve one pre-layering instance directory. The stores load first (the loaded
+    /// playtime store absorbs a pre-layering instance-state.json — the only
     /// store write that happens before the commits below, and its guard keeps a retry from
     /// clobbering the seed it laid), the legacy configuration lands in the settings files
     /// by placement, the game directory settles by a rename, and the descriptor saves last
@@ -85,7 +85,7 @@ public static class InstanceLayoutEvolution
     /// throws: the stamp never closes a directory over configuration the pass could not
     /// read, so the directory stays pending for a repaired source. Returns false when the
     /// directory is not pending.</summary>
-    public static bool EvolveOne(AbsolutePath instanceDir, InstanceEnvironment environment,
+    public static async Task<bool> EvolveOneAsync(AbsolutePath instanceDir, InstanceEnvironment environment,
         ICollection<RejectedLegacyValue>? rejected = null)
     {
         if (!IsPending(instanceDir))
@@ -93,10 +93,13 @@ public static class InstanceLayoutEvolution
             return false;
         }
 
-        // the playtime handle is not kept: the trio has no further commit in this pass
-        _ = new InstancePlaytimeStore(instanceDir, environment);
+        // the trio has no further commit in this pass: the handle is awaited for its
+        // legacy absorb only, which lands before the commits below
+        var playtime = new InstancePlaytimeStore(instanceDir, environment);
         var settings = new InstanceSettingsStore(instanceDir, environment);
         var descriptor = new InstanceDescriptorStore(instanceDir, environment);
+        await settings.Loaded;
+        await playtime.Loaded;
 
         // the pre-layering source is the descriptor itself — unless an ordinary write
         // already rewrote it at the slim shape, in which case the source survives as the
@@ -117,6 +120,8 @@ public static class InstanceLayoutEvolution
                 $"{sourcePath.Value} does not read as the pre-layering instance source; the directory stays pending");
         }
 
+        var rawRoamable = await settings.RawRoamableAsync();
+        var rawLocal = await settings.RawLocalAsync();
         var (layer, refused) = LegacyImportPruning.SettingsLayer(SettingsLayer(source), new IniFile(),
             instanceDir.Value,
             // the prune rules the candidate the write lands — the settings files' payloads
@@ -124,7 +129,7 @@ public static class InstanceLayoutEvolution
             // with a carried value into a rule violation is pruned and reported here, where
             // ruling the bare layer would pass it and the write below would refuse it on
             // every start
-            candidate => settings.Validate(WriteCandidate(settings, candidate)).Failures);
+            candidate => settings.Validate(WriteCandidate(rawRoamable, rawLocal, candidate)).Failures);
         foreach (var value in refused)
         {
             rejected?.Add(value);
@@ -136,9 +141,10 @@ public static class InstanceLayoutEvolution
             // a legacy value never replaces a value that is set (docs/reform/
             // LAYERING.md section 8): the candidate lands only where the file's own
             // member is unset
-            settings.Update(
-                roamable => FillUnset(roamable, roamableCandidate, InstancePlacement.Roamable),
+            await settings.UpdateAsync(InstancePlacement.Local,
                 local => FillUnset(local, localCandidate, InstancePlacement.Local));
+            await settings.UpdateAsync(InstancePlacement.Roamable,
+                roamable => FillUnset(roamable, roamableCandidate, InstancePlacement.Roamable));
         }
 
         // an all-unset candidate commits nothing — a fresh instance has no
@@ -150,7 +156,7 @@ public static class InstanceLayoutEvolution
         // the pre-layering bytes carry under misc cannot bind (they moved to the descriptor
         // root), so the legacy source fills them where they are unset — and the stamp
         // closes the directory in the same write
-        descriptor.Update(current => current with
+        await descriptor.UpdateAsync(current => current with
         {
             InstanceType = current.InstanceType ?? source.Misc.InstanceType,
             LinkedInstances = current.LinkedInstances ?? source.Misc.LinkedInstances,
@@ -233,16 +239,16 @@ public static class InstanceLayoutEvolution
 
     /// <summary>The candidate a settings write lands for a legacy fill: each file's
     /// payload with the legacy candidate filled into its unset members, folded — the same
-    /// shape <see cref="InstanceSettingsStore.Update" /> rules. The import prune rules it
+    /// shape <see cref="InstanceSettingsStore.UpdateAsync" /> rules. The import prune rules it
     /// with the store, so a legacy value that only combines with a carried value into a
     /// rule violation is pruned and reported by the prune instead of refusing the write on
     /// every start.</summary>
-    private static InstanceSettingsFile WriteCandidate(InstanceSettingsStore settings,
-        InstanceSettingsFile candidate) =>
+    private static InstanceSettingsFile WriteCandidate(InstanceSettingsFile? rawRoamable,
+        InstanceSettingsFile? rawLocal, InstanceSettingsFile candidate) =>
         InstanceSettingsStore.Fold(
-            FillUnset(settings.RawRoamable() ?? new InstanceSettingsFile(), candidate,
+            FillUnset(rawRoamable ?? new InstanceSettingsFile(), candidate,
                 InstancePlacement.Roamable),
-            FillUnset(settings.RawLocal() ?? new InstanceSettingsFile(), candidate,
+            FillUnset(rawLocal ?? new InstanceSettingsFile(), candidate,
                 InstancePlacement.Local));
 
     private static IEnumerable<AbsolutePath> InstanceDirs(IEnumerable<AbsolutePath> roots)

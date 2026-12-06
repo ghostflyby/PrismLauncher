@@ -133,6 +133,7 @@ public sealed class LegacyFtbPackInstallTask(LegacyFtbModpack pack, string versi
             new InstanceJsonSettingsObject(StagingPath, Environment ?? throw new InvalidOperationException(
                 "InstanceTask requires SetParentEnvironment before execution.")),
             StagingPath);
+        await instance.InitializeAsync();
         {
             var components = instance.GetPackProfile();
             components.BuildingFromScratch();
@@ -198,8 +199,8 @@ public sealed class LegacyFtbPackInstallTask(LegacyFtbModpack pack, string versi
 
             SetProgress(4, 4);
 
-            instance.SetName(Name());
-            instance.SetIconKey(Icon == "default" ? "ftb_logo" : Icon ?? "");
+            await instance.SetNameAsync(Name());
+            await instance.SetIconKeyAsync(Icon == "default" ? "ftb_logo" : Icon ?? "");
         }
 
         // (upstream calls downloadFiles(m_instance.get()) here — the update pipeline;

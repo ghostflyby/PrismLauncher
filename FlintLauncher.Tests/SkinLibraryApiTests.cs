@@ -35,7 +35,7 @@ public class SkinLibraryApiTests : IAsyncDisposable
         Directory.CreateDirectory(_homeDir);
         Directory.CreateDirectory(DataDir);
         var token = Guid.NewGuid().ToString("N");
-        _app = WebHostBuilder.BuildWebApplication(
+        _app = await WebHostBuilder.BuildWebApplicationAsync(
         [
             "--home-dir", _homeDir,
             "--api-token", token,

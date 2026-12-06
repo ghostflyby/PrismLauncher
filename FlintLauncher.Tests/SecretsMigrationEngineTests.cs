@@ -36,43 +36,47 @@ public class FileSecretStoreTests : IDisposable
     private static ISecretStore AsInterface(FileSecretStore store) => store;
 
     [Fact]
-    public void Get_Missing_Name_Is_Null()
+    public async Task Get_Missing_Name_Is_Null()
     {
-        Assert.Null(Store().Get("ModrinthToken"));
+        var store = Store();
+        await store.Loaded;
+        Assert.Null(store.Get("ModrinthToken"));
         Assert.False(File.Exists(Path.Combine(_dir, "secrets.json"))); // load-only never writes
     }
 
     [Fact]
-    public void Set_Then_Get_RoundTrips_And_Replaces()
+    public async Task Set_Then_Get_RoundTrips_And_Replaces()
     {
         var store = Store();
-        store.Set("ProxyPass", "hunter2");
+        await store.SetAsync("ProxyPass", "hunter2");
         Assert.Equal("hunter2", store.Get("ProxyPass"));
 
-        store.Set("ProxyPass", "n3w");
+        await store.SetAsync("ProxyPass", "n3w");
         Assert.Equal("n3w", AsInterface(store).Get("ProxyPass"));
 
         // a fresh instance over the same file sees the persisted value
-        Assert.Equal("n3w", Store().Get("ProxyPass"));
+        var fresh = Store();
+        await fresh.Loaded;
+        Assert.Equal("n3w", fresh.Get("ProxyPass"));
     }
 
     [Fact]
-    public void Set_Keeps_Other_Names_Intact()
+    public async Task Set_Keeps_Other_Names_Intact()
     {
         var store = Store();
-        store.Set("ProxyPass", "hunter2");
-        store.Set("FlameKeyOverride", "flame-key");
-        store.Set("ModrinthToken", "mr-token");
+        await store.SetAsync("ProxyPass", "hunter2");
+        await store.SetAsync("FlameKeyOverride", "flame-key");
+        await store.SetAsync("ModrinthToken", "mr-token");
 
-        Assert.True(store.Delete("FlameKeyOverride"));
+        Assert.True(await store.DeleteAsync("FlameKeyOverride"));
         Assert.Null(store.Get("FlameKeyOverride"));
         Assert.Equal("hunter2", store.Get("ProxyPass"));
         Assert.Equal("mr-token", store.Get("ModrinthToken"));
-        Assert.False(store.Delete("FlameKeyOverride")); // already gone
+        Assert.False(await store.DeleteAsync("FlameKeyOverride")); // already gone
     }
 
     [Fact]
-    public void Secrets_File_Is_0600_On_Unix()
+    public async Task Secrets_File_Is_0600_On_Unix()
     {
         if (OperatingSystem.IsWindows())
         {
@@ -80,7 +84,7 @@ public class FileSecretStoreTests : IDisposable
         }
 
         var store = Store();
-        store.Set("ProxyPass", "hunter2");
+        await store.SetAsync("ProxyPass", "hunter2");
 
         var mode = File.GetUnixFileMode(Path.Combine(_dir, "secrets.json"));
         Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, mode);
@@ -118,7 +122,7 @@ public class MigrationEngineTests : IDisposable
     }
 
     [Fact]
-    public void PrismFamily_Detects_Platform_Candidates_And_Plans()
+    public async Task PrismFamily_Detects_Platform_Candidates_And_Plans()
     {
         var engine = new MigrationEngine([new PrismFamilyMigrationProfile([_dir])]);
         var prismDir = (_dir / "PrismLauncher");
@@ -139,7 +143,7 @@ public class MigrationEngineTests : IDisposable
 
         var profile = engine.Find("prism-family");
         Assert.NotNull(profile);
-        var candidates = profile.Detect(paths, Decisions());
+        var candidates = await profile.DetectAsync(paths, Decisions());
 
         var hit = Assert.Single(candidates);
         Assert.Equal(prismDir, hit.Path);
@@ -155,7 +159,7 @@ public class MigrationEngineTests : IDisposable
     // detection delegates to the dual-name probe (upstream multimc.cfg plus
     // the historical mmc.cfg) under the same launcher id
     [Fact]
-    public void PrismFamily_Detects_MultiMC_Under_Both_Config_Names()
+    public async Task PrismFamily_Detects_MultiMC_Under_Both_Config_Names()
     {
         var parent1 = _dir / "p1";
         var parent2 = _dir / "p2";
@@ -182,7 +186,7 @@ public class MigrationEngineTests : IDisposable
 
         var profile = engine.Find("prism-family");
         Assert.NotNull(profile);
-        var candidates = profile.Detect(paths, Decisions());
+        var candidates = await profile.DetectAsync(paths, Decisions());
 
         Assert.Equal(2, candidates.Count);
         Assert.All(candidates, candidate =>
@@ -215,24 +219,24 @@ public class MigrationEngineTests : IDisposable
         Assert.NotNull(legacy);
 
         // no legacy anchor → nothing
-        Assert.Empty(legacy.Detect(paths, Decisions()));
+        Assert.Empty(await legacy.DetectAsync(paths, Decisions()));
 
         // the old flat layout appears (flint.cfg at the root layer)
         await (data / "flint.cfg").WriteAllTextAsync("k=v");
 
         var decisions = Decisions();
-        var candidates = legacy.Detect(paths, decisions);
+        var candidates = await legacy.DetectAsync(paths, decisions);
         var hit = Assert.Single(candidates);
         Assert.False(hit.DecisionRecorded);
 
         // the decision record settles it — the engine never proposes twice
-        decisions.Write(new MigrationDecisionRecord
+        await decisions.WriteAsync(new MigrationDecisionRecord
         {
             Source = FlintLegacyMigrationProfile.ProfileName,
             Decision = MigrationDecisionRecord.Imported,
             At = DateTimeOffset.Now.ToString("o"),
         });
-        Assert.True(legacy.Detect(paths, decisions).Single().DecisionRecorded);
+        Assert.True((await legacy.DetectAsync(paths, decisions)).Single().DecisionRecorded);
 
         // the flat→five-root whitelist mapping: flint.cfg plans onto the config root
         var plan = legacy.Plan(data, paths, ImportMode.Move);
@@ -293,7 +297,7 @@ public class MigrationEngineTests : IDisposable
         await (data / "cache" / "fmllibs" / "lib.jar").WriteAllTextAsync("j");
         await (data / "metacache").WriteAllTextAsync("prism-ledger");
 
-        var result = FlintLegacyMigration.ExecuteIfNeeded(paths, decisions);
+        var result = await FlintLegacyMigration.ExecuteIfNeededAsync(paths, decisions);
 
         // everything landed on its five-root destination
         Assert.True(result.Ran);
@@ -307,13 +311,13 @@ public class MigrationEngineTests : IDisposable
         Assert.True((cache / "fmllibs" / "lib.jar").ExistsFile());           // cache
 
         // the pass sealed itself with the decision record — a second run is a no-op
-        var record = decisions.Read(FlintLegacyMigrationProfile.ProfileName);
+        var record = await decisions.ReadAsync(FlintLegacyMigrationProfile.ProfileName);
         Assert.NotNull(record);
         Assert.Equal(MigrationDecisionRecord.Imported, record.Decision);
         Assert.Equal("move", record.Mode);
         Assert.Equal(0, record.Instances); // no instances directory in this layout
 
-        var second = FlintLegacyMigration.ExecuteIfNeeded(paths, decisions);
+        var second = await FlintLegacyMigration.ExecuteIfNeededAsync(paths, decisions);
         Assert.False(second.Ran);
 
         // the REMOUNTED ledger is live for the cache: the entry loads (GetEntry) and
@@ -332,7 +336,7 @@ public class MigrationEngineTests : IDisposable
     }
 
     [Fact]
-    public void FlintLegacy_HomeDir_Source_Migrates_The_Total_Directory()
+    public async Task FlintLegacy_HomeDir_Source_Migrates_The_Total_Directory()
     {
         // --home-dir laid on a pre-reform total directory: the flat files sit at the
         // HOME root — X/data is a fresh child that sees none of them. This pins the
@@ -368,7 +372,7 @@ public class MigrationEngineTests : IDisposable
         Assert.Equal(home, paths.HomeRoot);
         var decisions = new MigrationDecisionStore(paths.StateRoot / "migration");
 
-        var result = FlintLegacyMigration.ExecuteIfNeeded(paths, decisions);
+        var result = await FlintLegacyMigration.ExecuteIfNeededAsync(paths, decisions);
 
         Assert.True(result.Ran);
         Assert.Null(result.Error);
@@ -391,11 +395,11 @@ public class MigrationEngineTests : IDisposable
         Assert.True((paths.StoreRoot / "libraries" / "x.jar").ExistsFile());
 
         // the pass sealed itself with the decision record — a second run is a no-op
-        var record = decisions.Read(FlintLegacyMigrationProfile.ProfileName);
+        var record = await decisions.ReadAsync(FlintLegacyMigrationProfile.ProfileName);
         Assert.NotNull(record);
         Assert.Equal(MigrationDecisionRecord.Imported, record.Decision);
         Assert.Equal(1, record.Instances);
-        Assert.False(FlintLegacyMigration.ExecuteIfNeeded(paths, decisions).Ran);
+        Assert.False((await FlintLegacyMigration.ExecuteIfNeededAsync(paths, decisions)).Ran);
     }
 
     [Fact]
@@ -430,15 +434,15 @@ public class MigrationEngineTests : IDisposable
         (data / "assets" / "indexes").CreateDirectory();
         await (data / "assets" / "indexes" / "5.json").WriteAllTextAsync("{}");
 
-        Assert.True(FlintLegacyMigration.ExecuteIfNeeded(paths, decisions).Ran);
-        var sealedRecord = decisions.Read(FlintLegacyMigrationProfile.ProfileName);
+        Assert.True((await FlintLegacyMigration.ExecuteIfNeededAsync(paths, decisions)).Ran);
+        var sealedRecord = await decisions.ReadAsync(FlintLegacyMigrationProfile.ProfileName);
         Assert.NotNull(sealedRecord);
 
         // the gated startup entry now skips (the :244 pin), even with fresh data-root
         // content waiting — which is exactly why the hook must not call it
         (data / "libraries" / "com" / "mojang").CreateDirectory();
         await (data / "libraries" / "com" / "mojang" / "x.jar").WriteAllTextAsync("j");
-        Assert.False(FlintLegacyMigration.ExecuteIfNeeded(paths, decisions).Ran);
+        Assert.False((await FlintLegacyMigration.ExecuteIfNeededAsync(paths, decisions)).Ran);
         Assert.False((store / "libraries" / "com" / "mojang" / "x.jar").ExistsFile());
 
         // the record-less entry (the prism import-finished hook) remounts what just landed
@@ -449,7 +453,7 @@ public class MigrationEngineTests : IDisposable
         Assert.False((data / "libraries").ExistsDirectory());
 
         // and it never touches the decision record — the seal is the startup gate's business
-        var after = decisions.Read(FlintLegacyMigrationProfile.ProfileName);
+        var after = await decisions.ReadAsync(FlintLegacyMigrationProfile.ProfileName);
         Assert.NotNull(after);
         Assert.Equal(sealedRecord.At, after.At);
         Assert.Equal(sealedRecord.Bytes, after.Bytes);
@@ -494,7 +498,7 @@ public class MigrationEngineTests : IDisposable
     }
 
     [Fact]
-    public void FlintLegacy_Eager_Pass_Leaves_The_Record_Unsealed_On_Transfer_Failure()
+    public async Task FlintLegacy_Eager_Pass_Leaves_The_Record_Unsealed_On_Transfer_Failure()
     {
         var home = _dir / "failing";
         var data = home / "data";
@@ -526,12 +530,12 @@ public class MigrationEngineTests : IDisposable
         (data / "assets").CreateDirectory();
         (data / "assets" / "5.json").WriteAllText("x");
 
-        var result = FlintLegacyMigration.ExecuteIfNeeded(paths, decisions);
+        var result = await FlintLegacyMigration.ExecuteIfNeededAsync(paths, decisions);
 
         // honest failure: reported, NOT sealed — the next startup resumes the merge
         Assert.True(result.Ran);
         Assert.NotNull(result.Error);
-        Assert.Null(decisions.Read(FlintLegacyMigrationProfile.ProfileName));
+        Assert.Null(await decisions.ReadAsync(FlintLegacyMigrationProfile.ProfileName));
     }
 
     // an existing destination DIRECTORY must resume the merge file by file — the old
@@ -589,7 +593,7 @@ public class MigrationEngineTests : IDisposable
     }
 
     [Fact]
-    public void FlintLegacy_Eager_Pass_Is_A_Noop_For_A_Fresh_Install()
+    public async Task FlintLegacy_Eager_Pass_Is_A_Noop_For_A_Fresh_Install()
     {
         var home = _dir / "fresh";
         AbsolutePath configRoot = home / "config";
@@ -617,7 +621,7 @@ public class MigrationEngineTests : IDisposable
         // no legacy anchor (a bare instances/ directory is NOT one — discovery creates it
         // on every install) → skipped, and no decision record is written
         (paths.DataRoot / "instances").CreateDirectory();
-        var result = FlintLegacyMigration.ExecuteIfNeeded(paths, null);
+        var result = await FlintLegacyMigration.ExecuteIfNeededAsync(paths, null);
 
         Assert.False(result.Ran);
         Assert.False((paths.StateRoot / "migration" / (FlintLegacyMigrationProfile.ProfileName + ".json")).ExistsFile());
@@ -659,7 +663,7 @@ public class MigrationEngineTests : IDisposable
         (data / "assets" / "indexes").CreateDirectory();
         await (data / "assets" / "indexes" / "5.json").WriteAllTextAsync("{}");
 
-        var result = FlintLegacyMigration.ExecuteIfNeeded(paths, decisions);
+        var result = await FlintLegacyMigration.ExecuteIfNeededAsync(paths, decisions);
 
         // the remount itself completed and reported success — the failed seal was swallowed
         Assert.True(result.Ran);
@@ -672,7 +676,7 @@ public class MigrationEngineTests : IDisposable
     // OnImportFinished remount, while the home root is itself a pre-reform total directory).
     // One eager pass must remount both and seal exactly ONE profile-level record.
     [Fact]
-    public void FlintLegacy_Dual_Legacy_Roots_Both_Remount_Under_One_Seal()
+    public async Task FlintLegacy_Dual_Legacy_Roots_Both_Remount_Under_One_Seal()
     {
         var home = _dir / "dual";
         (home / "instances" / "GTN").CreateDirectory();
@@ -697,7 +701,7 @@ public class MigrationEngineTests : IDisposable
         (paths.DataRoot / "assets" / "indexes" / "17.json").WriteAllText("{}");
         var decisions = new MigrationDecisionStore(paths.StateRoot / "migration");
 
-        var result = FlintLegacyMigration.ExecuteIfNeeded(paths, decisions);
+        var result = await FlintLegacyMigration.ExecuteIfNeededAsync(paths, decisions);
 
         Assert.True(result.Ran);
         Assert.Null(result.Error);
@@ -708,10 +712,10 @@ public class MigrationEngineTests : IDisposable
         Assert.True((paths.DataRoot / "instances" / "GTN" / "instance.cfg").ExistsFile());
         Assert.True((paths.ConfigRoot / "flint.cfg").ExistsFile());
         // exactly ONE profile-level record seals the whole pass
-        Assert.NotNull(decisions.Read(FlintLegacyMigrationProfile.ProfileName));
+        Assert.NotNull(await decisions.ReadAsync(FlintLegacyMigrationProfile.ProfileName));
         Assert.Single((paths.StateRoot / "migration").EnumerateFiles());
         // and the seal gates the next startup probe again
-        Assert.False(FlintLegacyMigration.ExecuteIfNeeded(paths, decisions).Ran);
+        Assert.False((await FlintLegacyMigration.ExecuteIfNeededAsync(paths, decisions)).Ran);
     }
 
     // the failure variant of the dual-root pass: the home root's remount fails (a FILE
@@ -719,7 +723,7 @@ public class MigrationEngineTests : IDisposable
     // completed — the aggregate reports the error, seals NO record, and the completed
     // data-root remount stays done (the next startup resumes the idempotent merge)
     [Fact]
-    public void FlintLegacy_Dual_Root_Failure_Seals_No_Record_And_Keeps_The_Done_Root_Done()
+    public async Task FlintLegacy_Dual_Root_Failure_Seals_No_Record_And_Keeps_The_Done_Root_Done()
     {
         var home = _dir / "dualfail";
         (home / "instances" / "GTN").CreateDirectory();
@@ -740,12 +744,12 @@ public class MigrationEngineTests : IDisposable
         (paths.DataRoot / "assets" / "indexes" / "17.json").WriteAllText("{}");
         var decisions = new MigrationDecisionStore(paths.StateRoot / "migration");
 
-        var result = FlintLegacyMigration.ExecuteIfNeeded(paths, decisions);
+        var result = await FlintLegacyMigration.ExecuteIfNeededAsync(paths, decisions);
 
         // honest aggregate failure: reported, NOT sealed
         Assert.True(result.Ran);
         Assert.NotNull(result.Error);
-        Assert.Null(decisions.Read(FlintLegacyMigrationProfile.ProfileName));
+        Assert.Null(await decisions.ReadAsync(FlintLegacyMigrationProfile.ProfileName));
         // the data-root half already completed; the home half's flint.cfg is still waiting
         Assert.True((paths.StoreRoot / "assets" / "indexes" / "17.json").ExistsFile());
         Assert.True((home / "flint.cfg").ExistsFile());

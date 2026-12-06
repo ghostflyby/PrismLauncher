@@ -25,79 +25,83 @@ namespace FlintLauncher.Tests;
 /// <summary>The user layer for the launch tests: a REAL FlintConfigStore over the fixture's
 /// config root, seeded with the same values the former in-memory stub registered (the tests'
 /// expectations were written against these — deliberately NOT the production defaults).
-/// StubSet is a typed store Set; the instance stack reads this store as its user layer.</summary>
+/// StubSetAsync is a typed store write; the instance stack reads this store as its user
+/// layer.</summary>
 public class GlobalLaunchSettingsStub
 {
     /// <summary>The fixture's typed user-layer store (the flint.json pair under the
     /// fixture config root).</summary>
     public FlintConfigStore Store { get; }
 
+    /// <summary>Completes when the seeded files were read; until then the store serves the
+    /// record defaults.</summary>
+    public Task Loaded => Store.Loaded;
+
     public GlobalLaunchSettingsStub()
     {
-        var configDir = Path.Combine(Path.GetTempPath(), $"flint-user-{Guid.NewGuid():N}");
-        Directory.CreateDirectory(configDir);
-        Store = new FlintConfigStore(
-            new AbsolutePath(Path.Combine(configDir, "flint.json")),
-            new AbsolutePath(Path.Combine(configDir, ".local", "flint.json")), TestValidation.Validation,
-            NullLoggerFactory.Instance.CreateLogger<FlintConfigStore>());
-
-        StubSet("ShowGameTime", true);
-        StubSet("ShowGameTimeWithoutDays", false);
-        StubSet("RecordGameTime", true);
-        StubSet("PreLoadCommand", "");
-        StubSet("PreLaunchCommand", "");
-        StubSet("WrapperCommand", "");
-        StubSet("PostExitCommand", "");
-        StubSet("ShowConsole", false);
-        StubSet("AutoCloseConsole", false);
-        StubSet("ShowConsoleOnError", false);
-        StubSet("LogPrePostOutput", true);
-        StubSet("ConsoleMaxLines", 100000);
-        StubSet("ConsoleOverflowStop", false);
-        StubSet("JavaPath", "java");
-        StubSet("JvmArgs", "");
-        StubSet("IgnoreJavaCompatibility", false);
-        // NOTE: the java probe quintet / LastOfflinePlayerName are NOT here — they live in
-        // launcher-state.json (seed through LaunchFixture.SeedJavaDetection)
-
-        StubSet("LaunchMaximized", false);
-        StubSet("MinecraftWinWidth", 854);
-        StubSet("MinecraftWinHeight", 480);
-        StubSet("MinMemAlloc", 512);
-        StubSet("MaxMemAlloc", 4096);
-        StubSet("LowMemWarning", false);
-        StubSet("UseNativeOpenAL", false);
-        StubSet("CustomOpenALPath", "");
-        StubSet("UseNativeGLFW", false);
-        StubSet("CustomGLFWPath", "");
-        StubSet("UseNativeSDL", false);
-        StubSet("CustomSDLPath", "");
-        StubSet("EnableFeralGamemode", false);
-        StubSet("EnableMangoHud", false);
-        StubSet("UseDiscreteGpu", false);
-        StubSet("UseZink", false);
-        StubSet("CloseAfterLaunch", false);
-        StubSet("QuitAfterGameStop", false);
-        StubSet("OnlineFixes", false);
-        StubSet("Env", "{}");
-        StubSet("AutomaticJavaSwitch", false);
-        StubSet("AutomaticJavaDownload", false);
-        StubSet("ModMetadataDisabled", false);
+        Store = TestGlobalSettings.CreateStore(TestGlobalSettings.SeededSnapshot(Seeds));
     }
 
-    public void StubSet(string id, object? value) => Store.Set(id, value);
+    // the same seed set the former in-memory stub registered (the tests' expectations were
+    // written against these — deliberately NOT the production defaults); the java probe
+    // quintet / LastOfflinePlayerName are NOT here — they live in launcher-state.json (seed
+    // through LaunchFixture.SeedJavaDetectionAsync)
+    private static readonly (string Key, object? Value)[] Seeds =
+    [
+        ("ShowGameTime", true),
+        ("ShowGameTimeWithoutDays", false),
+        ("RecordGameTime", true),
+        ("PreLoadCommand", ""),
+        ("PreLaunchCommand", ""),
+        ("WrapperCommand", ""),
+        ("PostExitCommand", ""),
+        ("ShowConsole", false),
+        ("AutoCloseConsole", false),
+        ("ShowConsoleOnError", false),
+        ("LogPrePostOutput", true),
+        ("ConsoleMaxLines", 100000),
+        ("ConsoleOverflowStop", false),
+        ("JavaPath", "java"),
+        ("JvmArgs", ""),
+        ("IgnoreJavaCompatibility", false),
+        ("LaunchMaximized", false),
+        ("MinecraftWinWidth", 854),
+        ("MinecraftWinHeight", 480),
+        ("MinMemAlloc", 512),
+        ("MaxMemAlloc", 4096),
+        ("LowMemWarning", false),
+        ("UseNativeOpenAL", false),
+        ("CustomOpenALPath", ""),
+        ("UseNativeGLFW", false),
+        ("CustomGLFWPath", ""),
+        ("UseNativeSDL", false),
+        ("CustomSDLPath", ""),
+        ("EnableFeralGamemode", false),
+        ("EnableMangoHud", false),
+        ("UseDiscreteGpu", false),
+        ("UseZink", false),
+        ("CloseAfterLaunch", false),
+        ("QuitAfterGameStop", false),
+        ("OnlineFixes", false),
+        ("Env", "{}"),
+        ("AutomaticJavaSwitch", false),
+        ("AutomaticJavaDownload", false),
+        ("ModMetadataDisabled", false),
+    ];
+
+    public Task StubSetAsync(string id, object? value) => Store.SetAsync(id, value);
 
     /// <summary>Puts a snapshot the write path refuses in front of the store the way a
     /// hand-edited file pair does: the store's own split lands each member in the file its
     /// placement owns, then a reload adopts them (a loaded violation is kept). Writing only
     /// the roamable file would leave the non-roaming members shadowed by the seeded
     /// .local/flint.json.</summary>
-    public void StubLoadRaw(FlintConfigFile snapshot)
+    public async Task StubLoadRawAsync(FlintConfigFile snapshot)
     {
         var (roamable, local) = Store.Split(snapshot);
         new TypedJsonFile<FlintConfigFile>(Store.FilePath, StoreJsonContext.Default.FlintConfigFile).Save(roamable);
         new TypedJsonFile<FlintConfigFile>(Store.LocalFilePath, StoreJsonContext.Default.FlintConfigFile).Save(local);
-        Store.Reload();
+        await Store.ReloadAsync();
     }
 
     /// <summary>The typed instance environment over this store (the instance settings stack).</summary>
@@ -132,7 +136,7 @@ public sealed class LaunchFixture : IDisposable
     public HttpMetaCache MetaCache { get; }
 
     /// <summary>The launcher runtime state store over the fixture's state root — launch
-    /// fixtures seed the java probe cache / offline name through <see cref="SeedJavaDetection"/>
+    /// fixtures seed the java probe cache / offline name through <see cref="SeedJavaDetectionAsync"/>
     /// or <see cref="State"/> directly.</summary>
     public LauncherStateStore State { get; }
 
@@ -148,8 +152,8 @@ public sealed class LaunchFixture : IDisposable
     /// the binary without running the checker. The stored signature matches
     /// ComputeJavaSignature(mtime, resolved-path); a non-null <paramref name="languageVersion"/>
     /// backs the executable with a synthetic home whose release file carries the same version.</summary>
-    public void SeedJavaDetection(string javaPathSetting, long javaUnixTime, int? languageVersion, string version = "17.0.2",
-        string realArchitecture = "arm64", string vendor = "fixture")
+    public async Task SeedJavaDetectionAsync(string javaPathSetting, long javaUnixTime, int? languageVersion,
+        string version = "17.0.2", string realArchitecture = "arm64", string vendor = "fixture")
     {
         var key = MinecraftInstance.JavaDetectKey(javaPathSetting);
         DirectoryInfo? home = null;
@@ -169,7 +173,7 @@ public sealed class LaunchFixture : IDisposable
             Architecture = realArchitecture,
             VendorRaw = vendor,
         };
-        State.Update(state => state with
+        await State.UpdateAsync(state => state with
         {
             Java = state.Java with
             {
@@ -220,6 +224,7 @@ public sealed class LaunchFixture : IDisposable
     public async Task<MinecraftInstance> CreateInstance(string? patchJson = DefaultPatchJson,
         AbsolutePath? storeRoot = null)
     {
+        await Global.Loaded;
         var instanceRoot = Path.Combine(Root, "inst");
         Directory.CreateDirectory(instanceRoot);
         if (patchJson is not null)
@@ -253,6 +258,7 @@ public sealed class LaunchFixture : IDisposable
             LauncherState = State,
             MetaCache = MetaCache,
         };
+        await instance.InitializeAsync();
         instance.GetPackProfile().Load();
         // the patch files are read by the component update task (PackProfile::reload)
         var result = await instance.GetPackProfile().ReloadAsync(NetMode.Offline);

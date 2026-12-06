@@ -1,11 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // SPDX-FileCopyrightText: 2026 FlintLauncher Contributors
-//
-// The ASP.NET Core Minimal API host factory: BuildWebApplication(args) resolves the five
-// roots (three-layer flags: precise > home > platform default), fail-fast-probes them
-// BEFORE any core service is built, wires the core singletons and maps the /api/v1
-// endpoints. Program.cs is a one-line wrapper around this factory so integration tests can
-// host the exact same app in-process.
 
 using System.Diagnostics;
 using System.Text.Json;
@@ -44,7 +38,10 @@ namespace FlintLauncher.Web;
 
 public static class WebHostBuilder
 {
-    public static WebApplication BuildWebApplication(string[] args,
+    /// <summary>Assembles the host and runs the start-time statements; completes once every
+    /// store has read its files and the instance list is loaded — the returned application
+    /// serves what is on disk.</summary>
+    public static async Task<WebApplication> BuildWebApplicationAsync(string[] args,
         ModrinthClient? modrinth = null,
         FlameClient? flame = null,
         TechnicClient? technic = null,
@@ -132,7 +129,7 @@ public static class WebHostBuilder
         // migration endpoints — the host boots on whatever layout it finds.
         InstanceMutationLock instanceLock;
         DirectorySpace watchSpace;
-        ISecretStore secrets;
+        FileSecretStore secrets;
         LauncherStateStore state;
         MigrationDecisionStore migrationDecisions;
         HttpMetaCache metaCache;
@@ -234,8 +231,13 @@ public static class WebHostBuilder
         builder.Services.AddSingleton<IOptionsChangeTokenSource<FlintConfigFile>>(sp => sp.GetRequiredService<FlintConfigStore>());
         builder.Services.AddSingleton(sp => sp.GetRequiredService<FlintConfigStore>().Monitor);
         builder.Services.AddSingleton(sp => new ConfiguredDirs(paths, sp.GetRequiredService<FlintConfigStore>().Monitor));
+        // the Options faces over the state stores too: IOptions, IOptionsSnapshot and
+        // IOptionsMonitor of the state and secret records hand the stores' state and follow
+        // its changes
+        builder.Services.AddStateStore(state.Store);
         builder.Services.AddSingleton(state);
-        builder.Services.AddSingleton(secrets);
+        builder.Services.AddStateStore(secrets.Store);
+        builder.Services.AddSingleton<ISecretStore>(secrets);
         builder.Services.AddSingleton(migrationDecisions);
         builder.Services.AddSingleton(metaCache);
         // instance discovery over <data>/instances; the typed environment carries the user
@@ -316,6 +318,10 @@ public static class WebHostBuilder
             // → instances (their environment rides the store's monitor) → icons/skins
             config = app.Services.GetRequiredService<FlintConfigStore>();
 
+            // every store reads its files on a thread of its own: the assembly waits for the
+            // reads before anything runs over the loaded values
+            await Task.WhenAll(config.Loaded, secrets.Loaded, state.Loaded);
+
             // the launcher's own layout evolves automatically at start
             // (docs/reform/LAYERING.md section 8), before anything reads the config
             // further: no watcher is attached yet (the writes raise no reload echo) and the
@@ -326,7 +332,7 @@ public static class WebHostBuilder
             var startupLog = loggerFactory.CreateLogger(LogCategories.Startup);
             try
             {
-                foreach (var value in FlintLayeringEvolution.Run(config, migrationDecisions))
+                foreach (var value in await FlintLayeringEvolution.RunAsync(config, migrationDecisions))
                 {
                     startupLog.LogWarning(
                         "the legacy value '{Key}={Value}' of flint.json was not carried over the raw layer, its setting keeps its previous value: {Reason}",
@@ -354,10 +360,10 @@ public static class WebHostBuilder
             // directory stays unversioned and the next start retries it
             try
             {
-                instanceLock.Wait();
+                await instanceLock.WaitAsync();
                 try
                 {
-                    var evolved = InstanceLayoutEvolution.Evolve(instances.InstanceDirs, instances.Environment);
+                    var evolved = await InstanceLayoutEvolution.EvolveAsync(instances.InstanceDirs, instances.Environment);
                     foreach (var value in evolved.Rejected)
                     {
                         startupLog.LogWarning(
@@ -383,7 +389,8 @@ public static class WebHostBuilder
             // re-download on every run
             metaCache.Load();
 
-            instances.LoadList();
+            await instances.LoadListAsync();
+            await instances.EnsureGroupsLoadedAsync();
             // external changes to the instance roots reload the list (coalesced, serialized
             // through the instance lock) instead of waiting for a caller
             instances.AttachWatcher(watchSpace);

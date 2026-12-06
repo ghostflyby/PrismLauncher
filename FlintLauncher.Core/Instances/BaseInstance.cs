@@ -106,27 +106,12 @@ public abstract class BaseInstance : INotifyPropertyChanged
         // these keys there; the registrations carry their zero defaults
         InstanceSettings.RegisterSetting("lastLaunchTime", 0L);
         InstanceSettings.RegisterSetting("totalTimePlayed", 0L);
-        if (Variant.AsLong(InstanceSettings.Get("totalTimePlayed")) < 0)
-        {
-            InstanceSettings.Reset("totalTimePlayed");
-        }
-
         InstanceSettings.RegisterSetting("lastTimePlayed", 0L);
 
         // a real string list (the old JSON text form parses through GetLinkedInstances)
         InstanceSettings.RegisterSetting("linkedInstances", Array.Empty<string>());
         InstanceSettings.RegisterSetting("shortcuts", "");
         InstanceSettings.RegisterSetting("uuid", "");
-
-        var savedUuid = Variant.AsString(InstanceSettings.Get("uuid"));
-        if (savedUuid.Length == 0)
-        {
-            RegenerateUuid();
-        }
-        else
-        {
-            Uuid = savedUuid;
-        }
 
         // Game time override family (the gate key stays readable; its value is derived
         // from Misc.GameTime's members by the adapter — no OverrideSetting chain anymore).
@@ -273,15 +258,36 @@ public abstract class BaseInstance : INotifyPropertyChanged
     /// <summary>the instance uuid; null until generated.</summary>
     public string? Uuid { get; private set; }
 
-    public void RegenerateUuid()
+    /// <summary>Completes what the constructor cannot await: the settings are read first,
+    /// an instance without a uuid gets one, and a negative total playtime is reset.</summary>
+    public async Task InitializeAsync()
+    {
+        await InstanceSettings.Loaded;
+        var savedUuid = Variant.AsString(InstanceSettings.Get("uuid"));
+        if (savedUuid.Length == 0)
+        {
+            await RegenerateUuidAsync();
+        }
+        else
+        {
+            Uuid = savedUuid;
+        }
+
+        if (Variant.AsLong(InstanceSettings.Get("totalTimePlayed")) < 0)
+        {
+            await InstanceSettings.ResetAsync("totalTimePlayed");
+        }
+    }
+
+    public async Task RegenerateUuidAsync()
     {
         // QUuid::createUuid().toString(QUuid::Id128): 32 hexadecimal digits without separators
         var newUuid = Guid.NewGuid().ToString("N");
-        InstanceSettings.Set("uuid", newUuid);
+        await InstanceSettings.SetAsync("uuid", newUuid);
         Uuid = newUuid;
     }
 
-    public void SetMinecraftRunning(bool running)
+    public async Task SetMinecraftRunningAsync(bool running)
     {
         if (!Variant.AsBool(Settings.Get("RecordGameTime")))
         {
@@ -291,29 +297,27 @@ public abstract class BaseInstance : INotifyPropertyChanged
         if (running)
         {
             TimeStarted = DateTimeOffset.Now;
-            SetLastLaunch(TimeStarted.Value.ToUnixTimeMilliseconds());
+            await SetLastLaunchAsync(TimeStarted.Value.ToUnixTimeMilliseconds());
+            return;
         }
-        else
+
+        var timeEnded = DateTimeOffset.Now;
+        // QDateTime::secsTo on an invalid (never started) datetime is 0
+        var secondsPlayed = TimeStarted is { } timeStarted ? (long)(timeEnded - timeStarted).TotalSeconds : 0;
+
+        await Settings.SetAsync("totalTimePlayed", Variant.AsLong(Settings.Get("totalTimePlayed")) + secondsPlayed);
+        await Settings.SetAsync("lastTimePlayed", secondsPlayed);
+
+        if (CountTimePlayed() && LauncherState is { } launcherState)
         {
-            var timeEnded = DateTimeOffset.Now;
-            // QDateTime::secsTo on an invalid (never started) datetime is 0
-            var secondsPlayed = TimeStarted is { } timeStarted ? (long)(timeEnded - timeStarted).TotalSeconds : 0;
-
-            var current = Variant.AsLong(Settings.Get("totalTimePlayed"));
-            Settings.Set("totalTimePlayed", current + secondsPlayed);
-            Settings.Set("lastTimePlayed", secondsPlayed);
-
-            if (CountTimePlayed() && LauncherState is not null)
+            // the add happens inside the update so concurrent writers cannot lose time
+            await launcherState.UpdateAsync(s => s with
             {
-                // the add happens inside the update so concurrent writers cannot lose time
-                LauncherState.Update(s => s with
-                {
-                    Playtime = s.Playtime with { Total = s.Playtime.Total + secondsPlayed },
-                });
-            }
-
-            RaisePropertyChanged("TotalTimePlayed");
+                Playtime = s.Playtime with { Total = s.Playtime.Total + secondsPlayed },
+            });
         }
+
+        RaisePropertyChanged("TotalTimePlayed");
     }
 
     public void SetRunning(bool running)
@@ -355,10 +359,10 @@ public abstract class BaseInstance : INotifyPropertyChanged
 
     public bool CountTimePlayed() => Variant.AsBool(InstanceSettings.Get("CountGameTime"));
 
-    public void ResetTimePlayed()
+    public async Task ResetTimePlayedAsync()
     {
-        Settings.Reset("totalTimePlayed");
-        Settings.Reset("lastTimePlayed");
+        await Settings.ResetAsync("totalTimePlayed");
+        await Settings.ResetAsync("lastTimePlayed");
     }
 
     /// <summary>get the type of this instance</summary>
@@ -375,10 +379,10 @@ public abstract class BaseInstance : INotifyPropertyChanged
 
     public string Name() => Variant.AsString(InstanceSettings.Get("name"));
 
-    public void SetName(string val)
+    public async Task SetNameAsync(string val)
     {
         // FIXME upstream: if no change, do not set. setting involves saving a file.
-        InstanceSettings.Set("name", val);
+        await InstanceSettings.SetAsync("name", val);
         RaisePropertyChanged("Name");
     }
 
@@ -389,11 +393,11 @@ public abstract class BaseInstance : INotifyPropertyChanged
 
 
     /// <summary>Register a created shortcut.</summary>
-    public void RegisterShortcut(ShortcutData data)
+    public async Task RegisterShortcutAsync(ShortcutData data)
     {
         var currentShortcuts = Shortcuts();
         currentShortcuts.Add(data);
-        SetShortcuts(currentShortcuts);
+        await SetShortcutsAsync(currentShortcuts);
     }
 
     /// <summary>The stored shortcuts, whichever form the setting holds them in — the typed
@@ -402,7 +406,7 @@ public abstract class BaseInstance : INotifyPropertyChanged
     public List<ShortcutData> Shortcuts() =>
         ShortcutListJsonConverter.FromObject(InstanceSettings.Get("shortcuts")) is { } stored ? [.. stored] : [];
 
-    public void SetShortcuts(IReadOnlyList<ShortcutData> shortcuts)
+    public async Task SetShortcutsAsync(IReadOnlyList<ShortcutData> shortcuts)
     {
         // FIXME upstream: if no change, do not set. setting involves saving a file.
         var array = new JsonArray();
@@ -417,7 +421,7 @@ public abstract class BaseInstance : INotifyPropertyChanged
             array.Add((JsonNode?)obj); // non-generic Add: AOT/trimming clean
         }
 
-        InstanceSettings.Set("shortcuts", array.ToJsonString()); // QJsonDocument::Compact
+        await InstanceSettings.SetAsync("shortcuts", array.ToJsonString()); // QJsonDocument::Compact
     }
 
     /// <summary>Value used for instance window titles.</summary>
@@ -425,10 +429,10 @@ public abstract class BaseInstance : INotifyPropertyChanged
 
     public string IconKey() => Variant.AsString(InstanceSettings.Get("iconKey"));
 
-    public void SetIconKey(string val)
+    public async Task SetIconKeyAsync(string val)
     {
         // FIXME upstream: if no change, do not set. setting involves saving a file.
-        InstanceSettings.Set("iconKey", val);
+        await InstanceSettings.SetAsync("iconKey", val);
         RaisePropertyChanged("IconKey");
     }
 
@@ -443,10 +447,10 @@ public abstract class BaseInstance : INotifyPropertyChanged
 
     public string Notes() => Variant.AsString(InstanceSettings.Get("notes"));
 
-    public void SetNotes(string val)
+    public async Task SetNotesAsync(string val)
     {
         // FIXME upstream: if no change, do not set. setting involves saving a file.
-        InstanceSettings.Set("notes", val);
+        await InstanceSettings.SetAsync("notes", val);
         RaisePropertyChanged("Notes");
     }
 
@@ -470,14 +474,14 @@ public abstract class BaseInstance : INotifyPropertyChanged
 
     public string GetManagedPackVersionName() => Variant.AsString(InstanceSettings.Get("ManagedPackVersionName"));
 
-    public void SetManagedPack(string type, string id, string name, string versionId, string version)
+    public async Task SetManagedPackAsync(string type, string id, string name, string versionId, string version)
     {
-        InstanceSettings.Set("ManagedPack", true);
-        InstanceSettings.Set("ManagedPackType", type);
-        InstanceSettings.Set("ManagedPackID", id);
-        InstanceSettings.Set("ManagedPackName", name);
-        InstanceSettings.Set("ManagedPackVersionID", versionId);
-        InstanceSettings.Set("ManagedPackVersionName", version);
+        await InstanceSettings.SetAsync("ManagedPack", true);
+        await InstanceSettings.SetAsync("ManagedPackType", type);
+        await InstanceSettings.SetAsync("ManagedPackID", id);
+        await InstanceSettings.SetAsync("ManagedPackName", name);
+        await InstanceSettings.SetAsync("ManagedPackVersionID", versionId);
+        await InstanceSettings.SetAsync("ManagedPackVersionName", version);
 
         if ((UserLayer.Java.AutomaticJavaSwitch ?? true) &&
             Variant.AsBool(InstanceSettings.Get("AutomaticJava")) &&
@@ -487,7 +491,7 @@ public abstract class BaseInstance : INotifyPropertyChanged
             // java-location family — every member falls back to the user layer. There is no
             // separate JavaPath="" write anymore: with the gate gone, an explicit empty
             // string would be a real (empty) override, the opposite of the intent.
-            InstanceSettings.Set("OverrideJavaLocation", false);
+            await InstanceSettings.SetAsync("OverrideJavaLocation", false);
         }
     }
 
@@ -505,14 +509,14 @@ public abstract class BaseInstance : INotifyPropertyChanged
     public long LastLaunch() => Variant.AsLong(InstanceSettings.Get("lastLaunchTime"));
 
     /// <summary>Sets the last launched time to 'val' milliseconds since epoch.</summary>
-    public void SetLastLaunch(long val)
+    public async Task SetLastLaunchAsync(long val)
     {
         // FIXME upstream: if no change, do not set. setting involves saving a file.
-        InstanceSettings.Set("lastLaunchTime", val);
+        await InstanceSettings.SetAsync("lastLaunchTime", val);
         RaisePropertyChanged("LastLaunch");
     }
 
-    public void SetLastLaunch() => SetLastLaunch(DateTimeOffset.Now.ToUnixTimeMilliseconds());
+    public Task SetLastLaunchAsync() => SetLastLaunchAsync(DateTimeOffset.Now.ToUnixTimeMilliseconds());
 
     /// <summary>
     /// Gets this instance's settings object. This settings object stores instance-specific
@@ -612,7 +616,7 @@ public abstract class BaseInstance : INotifyPropertyChanged
 
     public abstract bool CanExport();
 
-    public bool ReloadSettings() => InstanceSettings.Reload();
+    public Task<bool> ReloadSettingsAsync() => InstanceSettings.ReloadAsync();
 
     /// <summary>'print' a verbose description of the instance into a list of strings.</summary>
     public abstract List<string> VerboseDescription(AuthSession? session, MinecraftTarget? targetToJoin);
@@ -628,12 +632,12 @@ public abstract class BaseInstance : INotifyPropertyChanged
             : SettingsJson.ToStringList(Variant.AsString(InstanceSettings.Get("linkedInstances")));
     }
 
-    public void SetLinkedInstances(IReadOnlyList<string> list)
+    public async Task SetLinkedInstancesAsync(IReadOnlyList<string> list)
     {
-        InstanceSettings.Set("linkedInstances", list);
+        await InstanceSettings.SetAsync("linkedInstances", list);
     }
 
-    public void AddLinkedInstanceId(string id)
+    public async Task AddLinkedInstanceIdAsync(string id)
     {
         // the persisted reference form is the uuid — a dirname input resolves at WRITE
         // time when <see cref="UuidResolver"/> is wired (InstanceList stamps it during
@@ -643,14 +647,14 @@ public abstract class BaseInstance : INotifyPropertyChanged
         // carried over (the persistent handle is the uuid).
         var links = GetLinkedInstances();
         links.Add(UuidResolver?.Invoke(id) is { Length: > 0 } resolvedUuid ? resolvedUuid : id);
-        SetLinkedInstances(links);
+        await SetLinkedInstancesAsync(links);
     }
 
-    public bool RemoveLinkedInstanceId(string id)
+    public async Task<bool> RemoveLinkedInstanceIdAsync(string id)
     {
         var linkedInstances = GetLinkedInstances();
         var numRemoved = linkedInstances.RemoveAll(item => item == id);
-        SetLinkedInstances(linkedInstances);
+        await SetLinkedInstancesAsync(linkedInstances);
         return numRemoved > 0;
     }
 

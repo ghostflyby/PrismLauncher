@@ -133,15 +133,16 @@ public static class DataMigration
     /// (<see cref="MigrationDecisionStore"/>/<paramref name="decisions"/>) when one is
     /// available, falling back to the legacy empty marker — which the record store upgrades
     /// on sight (declined@unknown record + marker deleted, see
-    /// <see cref="DecisionAlreadyMade"/>).
+    /// <see cref="DecisionAlreadyMadeAsync"/>).
     /// <paramref name="currentConfigFile"/> is the launcher's own config at its CURRENT
     /// authoritative position — post-reform <c>&lt;config-root&gt;/flint.json</c> (CONFIG
     /// the config); when omitted the pre-reform flat position
     /// <c>&lt;currentData&gt;/&lt;launcherConfigFile&gt;</c> is probed (bare fixtures). The
     /// C++ existing-data protection (Application.cpp:1994-1999, 2029, 2055-2057: "Migration
     /// was skipped, due to existing data") keys off exactly this probe.</summary>
-    public static MigrationDecision Decide(AbsolutePath currentData, AbsolutePath oldData, string name, string configFile,
-        string launcherConfigFile, MigrationDecisionStore? decisions = null, AbsolutePath? currentConfigFile = null)
+    public static async Task<MigrationDecision> DecideAsync(AbsolutePath currentData, AbsolutePath oldData, string name,
+        string configFile, string launcherConfigFile, MigrationDecisionStore? decisions = null,
+        AbsolutePath? currentConfigFile = null)
     {
         var configExists = false;
         foreach (var configPath in OldConfigCandidates(oldData, configFile, launcherConfigFile))
@@ -149,7 +150,7 @@ public static class DataMigration
             configExists |= configPath.ExistsFile();
         }
 
-        if (!configExists || DecisionAlreadyMade(currentData, name, decisions))
+        if (!configExists || await DecisionAlreadyMadeAsync(currentData, name, decisions))
         {
             return configExists ? MigrationDecision.MarkerPresent : MigrationDecision.NoOldConfig;
         }
@@ -167,9 +168,10 @@ public static class DataMigration
     /// tolerance PrismImportTask's record write has): the marker on disk already encodes the
     /// decision, so a failed record write keeps it in place and the decision still
     /// holds.</summary>
-    internal static bool DecisionAlreadyMade(AbsolutePath currentData, string name, MigrationDecisionStore? decisions)
+    internal static async Task<bool> DecisionAlreadyMadeAsync(AbsolutePath currentData, string name,
+        MigrationDecisionStore? decisions)
     {
-        if (decisions is not null && decisions.Read(name) is not null)
+        if (decisions is not null && await decisions.ReadAsync(name) is not null)
         {
             return true;
         }
@@ -188,7 +190,7 @@ public static class DataMigration
             // delete only leaves an inert leftover; either way no failure escapes
             try
             {
-                decisions.Write(new MigrationDecisionRecord
+                await decisions.WriteAsync(new MigrationDecisionRecord
                 {
                     Source = name,
                     Decision = MigrationDecisionRecord.Declined,

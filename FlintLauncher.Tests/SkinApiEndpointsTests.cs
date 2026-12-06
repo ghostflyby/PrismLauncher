@@ -73,7 +73,7 @@ internal sealed class SkinApiHost : IAsyncDisposable
         var previousCwd = Environment.CurrentDirectory;
         // the token is host-injected (--api-token) — no token file exists to read
         var token = Guid.NewGuid().ToString("N");
-        var app = WebHostBuilder.BuildWebApplication(
+        var app = await WebHostBuilder.BuildWebApplicationAsync(
         [
             "--home-dir", homeDir,
             "--api-token", token,

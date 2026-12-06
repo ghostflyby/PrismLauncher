@@ -64,12 +64,13 @@ public static class TechnicPackProcessor
         // the staged instance is Flint format from birth (typed settings adapter)
         var instance = new MinecraftInstance(
             new InstanceJsonSettingsObject(stagingPath, environment), stagingPath);
+        await instance.InitializeAsync();
 
-        instance.SetName(instName);
+        await instance.SetNameAsync(instName);
 
         if (instIcon != "default")
         {
-            instance.SetIconKey(instIcon ?? "");
+            await instance.SetIconKeyAsync(instIcon ?? "");
         }
 
         var components = instance.GetPackProfile();

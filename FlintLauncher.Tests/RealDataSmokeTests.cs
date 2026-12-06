@@ -21,7 +21,7 @@ public class RealDataSmokeTests
     private static bool DataDirExists() => Directory.Exists(Path.Combine(DataDir, "instances"));
 
     [Fact]
-    public void Enumerate_Real_Instances_And_Read_Settings()
+    public async Task Enumerate_Real_Instances_And_Read_Settings()
     {
         if (!DataDirExists())
         {
@@ -32,6 +32,7 @@ public class RealDataSmokeTests
         // real data dir); the real global INI is not imported here — the defaults suffice
         // for the shape assertions below
         var user = TestGlobalSettings.CreateStore();
+        await user.Loaded;
         var environment = new InstanceEnvironment(user.Monitor,
             TestValidation.Validation, NullLoggerFactory.Instance);
 
@@ -70,12 +71,13 @@ public class RealDataSmokeTests
                     }
                 }
 
-                TestLegacyConversion.ConvertOne(new AbsolutePath(mirror));
+                await TestLegacyConversion.ConvertOneAsync(new AbsolutePath(mirror));
 
                 found++;
                 var instancePath = new AbsolutePath(mirror);
                 var instance = new MinecraftInstance(
                     new InstanceJsonSettingsObject(instancePath, environment), instancePath);
+                await instance.InitializeAsync();
                 Assert.Equal("OneSix", instance.InstanceType());
                 Assert.False(string.IsNullOrEmpty(instance.Uuid));
                 Assert.True(instance.GameRoot.Value is { Length: > 0 });

@@ -53,23 +53,22 @@ public class FlintConfigOptionsTests : IDisposable
     // ------------------------------------------------------------------ the monitor
 
     [Fact]
-    public void Monitor_Follows_Every_Commit_And_Hands_The_Snapshot_Itself()
+    public async Task Monitor_Follows_Every_Commit_And_Hands_The_Snapshot_Itself()
     {
         var store = NewStore();
         Assert.Same(store.Current, store.Monitor.CurrentValue);
 
-        store.Set("RequestTimeout", 120);
+        await store.SetAsync("RequestTimeout", 120);
         Assert.Equal(120, store.Monitor.CurrentValue.Launcher.RequestTimeout);
         Assert.Same(store.Current, store.Monitor.CurrentValue);
 
-        store.Update(roamable => roamable with { Launcher = roamable.Launcher with { RequestTimeout = 30 } },
-            local => local);
+        await store.UpdateAsync(ConfigPlacement.Roamable, roamable => roamable with { Launcher = roamable.Launcher with { RequestTimeout = 30 } });
         Assert.Equal(30, store.Monitor.CurrentValue.Launcher.RequestTimeout);
         Assert.Same(store.Current, store.Monitor.CurrentValue);
     }
 
     [Fact]
-    public void OnChange_Hears_Each_Commit_In_Order_With_The_Committed_Snapshot()
+    public async Task OnChange_Hears_Each_Commit_In_Order_With_The_Committed_Snapshot()
     {
         var store = NewStore();
         var seen = new List<int?>();
@@ -79,14 +78,14 @@ public class FlintConfigOptionsTests : IDisposable
             seen.Add(snapshot.Launcher.RequestTimeout);
         });
 
-        store.Set("RequestTimeout", 10);
-        store.Set("RequestTimeout", 20);
-        store.Reset("RequestTimeout");
+        await store.SetAsync("RequestTimeout", 10);
+        await store.SetAsync("RequestTimeout", 20);
+        await store.ResetAsync("RequestTimeout");
         Assert.Equal(new int?[] { 10, 20, 60 }, seen);
     }
 
     [Fact]
-    public void Named_Variants_Are_Refused()
+    public async Task Named_Variants_Are_Refused()
     {
         var store = NewStore();
         Assert.Throws<ArgumentException>(() => store.Monitor.Get("other"));
@@ -96,67 +95,69 @@ public class FlintConfigOptionsTests : IDisposable
     // ------------------------------------------------------------- the change token
 
     [Fact]
-    public void ChangeToken_Is_Spent_Per_Commit_And_Renewed()
+    public async Task ChangeToken_Is_Spent_Per_Commit_And_Renewed()
     {
         var store = NewStore();
         var before = store.GetChangeToken();
         Assert.False(before.HasChanged);
         Assert.True(before.ActiveChangeCallbacks);
 
-        store.Set("ShowConsole", true);
+        await store.SetAsync("ShowConsole", true);
         Assert.True(before.HasChanged);
         Assert.False(store.GetChangeToken().HasChanged);
 
         // the ChangeToken.OnChange shape re-subscribes to the renewed token after each fire
         var fired = 0;
         using var registration = ChangeToken.OnChange(store.GetChangeToken, () => fired++);
-        store.Set("ShowConsole", false);
-        store.Set("ShowConsole", true);
-        store.Set("ShowConsole", false);
+        await store.SetAsync("ShowConsole", false);
+        await store.SetAsync("ShowConsole", true);
+        await store.SetAsync("ShowConsole", false);
         Assert.Equal(3, fired);
     }
 
     // ------------------------------------------------------------------ batch writes
 
     [Fact]
-    public void Batch_Set_Is_One_Commit_And_Refuses_Unknown_Keys_Before_Writing()
+    public async Task Batch_Set_Is_One_Commit_And_Refuses_Unknown_Keys_Before_Writing()
     {
         var store = NewStore();
         var commits = 0;
         using var subscription = store.Monitor.OnChange(_ => commits++);
 
-        store.Set(new Dictionary<string, object?>
+        // the proxy family shares one file: the group is one update of it
+        await store.UpdateAsync(ConfigPlacement.Local, Apply(new Dictionary<string, object?>
         {
             ["ProxyType"] = "HTTP",
             ["ProxyAddr"] = "10.1.2.3",
             ["ProxyPort"] = 8118,
             ["ProxyUser"] = "corpus",
-        });
+        }));
         Assert.Equal(1, commits);
         var proxy = store.Current.Proxy;
         Assert.Equal(("HTTP", "10.1.2.3", 8118, "corpus"),
             (proxy.ProxyType, proxy.ProxyAddr, proxy.ProxyPort, proxy.ProxyUser));
 
-        Assert.Throws<ArgumentException>(() => store.Set(new Dictionary<string, object?>
-        {
-            ["ProxyPort"] = 1,
-            ["NotAKey"] = 2,
-        }));
+        await Assert.ThrowsAsync<ArgumentException>(() => store.SetAsync("NotAKey", 2));
         Assert.Equal(1, commits);
         Assert.Equal(8118, store.Current.Proxy.ProxyPort);
 
         // an empty batch commits nothing
-        store.Set(new Dictionary<string, object?>());
+        await store.UpdateAsync(ConfigPlacement.Local, Apply(new Dictionary<string, object?>()));
         Assert.Equal(1, commits);
     }
+
+    private static Func<FlintConfigFile, FlintConfigFile> Apply(
+        IEnumerable<KeyValuePair<string, object?>> writes) =>
+        payload => writes.Aggregate(payload,
+            (current, write) => FlintConfigKeys.Resolve(write.Key)!.Apply(current, write.Value));
 
     // ------------------------------------------------------------------------ reload
 
     [Fact]
-    public void Reload_Adopts_An_External_Edit_And_Notifies_Once()
+    public async Task Reload_Adopts_An_External_Edit_And_Notifies_Once()
     {
         var store = NewStore();
-        store.Set("RequestTimeout", 60);
+        await store.SetAsync("RequestTimeout", 60);
         var commits = 0;
         using var subscription = store.Monitor.OnChange(_ => commits++);
 
@@ -164,70 +165,70 @@ public class FlintConfigOptionsTests : IDisposable
         // (a non-roaming member edited into the roamable file would be a stale copy — the
         // non-roaming file wins that overlap)
         ConfigPath.WriteAllText("""{"launcher":{"requestTimeout":120},"console":{"showConsole":true}}""");
-        Assert.True(store.Reload());
+        Assert.True(await store.ReloadAsync());
         Assert.Equal(120, store.Monitor.CurrentValue.Launcher.RequestTimeout);
         Assert.True(store.Monitor.CurrentValue.Console.ShowConsole);
         Assert.Equal("Name", store.Monitor.CurrentValue.Launcher.InstSortMode);
         Assert.Equal(1, commits);
 
         // the same bytes again: nothing new on disk
-        Assert.False(store.Reload());
+        Assert.False(await store.ReloadAsync());
         Assert.Equal(1, commits);
     }
 
     [Fact]
-    public void Reload_Adopts_An_External_Restore_Of_The_Last_Adopted_Bytes()
+    public async Task Reload_Adopts_An_External_Restore_Of_The_Last_Adopted_Bytes()
     {
         var store = NewStore();
-        store.Set("RequestTimeout", 60);
+        await store.SetAsync("RequestTimeout", 60);
         const string external = """{"launcher":{"requestTimeout":120}}""";
         ConfigPath.WriteAllText(external);
-        Assert.True(store.Reload());
+        Assert.True(await store.ReloadAsync());
         Assert.Equal(120, store.Current.Launcher.RequestTimeout);
 
         // the store commits over the adopted edit, and the watcher echo of that commit is
         // lost (coalesced away): the last bytes KNOWN to be on disk are the commit's, not
         // the adopted edit's
-        store.Set("RequestTimeout", 30);
+        await store.SetAsync("RequestTimeout", 30);
 
         // an external actor restores the adopted bytes: still a change against the commit
         ConfigPath.WriteAllText(external);
-        Assert.True(store.Reload());
+        Assert.True(await store.ReloadAsync());
         Assert.Equal(120, store.Monitor.CurrentValue.Launcher.RequestTimeout);
     }
 
     [Fact]
-    public void Reload_Is_Silent_For_Own_Saves_And_A_Reformat()
+    public async Task Reload_Is_Silent_For_Own_Saves_And_A_Reformat()
     {
         var store = NewStore();
         var commits = 0;
         using var subscription = store.Monitor.OnChange(_ => commits++);
 
-        store.Set("RequestTimeout", 45);
+        await store.SetAsync("RequestTimeout", 45);
         Assert.Equal(1, commits);
         // the watcher reports our own save too — it resolves to the current snapshot
-        Assert.False(store.Reload());
+        Assert.False(await store.ReloadAsync());
         Assert.Equal(1, commits);
 
         // a whitespace-only rewrite of the same content is not a change either
         var pretty = JsonNode.Parse(ConfigPath.ReadAllText())!
             .ToJsonString(new JsonSerializerOptions { WriteIndented = true });
         ConfigPath.WriteAllText(pretty);
-        Assert.False(store.Reload());
+        Assert.False(await store.ReloadAsync());
         Assert.Equal(1, commits);
         Assert.Equal(45, store.Current.Launcher.RequestTimeout);
     }
 
     [Fact]
-    public void Reload_Keeps_The_Snapshot_For_A_Missing_Or_Corrupt_File_And_Does_Not_Chase_Its_Evidence()
+    public async Task Reload_Keeps_The_Snapshot_For_A_Missing_Or_Corrupt_File_And_Does_Not_Chase_Its_Evidence()
     {
         var store = NewStore();
-        store.Set("RequestTimeout", 45);
+        await store.SetAsync("RequestTimeout", 45);
         var commits = 0;
         using var subscription = store.Monitor.OnChange(_ => commits++);
 
         ConfigPath.WriteAllText("{ not json");
-        Assert.False(store.Reload());
+        Assert.False(await store.ReloadAsync());
         Assert.Equal(45, store.Current.Launcher.RequestTimeout);
         Assert.Equal(0, commits);
         var evidence = new AbsolutePath(ConfigPath.Value + ".corrupt");
@@ -236,33 +237,28 @@ public class FlintConfigOptionsTests : IDisposable
         // the evidence copy is itself a change in the watched directory: the next raise must
         // not re-read (and re-copy) the same corrupt payload, or the watcher would loop
         evidence.Delete();
-        Assert.False(store.Reload());
+        Assert.False(await store.ReloadAsync());
         Assert.False(evidence.ExistsFile());
 
         ConfigPath.Delete();
-        Assert.False(store.Reload());
+        Assert.False(await store.ReloadAsync());
         Assert.Equal(45, store.Current.Launcher.RequestTimeout);
         Assert.Equal(0, commits);
 
         // the next write re-creates the file from the kept snapshot
-        store.Set("ShowConsole", true);
+        await store.SetAsync("ShowConsole", true);
         Assert.True(ConfigPath.ExistsFile());
         Assert.Equal(45, store.Current.Launcher.RequestTimeout);
         Assert.Equal(1, commits);
     }
 
     [Fact]
-    public void Failed_Save_Still_Notifies_And_Throws_The_Persist_Failure()
+    public async Task Failed_Save_Changes_Nothing_And_Throws_The_Persist_Failure()
     {
         var store = NewStore();
-        store.Set("RequestTimeout", 60);
+        await store.SetAsync("RequestTimeout", 60);
         var commits = 0;
-        FlintConfigFile? heard = null;
-        using var subscription = store.Monitor.OnChange(snapshot =>
-        {
-            commits++;
-            heard = snapshot;
-        });
+        using var subscription = store.Monitor.OnChange(_ => commits++);
 
         if (OperatingSystem.IsWindows())
         {
@@ -277,7 +273,7 @@ public class FlintConfigOptionsTests : IDisposable
 
         try
         {
-            Assert.Throws<UnauthorizedAccessException>(() => store.Set("RequestTimeout", 120));
+            await Assert.ThrowsAsync<UnauthorizedAccessException>(async () => await store.SetAsync("RequestTimeout", 120));
         }
         finally
         {
@@ -285,12 +281,9 @@ public class FlintConfigOptionsTests : IDisposable
                 UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         }
 
-        // readers already observe the replaced snapshot, so the change faces heard it — but
-        // the persisted file still carries the last successful save
-        Assert.Equal(1, commits);
-        Assert.NotNull(heard);
-        Assert.Equal(120, heard.Launcher.RequestTimeout);
-        Assert.Equal(120, store.Current.Launcher.RequestTimeout);
+        // nothing landed: the snapshot, the change faces and the file are as they were
+        Assert.Equal(0, commits);
+        Assert.Equal(60, store.Current.Launcher.RequestTimeout);
         Assert.Equal(60, JsonDocument.Parse(ConfigPath.ReadAllText()).RootElement
             .GetProperty("launcher").GetProperty("requestTimeout").GetInt32());
     }
@@ -298,7 +291,7 @@ public class FlintConfigOptionsTests : IDisposable
     // ----------------------------------------------------------------- the DI faces
 
     [Fact]
-    public void DI_Faces_Hand_The_Stores_Record_And_Follow_Its_Changes()
+    public async Task DI_Faces_Hand_The_Stores_Record_And_Follow_Its_Changes()
     {
         var store = NewStore();
         var services = new ServiceCollection();
@@ -312,7 +305,7 @@ public class FlintConfigOptionsTests : IDisposable
         var options = provider.GetRequiredService<IOptions<FlintConfigFile>>();
         Assert.Same(store.Current, options.Value);
 
-        store.Set("RequestTimeout", 99);
+        await store.SetAsync("RequestTimeout", 99);
 
         // IOptionsMonitor: the store's own instance, current
         var monitor = provider.GetRequiredService<IOptionsMonitor<FlintConfigFile>>();
@@ -327,7 +320,7 @@ public class FlintConfigOptionsTests : IDisposable
             Assert.Equal(99, snapshot.Value.Launcher.RequestTimeout);
         }
 
-        store.Set("RequestTimeout", 100);
+        await store.SetAsync("RequestTimeout", 100);
         using (var second = provider.CreateScope())
         {
             var snapshot = second.ServiceProvider.GetRequiredService<IOptionsSnapshot<FlintConfigFile>>();
@@ -340,10 +333,10 @@ public class FlintConfigOptionsTests : IDisposable
     // ------------------------------------------------------------- the watcher tenancy
 
     [Fact]
-    public void Watcher_Tenancy_Reloads_On_Pulse_And_Ignores_Own_Saves()
+    public async Task Watcher_Tenancy_Reloads_On_Pulse_And_Ignores_Own_Saves()
     {
         var store = NewStore();
-        store.Set("RequestTimeout", 60);
+        await store.SetAsync("RequestTimeout", 60);
         using var space = new DirectorySpace();
         store.AttachWatcher(space);
         Assert.True(space.IsRegistered(_dir));
@@ -351,12 +344,14 @@ public class FlintConfigOptionsTests : IDisposable
         using var subscription = store.Monitor.OnChange(_ => commits++);
 
         // the own save raises the watch too: one commit, no echo
-        store.Set("RequestTimeout", 61);
+        await store.SetAsync("RequestTimeout", 61);
         space.Pulse();
+        await store.WatcherReloadsAsync;
         Assert.Equal(1, commits);
 
         ConfigPath.WriteAllText("""{"launcher":{"requestTimeout":120}}""");
         space.Pulse();
+        await store.WatcherReloadsAsync;
         Assert.Equal(2, commits);
         Assert.Equal(120, store.Monitor.CurrentValue.Launcher.RequestTimeout);
     }
@@ -438,6 +433,7 @@ public class SettingsOptionsApiTests
         edited["launcher"]!["requestTimeout"] = 120;
         await File.WriteAllTextAsync(configPath, edited.ToJsonString());
         space.Pulse();
+        await store.WatcherReloadsAsync;
 
         Assert.Equal(120, store.Monitor.CurrentValue.Launcher.RequestTimeout);
         Assert.Equal(TimeSpan.FromSeconds(120), retry.RequestTimeout);

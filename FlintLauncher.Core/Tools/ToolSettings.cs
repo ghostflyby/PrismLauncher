@@ -18,11 +18,11 @@ public sealed class ToolSettings(FlintConfigStore store) : SettingsObject
     /// <summary>The store this object reads through.</summary>
     public FlintConfigStore Store { get; } = store;
 
-    protected override void ChangeSetting(Setting setting, object? value) =>
-        Store.Set(setting.Id, value);
+    protected override Task ChangeSettingAsync(Setting setting, object? value, CancellationToken cancellationToken) =>
+        Store.SetAsync(setting.Id, value, cancellationToken);
 
-    protected override void ResetSetting(Setting setting) =>
-        Store.Reset(setting.Id);
+    protected override Task ResetSettingAsync(Setting setting, CancellationToken cancellationToken) =>
+        Store.ResetAsync(setting.Id, cancellationToken);
 
     internal override object? RetrieveValue(Setting setting) =>
         Store.Get(setting.Id);

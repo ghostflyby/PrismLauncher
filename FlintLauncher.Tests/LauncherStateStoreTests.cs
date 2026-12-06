@@ -30,12 +30,17 @@ public class LauncherStateStoreTests : IDisposable
 
     private string StateFile => Path.Combine(_dir, "launcher-state.json");
 
-    private LauncherStateStore Store() => new(new AbsolutePath(StateFile));
+    private async Task<LauncherStateStore> StoreAsync()
+    {
+        var store = new LauncherStateStore(new AbsolutePath(StateFile));
+        await store.Loaded;
+        return store;
+    }
 
     [Fact]
-    public void Missing_File_Yields_The_Schema_Default()
+    public async Task Missing_File_Yields_The_Schema_Default()
     {
-        var store = Store();
+        var store = await StoreAsync();
 
         Assert.Equal(LauncherState.CurrentVersion, store.Current.StateVersion);
         Assert.Equal(0, store.Current.Playtime.Total);
@@ -49,10 +54,10 @@ public class LauncherStateStoreTests : IDisposable
     }
 
     [Fact]
-    public void Update_Persists_Immediately_And_RoundTrips()
+    public async Task Update_Persists_Immediately_And_RoundTrips()
     {
-        var store = Store();
-        store.Update(state => state with
+        var store = await StoreAsync();
+        await store.UpdateAsync(state => state with
         {
             UserAskedAboutAutomaticJavaDownload = true,
             LastOfflinePlayerName = "Steve",
@@ -75,7 +80,7 @@ public class LauncherStateStoreTests : IDisposable
 
         // a fresh store over the same file sees the written state (the real context did the
         // serialization — camelCase property names, dictionary keys untouched)
-        var reloaded = Store();
+        var reloaded = await StoreAsync();
         Assert.Equal(42, reloaded.Current.Playtime.Total);
         Assert.True(reloaded.Current.Playtime.Migrated);
         Assert.True(reloaded.Current.UserAskedAboutAutomaticJavaDownload);
@@ -92,21 +97,21 @@ public class LauncherStateStoreTests : IDisposable
     }
 
     [Fact]
-    public void Java_Probe_Map_Keeps_Multiple_JVMs_Apart()
+    public async Task Java_Probe_Map_Keeps_Multiple_JVMs_Apart()
     {
-        var store = Store();
-        store.Update(state => PutDetection(state, "/jvm/17/bin/java", "sig-17", "17.0.2"));
-        store.Update(state => PutDetection(state, "/jvm/8/bin/java", "sig-8", "1.8.0_402"));
-        store.Update(state => PutDetection(state, "/jvm/old/bin/java", "sig-old", "11.0.9"));
+        var store = await StoreAsync();
+        await store.UpdateAsync(state => PutDetection(state, "/jvm/17/bin/java", "sig-17", "17.0.2"));
+        await store.UpdateAsync(state => PutDetection(state, "/jvm/8/bin/java", "sig-8", "1.8.0_402"));
+        await store.UpdateAsync(state => PutDetection(state, "/jvm/old/bin/java", "sig-old", "11.0.9"));
 
-        var reloaded = Store();
+        var reloaded = await StoreAsync();
         Assert.Equal("17.0.2", reloaded.Current.Java.Detections["/jvm/17/bin/java"].Executable.Version.Original);
         Assert.Equal("1.8.0_402", reloaded.Current.Java.Detections["/jvm/8/bin/java"].Executable.Version.Original);
         Assert.Equal("11.0.9", reloaded.Current.Java.Detections["/jvm/old/bin/java"].Executable.Version.Original);
     }
 
     [Fact]
-    public void Legacy_JavaDetectEntry_Shape_Is_Read()
+    public async Task Legacy_JavaDetectEntry_Shape_Is_Read()
     {
         Directory.CreateDirectory(_dir);
         File.WriteAllText(StateFile, """
@@ -126,7 +131,7 @@ public class LauncherStateStoreTests : IDisposable
                                      }
                                      """);
 
-        var store = Store();
+        var store = await StoreAsync();
 
         var entry = Assert.Single(store.Current.Java.Detections).Value;
         Assert.Equal("sig", entry.Signature);
@@ -138,12 +143,12 @@ public class LauncherStateStoreTests : IDisposable
     [Theory]
     [InlineData("{\"stateVersion\":1,\"java\":{\"detections\":{\"/x\":5}}}")]
     [InlineData("{\"stateVersion\":1,\"java\":{\"detections\":{\"/x\":{\"signature\":\"s\",\"executable\":5}}}}")]
-    public void Malformed_JavaDetectEntry_Falls_Back_To_Default(string payload)
+    public async Task Malformed_JavaDetectEntry_Falls_Back_To_Default(string payload)
     {
         Directory.CreateDirectory(_dir);
         File.WriteAllText(StateFile, payload);
 
-        var store = Store();
+        var store = await StoreAsync();
 
         Assert.Empty(store.Current.Java.Detections);
         Assert.True(File.Exists(StateFile + ".corrupt"));
@@ -168,25 +173,25 @@ public class LauncherStateStoreTests : IDisposable
         };
 
     [Fact]
-    public void Corrupt_Payload_Falls_Back_To_Default_And_Keeps_The_Evidence()
+    public async Task Corrupt_Payload_Falls_Back_To_Default_And_Keeps_The_Evidence()
     {
         Directory.CreateDirectory(_dir);
         File.WriteAllText(StateFile, "{ not json");
 
-        var store = Store();
+        var store = await StoreAsync();
 
         Assert.Equal(LauncherState.CurrentVersion, store.Current.StateVersion);
         Assert.Equal("{ not json", File.ReadAllText(StateFile + ".corrupt"));
     }
 
     [Fact]
-    public void Older_Payload_Folds_Over_The_Current_Default()
+    public async Task Older_Payload_Folds_Over_The_Current_Default()
     {
         Directory.CreateDirectory(_dir);
         // a v0-era payload without the java/ui halves
         File.WriteAllText(StateFile, """{"stateVersion":0,"lastOfflinePlayerName":"Alex"}""");
 
-        var store = Store();
+        var store = await StoreAsync();
 
         Assert.Equal(LauncherState.CurrentVersion, store.Current.StateVersion);
         Assert.Equal("Alex", store.Current.LastOfflinePlayerName);
@@ -195,30 +200,30 @@ public class LauncherStateStoreTests : IDisposable
         Assert.Equal([], store.Current.Ui.HiddenGroups);
 
         // and the next update rewrites the file at the current version
-        store.Update(state => state with { LastOfflinePlayerName = "Alex" });
+        await store.UpdateAsync(state => state with { LastOfflinePlayerName = "Alex" });
         using var doc = JsonDocument.Parse(File.ReadAllText(StateFile));
         Assert.Equal(LauncherState.CurrentVersion, doc.RootElement.GetProperty("stateVersion").GetInt32());
     }
 
     [Fact]
-    public void Newer_Payload_KeepsIts_OnDisk_VersionStamp()
+    public async Task Newer_Payload_KeepsIts_OnDisk_VersionStamp()
     {
         Directory.CreateDirectory(_dir);
         // a downgrade: this build reads a newer state file — the unknown members are already
         // lost at deserialize, so the store must NOT re-stamp the file as the current version
         File.WriteAllText(StateFile, """{"stateVersion":9,"lastOfflinePlayerName":"Future"}""");
 
-        var store = Store();
+        var store = await StoreAsync();
         Assert.Equal(9, store.Current.StateVersion);
         Assert.Equal("Future", store.Current.LastOfflinePlayerName);
 
         // updates preserve the on-disk (newer) stamp — the file stays visibly v9, not v1
-        store.Update(state => state with { LastOfflinePlayerName = "Future" });
+        await store.UpdateAsync(state => state with { LastOfflinePlayerName = "Future" });
         using var doc = JsonDocument.Parse(File.ReadAllText(StateFile));
         Assert.Equal(9, doc.RootElement.GetProperty("stateVersion").GetInt32());
 
         // and a reload stays stable (v9 folds to v9 again, not to the current version)
-        Assert.Equal(9, Store().Current.StateVersion);
+        Assert.Equal(9, (await StoreAsync()).Current.StateVersion);
     }
 }
 
