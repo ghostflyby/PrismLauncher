@@ -238,7 +238,7 @@ public sealed class FlintLegacyMigrationProfile : IMigrationSourceProfile
 /// one-time cleanup (a Prism bare <c>metacache</c> ledger in the target directory is
 /// dead weight — the whitelist never carried it, existing stock is deleted). A failed
 /// transfer writes no record: the next run resumes the idempotent merge. Two entries:
-/// <see cref="ExecuteIfNeeded"/> is the record-gated half; <see cref="Execute(FlintPaths, AbsolutePath)"/> is the
+/// <see cref="ExecuteIfNeededAsync"/> is the record-gated half; <see cref="Execute(FlintPaths, AbsolutePath)"/> is the
 /// record-less transfer the prism import-finished hook runs (the record gates the GATED
 /// entry, never the remount itself).</summary>
 public static class FlintLegacyMigration

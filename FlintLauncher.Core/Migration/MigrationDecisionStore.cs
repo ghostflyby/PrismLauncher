@@ -88,6 +88,7 @@ public sealed class MigrationDecisionStore(AbsolutePath migrationDir)
     /// run more than once when the file changes before the result lands.</summary>
     /// <param name="source">The source the record decides for.</param>
     /// <param name="transform">Maps the stored record to the record that replaces it.</param>
+    /// <param name="cancellationToken">Cancels the update before it runs.</param>
     /// <returns>The record that landed, once its write is on disk.</returns>
     /// <exception cref="IOException">The file changed and does not read as the record, or it
     /// could not be written; nothing was written.</exception>

@@ -103,8 +103,8 @@ public sealed class InstanceJsonSettingsObject(AbsolutePath instanceRoot, Instan
     /// instance.json last (docs/reform/LAYERING.md section 8) — each as the one update
     /// carrying its whole share: a rule that refuses one value of a file lands none of that
     /// file's. A refused file stops the batch there; the files before it stay written.
-    /// <see cref="SettingChanged"/> is raised once per setting whose value landed; a write
-    /// equal to the current value is none.</summary>
+    /// <see cref="SettingsObject.SettingChanged"/> is raised once per setting whose value
+    /// landed; a write equal to the current value is none.</summary>
     /// <exception cref="InvalidOperationException">A key has no registry entry.</exception>
     /// <exception cref="ValidationFailedException">A file's update introduces a rule
     /// violation; that file and the ones after it are not written.</exception>

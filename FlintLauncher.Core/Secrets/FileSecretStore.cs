@@ -33,6 +33,7 @@ public interface ISecretStore
     /// secrets stored now — an outside edit since the last read is read first — and may run
     /// more than once when the file changes before the result lands.</summary>
     /// <param name="transform">Maps the stored secrets to the set that replaces them.</param>
+    /// <param name="cancellationToken">Cancels the update before it runs.</param>
     Task UpdateAsync(Func<IReadOnlyDictionary<string, string>, IReadOnlyDictionary<string, string>> transform,
         CancellationToken cancellationToken = default);
 }

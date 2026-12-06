@@ -95,7 +95,6 @@ public sealed class InstanceGroupModel
         StateFormat<GroupFileJson>.Json(GroupJsonContext.Default.GroupFileJson);
 
     private readonly Lock _lock = new();
-    private readonly AbsolutePath _canonicalFile;
     private readonly IReadOnlyList<AbsolutePath> _legacyFiles;
     private readonly Func<LauncherStateStore?> _stateProvider;
     private readonly StateStore<GroupFileJson> _file;
@@ -118,7 +117,6 @@ public sealed class InstanceGroupModel
     public InstanceGroupModel(AbsolutePath canonicalFile, IReadOnlyList<AbsolutePath> legacyFiles,
         Func<LauncherStateStore?> stateProvider)
     {
-        _canonicalFile = canonicalFile;
         _legacyFiles = legacyFiles;
         _stateProvider = stateProvider;
         _file = new StateStore<GroupFileJson>(new StateStoreOptions<GroupFileJson>
@@ -187,6 +185,7 @@ public sealed class InstanceGroupModel
     /// <typeparam name="TResult">What the function reports.</typeparam>
     /// <param name="mutate">Maps the member → group assignments to the ones that replace
     /// them and its result.</param>
+    /// <param name="cancellationToken">Cancels the update before it runs.</param>
     /// <returns>The result of the run that landed, once the write is on disk.</returns>
     /// <exception cref="IOException">The file changed and does not read as its record, or it
     /// could not be written; nothing was written.</exception>
