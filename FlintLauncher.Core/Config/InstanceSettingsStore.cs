@@ -36,6 +36,7 @@ public sealed class InstanceSettingsStore
     private readonly IOptionsMonitor<FlintConfigFile>? _userConfig;
     private readonly FlintValidation _validation;
     private readonly ILogger _logger;
+    private readonly Lock _foldLock = new();
     private readonly Task _loaded;
     private InstanceSettingsFile _current;
 
@@ -56,9 +57,9 @@ public sealed class InstanceSettingsStore
         // not written until a value of its placement lands
         _roamableFile = Track(FilePath, InstancePlacement.Roamable);
         _localFile = Track(LocalFilePath, InstancePlacement.Local);
+        _current = Fold();
         ChangeToken.OnChange(() => _roamableFile.GetChangeToken(), TakeOver);
         ChangeToken.OnChange(() => _localFile.GetChangeToken(), TakeOver);
-        _current = Fold();
         _loaded = WarnWhenLoadedAsync();
     }
 
@@ -122,7 +123,14 @@ public sealed class InstanceSettingsStore
         placement == InstancePlacement.Local ? _localFile : _roamableFile;
 
     // runs when either file landed or was read: the fold replaces the snapshot
-    private void TakeOver() => Volatile.Write(ref _current, Fold());
+    // serialized, so two files landing at once cannot let the older fold win
+    private void TakeOver()
+    {
+        lock (_foldLock)
+        {
+            Volatile.Write(ref _current, Fold());
+        }
+    }
 
     private static InstanceSettingsFile Fold(InstancePlacement placement, InstanceSettingsFile? own,
         InstanceSettingsFile? other) =>
@@ -329,6 +337,9 @@ public sealed class InstanceSettingsStore
     private async Task WarnWhenLoadedAsync()
     {
         await Task.WhenAll(_roamableFile.Loaded, _localFile.Loaded);
+
+        // a file may have landed before the store's change callbacks were registered
+        TakeOver();
         WarnWhenViolating(Current);
     }
 

@@ -50,6 +50,7 @@ public sealed class FlintConfigStore : IOptionsFactory<FlintConfigFile>, IOption
     private readonly FlintValidation _validation;
     private readonly ILogger<FlintConfigStore> _logger;
     private readonly DetachedPasses _watched = new();
+    private readonly Lock _foldLock = new();
     private readonly Task _loaded;
     private CancellationTokenSource _changeSource = new();
     private FlintConfigFile _current;
@@ -71,9 +72,9 @@ public sealed class FlintConfigStore : IOptionsFactory<FlintConfigFile>, IOption
         // read as "this install carries its own config"
         _roamableFile = Track(roamablePath, ConfigPlacement.Roamable);
         _localFile = Track(localPath, ConfigPlacement.Local);
+        _current = Fold();
         ChangeToken.OnChange(() => _roamableFile.GetChangeToken(), TakeOver);
         ChangeToken.OnChange(() => _localFile.GetChangeToken(), TakeOver);
-        _current = Fold();
         Monitor = new OptionsMonitor<FlintConfigFile>(this, [this], new OptionsCache<FlintConfigFile>());
         _loaded = WarnWhenLoadedAsync();
     }
@@ -188,16 +189,21 @@ public sealed class FlintConfigStore : IOptionsFactory<FlintConfigFile>, IOption
     private StateStore<FlintConfigFile> File(ConfigPlacement placement) =>
         placement == ConfigPlacement.Local ? _localFile : _roamableFile;
 
-    // runs when either file landed or was read: the fold replaces the snapshot when it differs
+    // runs when either file landed or was read: the fold replaces the snapshot when it
+    // differs. Serialized, so two files landing at once cannot let the older fold win.
     private void TakeOver()
     {
-        var resolved = Fold();
-        if (SameContent(resolved, Volatile.Read(ref _current)))
+        lock (_foldLock)
         {
-            return;
+            var resolved = Fold();
+            if (SameContent(resolved, Volatile.Read(ref _current)))
+            {
+                return;
+            }
+
+            Volatile.Write(ref _current, resolved);
         }
 
-        Volatile.Write(ref _current, resolved);
         RaiseChanged();
     }
 
@@ -237,6 +243,9 @@ public sealed class FlintConfigStore : IOptionsFactory<FlintConfigFile>, IOption
     private async Task WarnWhenLoadedAsync()
     {
         await Task.WhenAll(_roamableFile.Loaded, _localFile.Loaded);
+
+        // a file may have landed before the store's change callbacks were registered
+        TakeOver();
         WarnWhenViolating(Current);
     }
 
