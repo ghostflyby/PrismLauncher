@@ -1,12 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // SPDX-FileCopyrightText: 2026 FlintLauncher Contributors
-//
-// The secret store model: launcher secrets (accounts tokens, proxy
-// password, API keys) leave the config world entirely — code reads and writes them by NAME
-// through <see cref="ISecretStore"/>, the config format carries no secret fields. The
-// transitional backend is <see cref="FileSecretStore"/>: <data-root>/secrets.json, 0600 on
-// unix, atomic writes via the TypedJsonFile mechanism. Future backends (Keychain/DPAPI/
-// libsecret) implement the same interface without touching the consumers.
 
 using TruePath;
 

@@ -1,22 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // SPDX-FileCopyrightText: 2026 FlintLauncher Contributors
-//
-// The instance settings store: two TypedJsonFiles — the roamable settings.json in the
-// instance root and the machine-bound .local/settings.json beside it, split by the per-key
-// placement of InstanceConfigKeys (docs/reform/LAYERING.md sections 1 and 3) over the RAW
-// layer: the files carry the values that were set explicitly and nothing else, and the
-// resolved view is the fold roamable ← local. Atomic writes, and an immediate save on every
-// mutation. Writes validate the resolved candidate against the configuration rules before
-// anything is touched (a write that introduces a violation is refused with
-// ValidationFailedException); loads keep a rule-breaking snapshot and log one warning
-// (docs/VALIDATION.md section 1). The memory pair rule runs over the pair the instance
-// layer decides — the instance member when set, else the user layer's.
-//
-// With-expressions only, no reflection (AOT). A file that does not exist yet is the blank
-// payload's twin (all unset) and is not created until a value of its placement lands.
-//
-// Not thread-safe across instances: the adapter serializes its stores like the descriptor
-// store's callers do; reads are an atomic reference swap away.
 
 using FlintLauncher.Core.Validation;
 using Microsoft.Extensions.Logging;

@@ -1,33 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // SPDX-FileCopyrightText: 2026 FlintLauncher Contributors
-//
-// The launcher config store: two TypedJsonFiles — the roamable flint.json in the config
-// root and the machine-bound .local/flint.json under the data root, split by the per-key
-// placement of FlintConfigKeys (docs/reform/LAYERING.md sections 1 and 3) — over the RAW
-// layer: the files carry the values that were set explicitly and nothing else (an unset
-// member is absent from the bytes; a value explicitly set to its record default is
-// recorded), and the resolved view is the fold defaults ← roamable ← local — local last,
-// so a value the non-roaming file carries beats the stale copy the pre-layering flint.json
-// still holds for the same key (docs/reform/LAYERING.md section 8). Atomic writes, and an
-// immediate save on every mutation (the C++ INI settings object saved per Set; the
-// /settings PUT path relies on that). Writes validate the candidate against the
-// configuration rules before anything is touched (a write that introduces a violation is
-// refused with ValidationFailedException); loads and reloads keep a rule-breaking snapshot
-// and log one warning (docs/VALIDATION.md section 1).
-//
-// With-expressions only, no reflection (AOT). A file that does not exist yet is the blank
-// payload's twin (all unset) and is not created until a value of its placement lands.
-//
-// The store is also the Options provider of the user layer: it is the IOptionsFactory
-// (every read face receives the resolved record itself — no configuration binder, no
-// Activator) and the IOptionsChangeTokenSource (a token spent on every replaced snapshot)
-// behind <see cref="Monitor"/>, the IOptionsMonitor consumers read through. Writes stay
-// here (Update/Set/Reset); <see cref="Reload"/> adopts an external edit of either file.
-//
-// Not thread-safe across instances: the host keeps exactly one; mutations and reloads
-// serialize on the store lock, reads are an atomic reference swap away (the same shape as
-// LauncherStateStore). Change listeners run on the committing thread under that lock, in
-// commit order — they must not wait on another thread's write to this store.
 
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
