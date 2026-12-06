@@ -8,8 +8,10 @@
 // instance.cfg (mixed into the settings plane); they are data, not configuration, and
 // never participate in the layer stack.
 
+using FlintLauncher.Core.Validation;
 using Microsoft.Extensions.Logging;
 using TruePath;
+using TruePath.SystemIo;
 
 namespace FlintLauncher.Core.Config;
 
@@ -34,6 +36,11 @@ public sealed class InstancePlaytimeStore
     private readonly StateStore<InstancePlaytimeFile> _store;
     private readonly AbsolutePath _legacyPath;
     private readonly ILogger _logger;
+
+    // whether a legacy instance-state.json still holds a trio the store must take: while it
+    // does, the default must not be materialized over it (the absorb never runs again once
+    // playtime.json exists)
+    private volatile bool _legacyPending;
 
     private InstancePlaytimeStore(AbsolutePath legacyPath, StateStore<InstancePlaytimeFile> store, ILogger logger)
     {
@@ -73,27 +80,43 @@ public sealed class InstancePlaytimeStore
     /// <summary>Take the trio of a pre-layering instance-state.json beside the (still
     /// missing) playtime.json, through the ordinary write path. The legacy value is taken
     /// only until this store's file exists, and the legacy file stays in place, so a skipped
-    /// absorb retries at the next start. Best effort: a failure logs one warning and leaves
-    /// the retry to the next start.</summary>
+    /// absorb retries at the next start. Best effort: a failure logs one warning, leaves the
+    /// retry to the next start, and marks the absorb pending so the default is not
+    /// materialized over the trio.</summary>
     private async Task AbsorbLegacyFileAsync()
     {
         if (Exists)
         {
+            _legacyPending = false;
+            return;
+        }
+
+        if (!_legacyPath.ExistsFile())
+        {
+            _legacyPending = false;
+            return;
+        }
+
+        // the legacy file carries the same record shape under the old name, through the same
+        // stateVersion gate; an unreadable one keeps waiting
+        var read = StateFormat<InstancePlaytimeFile>.Json(StoreJsonContext.Default.InstancePlaytimeFile).Read;
+        if (await read(_legacyPath) is not { } legacy)
+        {
+            _legacyPending = true;
+            _logger.LogWarning(
+                "the legacy instance-state.json beside '{Dir}' could not be read; playtime.json is not materialized over it and the next start retries",
+                _legacyPath.Parent?.Value ?? _legacyPath.Value);
             return;
         }
 
         try
         {
-            // the legacy file carries the same record shape under the old name, through the
-            // same stateVersion gate; an unreadable one yields null and keeps waiting
-            var read = StateFormat<InstancePlaytimeFile>.Json(StoreJsonContext.Default.InstancePlaytimeFile).Read;
-            if (await read(_legacyPath) is { } legacy)
-            {
-                await UpdateAsync(_ => Evolve(legacy.StateVersion, legacy));
-            }
+            await UpdateAsync(_ => Evolve(legacy.StateVersion, legacy));
+            _legacyPending = false;
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ValidationFailedException)
         {
+            _legacyPending = true;
             _logger.LogWarning(e,
                 "the legacy instance-state.json beside '{Dir}' was not absorbed into playtime.json; the next start retries",
                 _legacyPath.Parent?.Value ?? _legacyPath.Value);
@@ -111,9 +134,11 @@ public sealed class InstancePlaytimeStore
         _store.UpdateAsync(transform, cancellationToken);
 
     /// <summary>Writes the current (possibly zero) snapshot when the file is missing: a
-    /// fresh instance's first write of ANY kind lands playtime.json beside the config.</summary>
+    /// fresh instance's first write of ANY kind lands playtime.json beside the config. While a
+    /// legacy trio is still waiting to be absorbed nothing is written: the default must not
+    /// win the race against the retry.</summary>
     public Task EnsureMaterializedAsync() =>
-        Exists ? Task.CompletedTask : UpdateAsync(state => state);
+        Exists || _legacyPending ? Task.CompletedTask : UpdateAsync(state => state);
 
     /// <summary>The single stateVersion gate (see LauncherStateStore.Evolve for the
     /// downgrade policy: a newer stamp stays visible instead of being papered over).</summary>

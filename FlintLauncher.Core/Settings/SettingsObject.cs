@@ -91,6 +91,23 @@ public abstract class SettingsObject
     public Task ResetAsync(string id, CancellationToken cancellationToken = default) =>
         GetSetting(id)?.ResetAsync(cancellationToken) ?? Task.CompletedTask;
 
+    /// <summary>Maps the setting's stored value through <paramref name="transform"/> and stores
+    /// the result; completes when the write is on disk. A storage whose update can run the
+    /// mapping over its own state overrides this (the playtime file does), so an edit made
+    /// outside the process between the read and the write is not overwritten.</summary>
+    /// <returns>Whether the id is registered.</returns>
+    public virtual async Task<bool> UpdateValueAsync(string id, Func<object?, object?> transform,
+        CancellationToken cancellationToken = default)
+    {
+        if (GetSetting(id) is not { } setting)
+        {
+            return false;
+        }
+
+        await setting.SetAsync(transform(setting.Get()), cancellationToken);
+        return true;
+    }
+
     public bool Contains(string id) => _settings.ContainsKey(id);
 
     public virtual async Task<bool> ReloadAsync(CancellationToken cancellationToken = default)

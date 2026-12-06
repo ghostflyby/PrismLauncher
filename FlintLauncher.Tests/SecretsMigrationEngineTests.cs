@@ -89,6 +89,31 @@ public class FileSecretStoreTests : IDisposable
         var mode = File.GetUnixFileMode(Path.Combine(_dir, "secrets.json"));
         Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, mode);
     }
+
+    [Fact]
+    public async Task A_Corrupt_Secrets_File_Leaves_A_0600_Evidence_Copy_On_Unix()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        // the live file is 0600 (the store created it); a hand edit corrupts it in place
+        var first = Store();
+        await first.SetAsync("ProxyPass", "hunter2");
+        var live = Path.Combine(_dir, "secrets.json");
+        const string broken = """{"secrets":""";
+        await File.WriteAllTextAsync(live, broken);
+
+        var store = Store();
+        Assert.Null(store.Get("ProxyPass"));
+
+        // the evidence copy carries the source's mode: a 0644 copy would expose every token
+        var evidence = live + ".corrupt";
+        Assert.True(File.Exists(evidence));
+        Assert.Equal(broken, await File.ReadAllTextAsync(evidence));
+        Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(evidence));
+    }
 }
 
 public class MigrationEngineTests : IDisposable

@@ -84,6 +84,7 @@ using FlintLauncher.Core.Migration;
 using FlintLauncher.Core.Net;
 using FlintLauncher.Core.Settings;
 using FlintLauncher.Core.State;
+using FlintLauncher.Core.Validation;
 using Microsoft.Extensions.Logging;
 using TruePath;
 using TruePath.SystemIo;
@@ -802,17 +803,29 @@ public class InstanceList : INotifyCollectionChanged, INotifyPropertyChanged, IR
 
         if (groupName.Length != 0)
         {
-            // the group file stores UUID references, but the committed folder is not
-            // discovered yet — probe its metadata for the uuid; when unreadable the member
-            // goes in under the raw dirname and the next group load converts it.
-            await EnsureGroupsLoadedAsync();
-            var member = ProbeInstanceUuid(destination);
-            if (member.Length == 0)
+            // the instance folder is already in place: a group-file failure must not report
+            // the commit as failed (a client retry would create a duplicate) — it is logged
+            // and the instance stays ungrouped
+            try
             {
-                member = instId;
-            }
+                // the group file stores UUID references, but the committed folder is not
+                // discovered yet — probe its metadata for the uuid; when unreadable the member
+                // goes in under the raw dirname and the next group load converts it.
+                await EnsureGroupsLoadedAsync();
+                var member = ProbeInstanceUuid(destination);
+                if (member.Length == 0)
+                {
+                    member = instId;
+                }
 
-            await _groups.SetMemberGroupAsync(member, groupName);
+                await _groups.SetMemberGroupAsync(member, groupName);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ValidationFailedException)
+            {
+                Environment.LoggerFactory.CreateLogger<InstanceList>().LogWarning(e,
+                    "the staged instance '{Id}' landed but was not added to group '{Group}'",
+                    instId, groupName);
+            }
         }
 
         RaiseReset();

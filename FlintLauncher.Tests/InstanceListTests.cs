@@ -538,6 +538,42 @@ public class InstanceListTests : IDisposable
         Assert.True(state.Current.Ui.UngroupedHidden);
     }
 
+    // the collapse set is persisted before it is adopted in memory: a failed save leaves the
+    // previous set, so the retry is not short-circuited by "already changed"
+    [Fact]
+    public async Task A_Failed_Collapse_Save_Leaves_The_Previous_State_And_A_Retry_Runs()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return; // posix chmod-based negative case
+        }
+
+        await MakeInstanceDirAsync("one", name: "One");
+        var state = TestLauncherState.Create();
+        var list = CreateList(state);
+        await LoadListAndGroupsAsync(list); // the one-shot playtime migration writes first
+
+        // the state directory rejects writes from here on: only the collapse save fails
+        var stateDir = state.FilePath.Parent!.Value;
+        var mode = File.GetUnixFileMode(stateDir.Value);
+        File.SetUnixFileMode(stateDir.Value, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+        try
+        {
+            Assert.NotNull(await Record.ExceptionAsync(() => list.SetGroupCollapsedAsync("G", true)));
+        }
+        finally
+        {
+            File.SetUnixFileMode(stateDir.Value, mode);
+        }
+
+        Assert.False(list.IsGroupCollapsed("G")); // memory did not move ahead of the disk
+
+        // the retry runs (not short-circuited by "already collapsed") and lands
+        await list.SetGroupCollapsedAsync("G", true);
+        Assert.True(list.IsGroupCollapsed("G"));
+        Assert.Equal(["G"], state.Current.Ui.HiddenGroups);
+    }
+
     // the BLOCKING review repro: a legacy/Prism file flag must not resurrect a collapsed
     // state the user has since cleared — the seed promotes into launcher-state.json AND
     // strips the file, making it truly one-shot
@@ -904,6 +940,36 @@ public class InstanceListTests : IDisposable
         Assert.Equal(["Staged Instance"], doc.RootElement.GetProperty("groups")
             .GetProperty("StagedGroup").GetProperty("instances").EnumerateArray()
             .Select(v => v.GetString()).ToList());
+    }
+
+    // the folder move is the irreversible half: a group-file failure after it must not report
+    // the commit as failed (a client retry would create a duplicate instance)
+    [Fact]
+    public async Task A_Group_Write_Failure_Does_Not_Fail_The_Staged_Commit()
+    {
+        var blocker = Path.Combine(_root, "group-blocker");
+        await File.WriteAllTextAsync(blocker, "x");
+        var list = new InstanceList(
+            [MaterializedDirectory.Ensure(new AbsolutePath(_instancesDir))!],
+            _global,
+            new AbsolutePath(Path.Combine(blocker, "instgroups.json")),
+            []);
+        Assert.Equal(InstListError.NoError, await LoadListAndGroupsAsync(list));
+
+        var stagingPath = list.GetStagedInstancePath(default);
+        Assert.NotNull(stagingPath);
+        var staging = stagingPath.Value.Value;
+        await File.WriteAllTextAsync(Path.Combine(staging, "instance.cfg"), "InstanceType=OneSix\nname=Ungrouped\n");
+        await TestLegacyConversion.ConvertOneAsync(new AbsolutePath(staging));
+
+        var task = new StubInstanceTask { TargetDir = default, Group = "G" };
+        task.SetName("Ungrouped");
+        Assert.True(await list.CommitStagedInstanceAsync(staging, task, task.Group));
+
+        Assert.True(Directory.Exists(Path.Combine(_instancesDir, "Ungrouped")));
+        Assert.Equal(InstListError.NoError, await list.LoadListAsync());
+        Assert.NotNull(list.GetInstanceById("Ungrouped"));
+        Assert.Equal("", list.GetInstanceGroup("Ungrouped")); // the group write did not land
     }
 
     [Fact]

@@ -115,6 +115,39 @@ public class InstanceDescriptorStoreTests : IDisposable
         Assert.Equal("Renamed", FileOf(store.FilePath).Identity.Name);
     }
 
+    // an existing descriptor whose bytes cannot be read is not "missing": replacing it would
+    // destroy the pre-layering config without the evidence copy, and the format stamp would
+    // close the directory as already migrated
+    [Fact]
+    public async Task An_Unreadable_Descriptor_Is_Not_Replaced_Without_Its_Evidence()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return; // posix chmod-based negative case
+        }
+
+        const string source = """{"identity":{"name":"Old"},"misc":{"instanceType":"OneSix"}}""";
+        var filePath = _root / "instance.json";
+        await filePath.WriteAllTextAsync(source);
+        var store = NewStore();
+
+        var mode = File.GetUnixFileMode(filePath.Value);
+        File.SetUnixFileMode(filePath.Value, UnixFileMode.None);
+        try
+        {
+            await Assert.ThrowsAsync<IOException>(() =>
+                store.UpdateAsync(current => current with { Identity = current.Identity with { Name = "Renamed" } }));
+        }
+        finally
+        {
+            File.SetUnixFileMode(filePath.Value, mode);
+        }
+
+        // the source survived and no evidence copy was needed (nothing was written)
+        Assert.Equal(source, await filePath.ReadAllTextAsync());
+        Assert.False((_root / "instance.json.pre-layering").ExistsFile());
+    }
+
     [Fact]
     public async Task The_PreLayering_Source_Copy_Is_Taken_Once_And_Never_Degraded()
     {

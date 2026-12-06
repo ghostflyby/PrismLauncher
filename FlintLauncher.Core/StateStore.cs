@@ -46,7 +46,30 @@ public sealed class StateFormat<T> where T : class
             {
                 try
                 {
-                    await File.WriteAllBytesAsync(path.Value + ".corrupt", bytes);
+                    // the evidence copy carries the source's mode: an unreadable payload of a
+                    // 0600 file (secrets.json) must not become a 0644 copy
+                    var evidence = new FileStreamOptions
+                    {
+                        Mode = FileMode.Create,
+                        Access = FileAccess.Write,
+                        Options = FileOptions.Asynchronous,
+                    };
+                    if (!OperatingSystem.IsWindows())
+                    {
+                        try
+                        {
+                            evidence.UnixCreateMode = File.GetUnixFileMode(path.Value);
+                        }
+                        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                        {
+                            // the source vanished or its mode cannot be read: the umask decides
+                        }
+                    }
+
+                    await using (var stream = new FileStream(path.Value + ".corrupt", evidence))
+                    {
+                        await stream.WriteAsync(bytes);
+                    }
                 }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException or NotSupportedException)
                 {
@@ -157,7 +180,9 @@ public sealed class StateStore<T> : IOptionsFactory<T>, IOptionsChangeTokenSourc
     /// <exception cref="ValidationFailedException">The write introduces a rule violation;
     /// nothing was written.</exception>
     /// <exception cref="IOException">The file changed and does not read as the record, or it
-    /// kept changing under the update; nothing was written.</exception>
+    /// kept changing under the update; nothing was written. When the directory flush fails
+    /// after the file was moved into place, the write has landed and the state reflects it —
+    /// only its durability is unconfirmed.</exception>
     public Task<T> UpdateAsync(Func<T, T> transform, CancellationToken cancellationToken = default) =>
         Enqueue(async ct =>
         {
@@ -168,31 +193,44 @@ public sealed class StateStore<T> : IOptionsFactory<T>, IOptionsChangeTokenSourc
                 var next = transform(Current);
                 Refuse(next);
                 var staging = await StageAsync(next);
-                if (await CarriesAsync(staging))
+                var moved = false;
+                try
                 {
-                    await DurableFile.TryDeleteAsync(staging);
-                    Land(next);
-                    return next;
-                }
-
-                await DurableFile.FsyncAsync(staging);
-                if (!Same(await DurableFile.ReadAsync(FilePath), _bytes))
-                {
-                    await DurableFile.TryDeleteAsync(staging);
-                    if (attempt >= Attempts)
+                    if (await CarriesAsync(staging))
                     {
-                        throw new IOException(
-                            $"{FilePath.Value} kept changing under the update; nothing was written");
+                        Land(next);
+                        return next;
                     }
 
-                    continue;
-                }
+                    await DurableFile.FsyncAsync(staging);
+                    if (!Same(await DurableFile.ReadAsync(FilePath), _bytes))
+                    {
+                        if (attempt >= Attempts)
+                        {
+                            throw new IOException(
+                                $"{FilePath.Value} kept changing under the update; nothing was written");
+                        }
 
-                await DurableFile.MoveAsync(staging, FilePath);
-                await DurableFile.FsyncDirectoryAsync(FilePath.Parent ?? FilePath);
-                _bytes = await DurableFile.ReadAsync(FilePath);
-                Land(next);
-                return next;
+                        continue;
+                    }
+
+                    // the move is the point of no return: the state lands before the
+                    // directory flush, so a flush failure cannot leave a landed write
+                    // reported as "nothing was written"
+                    await DurableFile.MoveAsync(staging, FilePath);
+                    moved = true;
+                    _bytes = await DurableFile.ReadAsync(FilePath);
+                    Land(next);
+                    await DurableFile.FsyncDirectoryAsync(FilePath.Parent ?? FilePath);
+                    return next;
+                }
+                finally
+                {
+                    if (!moved)
+                    {
+                        await DurableFile.TryDeleteAsync(staging);
+                    }
+                }
             }
         }, cancellationToken);
 

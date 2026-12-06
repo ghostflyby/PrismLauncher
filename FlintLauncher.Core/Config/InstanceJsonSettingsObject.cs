@@ -112,6 +112,32 @@ public sealed class InstanceJsonSettingsObject : SettingsObject
             ? ChangeSettingAsync(setting, 0L, cancellationToken)
             : ChangeSettingAsync(setting, null, cancellationToken);
 
+    /// <summary>The trio's mapping runs inside the playtime store's update: an edit made
+    /// outside the process since the last read is adopted first, so the accumulated value is
+    /// not computed over a stale snapshot.</summary>
+    public override async Task<bool> UpdateValueAsync(string id, Func<object?, object?> transform,
+        CancellationToken cancellationToken = default)
+    {
+        if (!IsStateKey(id))
+        {
+            return await base.UpdateValueAsync(id, transform, cancellationToken);
+        }
+
+        if (GetSetting(id) is not { } setting)
+        {
+            return false;
+        }
+
+        object? next = null;
+        await PlaytimeStore.UpdateAsync(state =>
+        {
+            next = transform(StateValue(state, id));
+            return ApplyState(state, id, next);
+        }, cancellationToken);
+        EmitSettingChanged(setting, next);
+        return true;
+    }
+
     // the settings files commit in the pass order: .local first, the roaming file last
     private static readonly InstancePlacement[] SettingsOrder = [InstancePlacement.Local, InstancePlacement.Roamable];
 
@@ -205,6 +231,15 @@ public sealed class InstanceJsonSettingsObject : SettingsObject
             "lastLaunchTime" => state with { LastLaunchTime = Variant.AsLong(value) },
             "lastTimePlayed" => state with { LastTimePlayed = Variant.AsLong(value) },
             _ => state with { TotalTimePlayed = Variant.AsLong(value) },
+        };
+
+    /// <summary>The trio's value on the playtime record, for the update's transform.</summary>
+    private static object StateValue(InstancePlaytimeFile state, string id) =>
+        id switch
+        {
+            "lastLaunchTime" => state.LastLaunchTime,
+            "lastTimePlayed" => state.LastTimePlayed,
+            _ => state.TotalTimePlayed,
         };
 
     private static bool IsStateKey(string id) =>

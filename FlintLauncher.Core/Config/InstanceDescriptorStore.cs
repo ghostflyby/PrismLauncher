@@ -5,6 +5,7 @@ using FlintLauncher.Core.IO;
 using FlintLauncher.Core.Validation;
 using Microsoft.Extensions.Logging;
 using TruePath;
+using TruePath.SystemIo;
 
 namespace FlintLauncher.Core.Config;
 
@@ -121,10 +122,22 @@ public sealed class InstanceDescriptorStore
     private static async Task PreservePreLayeringSourceAsync(AbsolutePath filePath, AbsolutePath evidencePath,
         Func<AbsolutePath, Task<InstanceDescriptorFile?>> read)
     {
-        if (await DurableFile.ReadAsync(filePath) is not { } source ||
-            await DurableFile.ReadAsync(evidencePath) is not null)
+        if (await DurableFile.ReadAsync(evidencePath) is not null)
         {
             return;
+        }
+
+        // a missing descriptor has no source to lose; one that exists but cannot be read must
+        // not be replaced: the write is refused rather than destroying it without evidence
+        if (!filePath.ExistsFile())
+        {
+            return;
+        }
+
+        if (await DurableFile.ReadAsync(filePath) is not { } source)
+        {
+            throw new IOException(
+                $"{filePath.Value} exists but could not be read; the write is refused so its source is not destroyed");
         }
 
         // a version stamp means the current shape: no pre-layering members to lose

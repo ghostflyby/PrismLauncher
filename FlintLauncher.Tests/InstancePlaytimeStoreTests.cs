@@ -144,8 +144,7 @@ public class InstancePlaytimeStoreTests : IDisposable
             // the store constructor must not throw (the host's fail-fast startup load and
             // the watcher reconcile construct stores without per-instance isolation): the
             // absorb's save fails, so playtime.json does not exist and the legacy file is
-            // intact (the in-memory snapshot may carry the trio — Update swaps before
-            // saving — but nothing persisted)
+            // intact (nothing is materialized over the pending trio)
             var store = await NewStoreAsync();
             Assert.False(store.Exists);
             Assert.True(LegacyPath.ExistsFile());
@@ -171,5 +170,43 @@ public class InstancePlaytimeStoreTests : IDisposable
         {
             File.SetUnixFileMode(_instanceDir, unixMode);
         }
+    }
+
+    [Fact]
+    public async Task A_Failed_Absorb_Is_Not_Papered_Over_By_The_Materialized_Default()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return; // posix chmod-based negative case
+        }
+
+        await LegacyPath.WriteAllTextAsync(
+            """{"stateVersion":1,"lastTimePlayed":120,"totalTimePlayed":3600}""");
+
+        var unixMode = File.GetUnixFileMode(_instanceDir);
+        File.SetUnixFileMode(_instanceDir,
+            UnixFileMode.UserRead | UnixFileMode.UserExecute); // no write anywhere
+        InstancePlaytimeStore store;
+        try
+        {
+            store = await NewStoreAsync(); // the absorb fails and stays pending
+        }
+        finally
+        {
+            File.SetUnixFileMode(_instanceDir, unixMode);
+        }
+
+        // any settings write of the same store materializes playtime.json at this point; the
+        // pending trio must win, or the file would exist before the retry and the absorb
+        // would never run again
+        await store.EnsureMaterializedAsync();
+        Assert.False(store.Exists);
+        Assert.False(PlaytimePath.ExistsFile());
+        Assert.True(LegacyPath.ExistsFile());
+
+        // the next construction takes the still-present trio
+        var retry = await NewStoreAsync();
+        Assert.Equal(3600, retry.Current.TotalTimePlayed);
+        Assert.True(retry.Exists);
     }
 }

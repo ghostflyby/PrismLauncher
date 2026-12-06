@@ -203,6 +203,23 @@ public class SettingsObjectTests : IDisposable
     }
 
     [Fact]
+    public async Task UpdateValue_Runs_Over_The_File_Not_A_Stale_Snapshot()
+    {
+        var settings = Settings();
+        settings.RegisterSetting("totalTimePlayed", 0L);
+        await settings.SetAsync("totalTimePlayed", 120L);
+
+        // an outside writer lands a newer value since the store's last read: the mapping
+        // must see it, not the snapshot from before the edit
+        await (_root / "playtime.json").WriteAllTextAsync("""{"stateVersion":1,"totalTimePlayed":500}""");
+
+        Assert.True(await settings.UpdateValueAsync("totalTimePlayed", current => Variant.AsLong(current) + 30L));
+        Assert.Equal(530L, Variant.AsLong(settings.Get("totalTimePlayed")));
+        Assert.Equal(530L, JsonSerializer.Deserialize((_root / "playtime.json").ReadAllText(),
+            StoreJsonContext.Default.InstancePlaytimeFile)!.TotalTimePlayed);
+    }
+
+    [Fact]
     public async Task Legacy_Cfg_Converts_Eagerly_The_Cfg_Stays_Unwritten()
     {
         (_root / "instance.cfg").WriteAllLines(

@@ -304,7 +304,10 @@ public abstract class BaseInstance : INotifyPropertyChanged
         // QDateTime::secsTo on an invalid (never started) datetime is 0
         var secondsPlayed = TimeStarted is { } timeStarted ? (long)(timeEnded - timeStarted).TotalSeconds : 0;
 
-        await Settings.SetAsync("totalTimePlayed", Variant.AsLong(Settings.Get("totalTimePlayed")) + secondsPlayed);
+        // the add runs inside the playtime update: concurrent writers (and an outside edit
+        // adopted by the store) cannot lose time
+        await Settings.UpdateValueAsync("totalTimePlayed",
+            current => Variant.AsLong(current) + secondsPlayed);
         await Settings.SetAsync("lastTimePlayed", secondsPlayed);
 
         if (CountTimePlayed() && LauncherState is { } launcherState)

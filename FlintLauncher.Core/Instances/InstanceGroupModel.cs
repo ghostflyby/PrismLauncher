@@ -113,7 +113,7 @@ public sealed class InstanceGroupModel
     private GroupFileJson? _membersSource;
     private IReadOnlyDictionary<string, string> _members = new Dictionary<string, string>(StringComparer.Ordinal);
 
-    private IReadOnlySet<string> _collapsed = new HashSet<string>(StringComparer.Ordinal);
+    private volatile IReadOnlySet<string> _collapsed = new HashSet<string>(StringComparer.Ordinal);
 
     /// <summary>The state side's store, resolved per use — the owner stamps it after
     /// construction (InstanceList.LauncherState is a settable property).</summary>
@@ -300,42 +300,39 @@ public sealed class InstanceGroupModel
     // -------------------------------------------------------------- collapse (state side)
 
     /// <summary>Port of the on_GroupStateChanged slot: the collapse state is
-    /// launcher-state.json's, the group file carries definitions only.</summary>
+    /// launcher-state.json's, the group file carries definitions only. The set is persisted
+    /// before it is adopted: a failed write leaves the previous set, so a retry runs again
+    /// instead of finding the state "already changed".</summary>
     public async Task SetCollapsedAsync(string group, bool collapsed, CancellationToken cancellationToken = default)
     {
-        Task persisting;
-        lock (_lock)
+        var current = _collapsed;
+        if (current.Contains(group) == collapsed)
         {
-            if (_collapsed.Contains(group) == collapsed)
-            {
-                return;
-            }
-
-            var next = new HashSet<string>(_collapsed, StringComparer.Ordinal);
-            if (collapsed)
-            {
-                next.Add(group);
-            }
-            else
-            {
-                next.Remove(group);
-            }
-
-            _collapsed = next;
-            persisting = PersistCollapsedAsync(cancellationToken);
+            return;
         }
 
-        await persisting;
+        var next = new HashSet<string>(current, StringComparer.Ordinal);
+        if (collapsed)
+        {
+            next.Add(group);
+        }
+        else
+        {
+            next.Remove(group);
+        }
+
+        await PersistCollapsedAsync(next, cancellationToken);
+        lock (_lock)
+        {
+            _collapsed = next;
+        }
     }
 
     /// <summary>Persist the collapse set into launcher-state.json (empty string = the
     /// ungrouped pseudo-group, represented by UiState.UngroupedHidden).</summary>
-    private Task PersistCollapsedAsync(CancellationToken cancellationToken)
-    {
-        var collapsed = _collapsed;
-        return State?.UpdateAsync(state => state with { Ui = UiOf(collapsed) }, cancellationToken)
-               ?? Task.CompletedTask;
-    }
+    private Task PersistCollapsedAsync(IReadOnlySet<string> collapsed, CancellationToken cancellationToken) =>
+        State?.UpdateAsync(state => state with { Ui = UiOf(collapsed) }, cancellationToken)
+        ?? Task.CompletedTask;
 
     // ------------------------------------------------------------------------ load/save
 
@@ -441,7 +438,7 @@ public sealed class InstanceGroupModel
         if (stateSeededHidden)
         {
             // newly-learned file flags promote into launcher-state.json
-            await PersistCollapsedAsync(cancellationToken);
+            await PersistCollapsedAsync(_collapsed, cancellationToken);
         }
 
         if (migratingLegacyGroups)
