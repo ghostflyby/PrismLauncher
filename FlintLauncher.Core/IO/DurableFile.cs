@@ -2,7 +2,6 @@
 // SPDX-FileCopyrightText: 2026 FlintLauncher Contributors
 
 using System.Runtime.InteropServices;
-using Microsoft.Win32.SafeHandles;
 using TruePath;
 
 namespace FlintLauncher.Core.IO;
@@ -29,7 +28,8 @@ internal static partial class DurableFile
     {
         if (OperatingSystem.IsWindows())
         {
-            using var stream = new FileStream(path.Value, FileMode.Open, FileAccess.Read,
+            // FlushFileBuffers flushes a handle opened for write only
+            using var stream = new FileStream(path.Value, FileMode.Open, FileAccess.Write,
                 FileShare.ReadWrite | FileShare.Delete);
             stream.Flush(flushToDisk: true);
             return Task.CompletedTask;
@@ -44,7 +44,7 @@ internal static partial class DurableFile
         try
         {
             // F_FULLSYNC is macOS-only; elsewhere the call fails and fsync is the baseline
-            Fcntl(fd, MacFullSync);
+            _ = Fcntl(fd, MacFullSync);
             Check(Fsync(fd), path);
         }
         finally
@@ -55,17 +55,13 @@ internal static partial class DurableFile
         return Task.CompletedTask;
     }
 
-    /// <summary>Flushes a directory's entries, so a rename into it survives a crash.</summary>
+    /// <summary>Flushes a directory's entries, so a rename into it survives a crash. Windows
+    /// has no directory flush: there this does nothing, and <see cref="MoveAsync"/> carries
+    /// the rename through to the device instead.</summary>
     public static Task FsyncDirectoryAsync(AbsolutePath directory)
     {
         if (OperatingSystem.IsWindows())
         {
-            using var handle = CreateFile(directory.Value, GenericRead, ShareAll, 0, OpenExisting, BackupSemantics, 0);
-            if (handle.IsInvalid || !FlushFileBuffers(handle))
-            {
-                throw new IOException($"cannot flush the directory '{directory.Value}'");
-            }
-
             return Task.CompletedTask;
         }
 
@@ -133,10 +129,6 @@ internal static partial class DurableFile
     private const int ReadOnly = 0;
     private const int MacFullSync = 51;
 
-    private const uint GenericRead = 0x80000000;
-    private const uint ShareAll = 0x1 | 0x2 | 0x4;
-    private const uint OpenExisting = 3;
-    private const uint BackupSemantics = 0x02000000;
     private const uint MoveFileReplaceExisting = 0x1;
     private const uint MoveFileWriteThrough = 0x8;
 
@@ -152,15 +144,8 @@ internal static partial class DurableFile
     [LibraryImport("libc", EntryPoint = "close", SetLastError = true)]
     private static partial void Close(int fd);
 
-    [LibraryImport("kernel32", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
-    private static partial SafeFileHandle CreateFile(string name, uint access, uint share, nint securityAttributes,
-        uint creationDisposition, uint flags, nint templateFile);
-
-    [LibraryImport("kernel32", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static partial bool FlushFileBuffers(SafeFileHandle handle);
-
-    [LibraryImport("kernel32", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
+    // MoveFileEx is a header macro; the wide export is the function
+    [LibraryImport("kernel32", EntryPoint = "MoveFileExW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool MoveFileEx(string existingFile, string newFile, uint flags);
 }
