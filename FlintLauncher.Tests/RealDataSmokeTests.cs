@@ -31,7 +31,7 @@ public class RealDataSmokeTests
         // the user layer: a typed store over a THROWAWAY flint.json (never writes into the
         // real data dir); the real global INI is not imported here — the defaults suffice
         // for the shape assertions below
-        var user = TestGlobalSettings.CreateStore();
+        var user = await TestGlobalSettings.CreateStoreAsync();
         var environment = new InstanceEnvironment(user.Monitor,
             TestValidation.Validation, NullLoggerFactory.Instance);
 

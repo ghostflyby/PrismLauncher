@@ -85,7 +85,7 @@ public class RootMovedTests : IDisposable
         }
 
         var icons = MaterializedDirectory.Ensure(_root / "icons")!;
-        (icons.Path / "keep.png").WriteAllBytes([1, 2, 3]);
+        await (icons.Path / "keep.png").WriteAllBytesAsync([1, 2, 3]);
         var pool = new IconPool(icons);
 
         var moved = new TaskCompletionSource<(AbsolutePath Old, AbsolutePath New)>(

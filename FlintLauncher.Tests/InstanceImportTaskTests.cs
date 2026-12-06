@@ -121,7 +121,7 @@ public class InstanceImportTaskTests : IDisposable
             MaxMemAlloc=2048
             """);
         await File.WriteAllTextAsync(Path.Combine(packDir, ".minecraft", "options.txt"), "keepMe=1\n");
-        ZipFile.CreateFromDirectory(packDir, zipPath, CompressionLevel.Optimal, includeBaseDirectory: false);
+        await ZipFile.CreateFromDirectoryAsync(packDir, zipPath, CompressionLevel.Optimal, includeBaseDirectory: false);
 
         await RunImport(new Uri(zipPath));
 
@@ -159,7 +159,7 @@ public class InstanceImportTaskTests : IDisposable
         Directory.CreateDirectory(dir);
         await File.WriteAllTextAsync(Path.Combine(dir, "manifest.json"),
             """{"manifestType":"minecraftModpack","manifestVersion":1,"minecraft":{"version":"1.20.1"},"files":[],"overrides":"overrides"}""");
-        ZipFile.CreateFromDirectory(dir, zipPath, CompressionLevel.Optimal, includeBaseDirectory: false);
+        await ZipFile.CreateFromDirectoryAsync(dir, zipPath, CompressionLevel.Optimal, includeBaseDirectory: false);
 
         await RunImport(new Uri(zipPath));
 
@@ -185,7 +185,7 @@ public class InstanceImportTaskTests : IDisposable
         await File.WriteAllTextAsync(Path.Combine(dir, "bin", "version.json"),
             """{"inheritsFrom":"1.20.1","id":"technic-test","libraries":[]}""");
         await File.WriteAllTextAsync(Path.Combine(dir, "modpack", "options.txt"), "keepMe=1\n");
-        ZipFile.CreateFromDirectory(dir, zipPath, CompressionLevel.Optimal, includeBaseDirectory: false);
+        await ZipFile.CreateFromDirectoryAsync(dir, zipPath, CompressionLevel.Optimal, includeBaseDirectory: false);
 
         await RunImport(new Uri(zipPath));
 
@@ -226,7 +226,7 @@ public class InstanceImportTaskTests : IDisposable
         var dir = Path.Combine(_root, "unknown-src");
         Directory.CreateDirectory(dir);
         await File.WriteAllTextAsync(Path.Combine(dir, "readme.txt"), "nothing in here");
-        ZipFile.CreateFromDirectory(dir, zipPath, CompressionLevel.Optimal, includeBaseDirectory: false);
+        await ZipFile.CreateFromDirectoryAsync(dir, zipPath, CompressionLevel.Optimal, includeBaseDirectory: false);
 
         var (_, failure) = await RunImport(new Uri(zipPath));
 

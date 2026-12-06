@@ -49,7 +49,7 @@ public class InstancePlaytimeStoreTests : IDisposable
     [Fact]
     public async Task FirstLoad_Absorbs_The_Legacy_Trio_And_Lands_It_Through_The_Write_Path()
     {
-        LegacyPath.WriteAllText(
+        await LegacyPath.WriteAllTextAsync(
             """{"stateVersion":1,"lastLaunchTime":1700000000000,"lastTimePlayed":120,"totalTimePlayed":3600}""");
 
         var store = await NewStoreAsync();
@@ -59,32 +59,32 @@ public class InstancePlaytimeStoreTests : IDisposable
         Assert.Equal(120, store.Current.LastTimePlayed);
         Assert.Equal(3600, store.Current.TotalTimePlayed);
         Assert.True(store.Exists);
-        var stored = JsonSerializer.Deserialize(PlaytimePath.ReadAllText(),
+        var stored = JsonSerializer.Deserialize(await PlaytimePath.ReadAllTextAsync(),
             StoreJsonContext.Default.InstancePlaytimeFile);
         Assert.NotNull(stored);
         Assert.Equal(3600, stored.TotalTimePlayed);
 
         // read-and-migrate: the legacy file stays in place, byte for byte, and a later
         // construction reads playtime.json only (the legacy value never wins again)
-        var legacyBefore = LegacyPath.ReadAllText();
+        var legacyBefore = await LegacyPath.ReadAllTextAsync();
         var reloaded = await NewStoreAsync();
         Assert.Equal(3600, reloaded.Current.TotalTimePlayed);
-        Assert.Equal(legacyBefore, LegacyPath.ReadAllText());
+        Assert.Equal(legacyBefore, await LegacyPath.ReadAllTextAsync());
     }
 
     [Fact]
     public async Task An_Existing_Playtime_File_Is_Never_Overwritten_By_The_Legacy_Value()
     {
-        PlaytimePath.WriteAllText(
+        await PlaytimePath.WriteAllTextAsync(
             """{"stateVersion":1,"lastLaunchTime":111,"lastTimePlayed":22,"totalTimePlayed":33}""");
-        LegacyPath.WriteAllText(
+        await LegacyPath.WriteAllTextAsync(
             """{"stateVersion":1,"lastLaunchTime":1700000000000,"lastTimePlayed":120,"totalTimePlayed":3600}""");
 
         var store = await NewStoreAsync();
 
         Assert.Equal(111, store.Current.LastLaunchTime);
         Assert.Equal(33, store.Current.TotalTimePlayed);
-        var stored = JsonSerializer.Deserialize(PlaytimePath.ReadAllText(),
+        var stored = JsonSerializer.Deserialize(await PlaytimePath.ReadAllTextAsync(),
             StoreJsonContext.Default.InstancePlaytimeFile);
         Assert.NotNull(stored);
         Assert.Equal(33, stored.TotalTimePlayed); // untouched bytes
@@ -96,14 +96,14 @@ public class InstancePlaytimeStoreTests : IDisposable
     {
         // an older-schema legacy payload is stamped up exactly like the store's own load:
         // the playtime.json the absorb lands carries the current version, not the legacy one
-        LegacyPath.WriteAllText(
+        await LegacyPath.WriteAllTextAsync(
             """{"stateVersion":0,"lastLaunchTime":1700000000000,"lastTimePlayed":120,"totalTimePlayed":3600}""");
 
         var store = await NewStoreAsync();
 
         Assert.Equal(InstancePlaytimeFile.CurrentVersion, store.Current.StateVersion);
         Assert.Equal(3600, store.Current.TotalTimePlayed);
-        var stored = JsonSerializer.Deserialize(PlaytimePath.ReadAllText(),
+        var stored = JsonSerializer.Deserialize(await PlaytimePath.ReadAllTextAsync(),
             StoreJsonContext.Default.InstancePlaytimeFile);
         Assert.NotNull(stored);
         Assert.Equal(InstancePlaytimeFile.CurrentVersion, stored.StateVersion);
@@ -114,7 +114,7 @@ public class InstancePlaytimeStoreTests : IDisposable
     {
         // the same downgrade policy as the store's own load: a newer stamp stays visible
         // (the evolve owner decides), it is not papered over with the current version
-        LegacyPath.WriteAllText(
+        await LegacyPath.WriteAllTextAsync(
             """{"stateVersion":2,"totalTimePlayed":3600}""");
 
         var store = await NewStoreAsync();
@@ -131,9 +131,9 @@ public class InstancePlaytimeStoreTests : IDisposable
             return; // posix chmod-based negative case
         }
 
-        (InstanceRoot / "instance.json").WriteAllText(
+        await (InstanceRoot / "instance.json").WriteAllTextAsync(
             """{"identity":{"name":"Inst","uuid":"0123456789abcdef0123456789abcdef"}}""");
-        LegacyPath.WriteAllText(
+        await LegacyPath.WriteAllTextAsync(
             """{"stateVersion":1,"lastTimePlayed":120,"totalTimePlayed":3600}""");
 
         var unixMode = File.GetUnixFileMode(_instanceDir);

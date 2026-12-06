@@ -165,7 +165,7 @@ public class FlintConfigOptionsTests : IDisposable
         // an editor rewrites a partial payload: the fold fills the rest from the defaults
         // (a non-roaming member edited into the roamable file would be a stale copy — the
         // non-roaming file wins that overlap)
-        ConfigPath.WriteAllText("""{"launcher":{"requestTimeout":120},"console":{"showConsole":true}}""");
+        await ConfigPath.WriteAllTextAsync("""{"launcher":{"requestTimeout":120},"console":{"showConsole":true}}""");
         Assert.True(await store.ReloadAsync());
         Assert.Equal(120, store.Monitor.CurrentValue.Launcher.RequestTimeout);
         Assert.True(store.Monitor.CurrentValue.Console.ShowConsole);
@@ -183,7 +183,7 @@ public class FlintConfigOptionsTests : IDisposable
         var store = NewStore();
         await store.SetAsync("RequestTimeout", 60);
         const string external = """{"launcher":{"requestTimeout":120}}""";
-        ConfigPath.WriteAllText(external);
+        await ConfigPath.WriteAllTextAsync(external);
         Assert.True(await store.ReloadAsync());
         Assert.Equal(120, store.Current.Launcher.RequestTimeout);
 
@@ -193,7 +193,7 @@ public class FlintConfigOptionsTests : IDisposable
         await store.SetAsync("RequestTimeout", 30);
 
         // an external actor restores the adopted bytes: still a change against the commit
-        ConfigPath.WriteAllText(external);
+        await ConfigPath.WriteAllTextAsync(external);
         Assert.True(await store.ReloadAsync());
         Assert.Equal(120, store.Monitor.CurrentValue.Launcher.RequestTimeout);
     }
@@ -212,9 +212,9 @@ public class FlintConfigOptionsTests : IDisposable
         Assert.Equal(1, commits);
 
         // a whitespace-only rewrite of the same content is not a change either
-        var pretty = JsonNode.Parse(ConfigPath.ReadAllText())!
+        var pretty = JsonNode.Parse(await ConfigPath.ReadAllTextAsync())!
             .ToJsonString(new JsonSerializerOptions { WriteIndented = true });
-        ConfigPath.WriteAllText(pretty);
+        await ConfigPath.WriteAllTextAsync(pretty);
         Assert.False(await store.ReloadAsync());
         Assert.Equal(1, commits);
         Assert.Equal(45, store.Current.Launcher.RequestTimeout);
@@ -228,7 +228,7 @@ public class FlintConfigOptionsTests : IDisposable
         var commits = 0;
         using var subscription = store.Monitor.OnChange(_ => commits++);
 
-        ConfigPath.WriteAllText("{ not json");
+        await ConfigPath.WriteAllTextAsync("{ not json");
         Assert.False(await store.ReloadAsync());
         Assert.Equal(45, store.Current.Launcher.RequestTimeout);
         Assert.Equal(0, commits);
@@ -285,7 +285,7 @@ public class FlintConfigOptionsTests : IDisposable
         // nothing landed: the snapshot, the change faces and the file are as they were
         Assert.Equal(0, commits);
         Assert.Equal(60, store.Current.Launcher.RequestTimeout);
-        Assert.Equal(60, JsonDocument.Parse(ConfigPath.ReadAllText()).RootElement
+        Assert.Equal(60, JsonDocument.Parse(await ConfigPath.ReadAllTextAsync()).RootElement
             .GetProperty("launcher").GetProperty("requestTimeout").GetInt32());
     }
 
@@ -350,7 +350,7 @@ public class FlintConfigOptionsTests : IDisposable
         await store.WatcherReloadsAsync;
         Assert.Equal(1, commits);
 
-        ConfigPath.WriteAllText("""{"launcher":{"requestTimeout":120}}""");
+        await ConfigPath.WriteAllTextAsync("""{"launcher":{"requestTimeout":120}}""");
         space.Pulse();
         await store.WatcherReloadsAsync;
         Assert.Equal(2, commits);

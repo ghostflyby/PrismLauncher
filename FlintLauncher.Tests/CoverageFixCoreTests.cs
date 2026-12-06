@@ -270,7 +270,7 @@ public class CoverageFixCoreTests
             {
                 BaseId = "general",
                 RelativePath = "thing.bin",
-                Md5Sum = Convert.ToHexString(MD5.HashData(File.ReadAllBytes(file)))
+                Md5Sum = Convert.ToHexString(MD5.HashData(await File.ReadAllBytesAsync(file)))
                     .ToLowerInvariant(),
             };
             entry.IsStale = false;

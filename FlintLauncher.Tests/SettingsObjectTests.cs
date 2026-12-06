@@ -51,7 +51,7 @@ public class SettingsObjectTests : IDisposable
     /// <summary>A user layer with one non-default member (the fold's lower layer).</summary>
     private async Task<FlintConfigStore> UserWithAsync(string key, object? value)
     {
-        var user = TestGlobalSettings.CreateStore();
+        var user = await TestGlobalSettings.CreateStoreAsync();
         await user.SetAsync(key, value);
         return user;
     }
@@ -221,20 +221,20 @@ public class SettingsObjectTests : IDisposable
         settings.RegisterSetting("notes", "");
         Assert.Equal("Legacy", Variant.AsString(settings.Get("name")));
         Assert.True(JsonPath.ExistsFile());
-        Assert.Contains("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", JsonPath.ReadAllText());
+        Assert.Contains("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", await JsonPath.ReadAllTextAsync());
         // the converted config lands in its placement's file (docs/reform/LAYERING.md
         // section 3): the window family roams
         Assert.True(SettingsPath.ExistsFile());
         Assert.Equal(1280, SettingsFileOf(SettingsPath).Launch.Window.MinecraftWinWidth);
 
         // writes update the file their key's placement owns; the cfg stays read-only forever
-        var cfgBefore = (_root / "instance.cfg").ReadAllText();
+        var cfgBefore = await (_root / "instance.cfg").ReadAllTextAsync();
         await settings.SetAsync("notes", "now flint");
-        Assert.Contains("now flint", JsonPath.ReadAllText());
+        Assert.Contains("now flint", await JsonPath.ReadAllTextAsync());
         settings.RegisterSetting("MinecraftWinHeight", 480);
         await settings.SetAsync("MinecraftWinHeight", 720);
         Assert.Equal(720, SettingsFileOf(SettingsPath).Launch.Window.MinecraftWinHeight);
-        Assert.Equal(cfgBefore, (_root / "instance.cfg").ReadAllText());
+        Assert.Equal(cfgBefore, await (_root / "instance.cfg").ReadAllTextAsync());
     }
 
     [Fact]
@@ -250,7 +250,7 @@ public class SettingsObjectTests : IDisposable
         await settings.SetAsync("name", "Fresh Inst");
 
         Assert.True(JsonPath.ExistsFile());
-        using (var doc = JsonDocument.Parse(JsonPath.ReadAllText()))
+        using (var doc = JsonDocument.Parse(await JsonPath.ReadAllTextAsync()))
         {
             Assert.Equal(1, doc.RootElement.GetProperty("formatVersion").GetInt32());
             Assert.Equal("Fresh Inst", doc.RootElement.GetProperty("identity").GetProperty("name").GetString());

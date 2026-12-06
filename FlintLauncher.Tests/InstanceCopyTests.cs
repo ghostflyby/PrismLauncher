@@ -50,16 +50,16 @@ public class InstanceCopyTests : IAsyncLifetime
         // game root content (default "minecraft" layout)
         var gameRoot = Path.Combine(_sourceDir, "minecraft");
         Directory.CreateDirectory(Path.Combine(gameRoot, "saves", "World One"));
-        File.WriteAllText(Path.Combine(gameRoot, "saves", "World One", "level.dat"), "level");
+        await File.WriteAllTextAsync(Path.Combine(gameRoot, "saves", "World One", "level.dat"), "level");
         Directory.CreateDirectory(Path.Combine(gameRoot, "mods"));
-        File.WriteAllText(Path.Combine(gameRoot, "mods", "somemod.jar"), "mod");
-        File.WriteAllText(Path.Combine(gameRoot, "options.txt"), "option=value");
+        await File.WriteAllTextAsync(Path.Combine(gameRoot, "mods", "somemod.jar"), "mod");
+        await File.WriteAllTextAsync(Path.Combine(gameRoot, "options.txt"), "option=value");
 
         // launcher-owned non-roaming content: the whole-directory copy has no .local
         // exclusion (docs/reform/LAYERING.md section 9 keeps that open), so the natives
         // folder of a running launch rides along
         Directory.CreateDirectory(Path.Combine(_sourceDir, ".local", "natives"));
-        File.WriteAllText(Path.Combine(_sourceDir, ".local", "natives", "liblwjgl.dylib"), "natives");
+        await File.WriteAllTextAsync(Path.Combine(_sourceDir, ".local", "natives", "liblwjgl.dylib"), "natives");
     }
 
     public ValueTask DisposeAsync()

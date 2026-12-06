@@ -611,7 +611,7 @@ public class FlintApiIntegrationTests
             // CheckJava trusts the fake java without running the checker
             var javaHome = Path.Combine(dataDir, "java-home");
             Directory.CreateDirectory(javaHome);
-            File.WriteAllText(Path.Combine(javaHome, "release"), "JAVA_VERSION=\"17.0.2\"\n");
+            await File.WriteAllTextAsync(Path.Combine(javaHome, "release"), "JAVA_VERSION=\"17.0.2\"\n");
             await app.Services.GetRequiredService<LauncherStateStore>().UpdateAsync(state => state with
             {
                 Java = state.Java with

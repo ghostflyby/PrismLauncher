@@ -68,7 +68,7 @@ public sealed class InstanceSettingsStore
         public StateStore<InstanceSettingsFile> Local = null!;
         public InstanceSettingsStore? Store;
 
-        public StateStore<InstanceSettingsFile>? Other(InstancePlacement placement) =>
+        public StateStore<InstanceSettingsFile> Other(InstancePlacement placement) =>
             placement == InstancePlacement.Local ? Roamable : Local;
     }
 
@@ -81,8 +81,8 @@ public sealed class InstanceSettingsStore
             Format = Json,
             MaterializeDefault = false,
             Validate = (next, current) => files.Store?.IntroducedFailures(
-                Fold(placement, next, files.Other(placement)?.Current),
-                Fold(placement, current, files.Other(placement)?.Current)),
+                Fold(placement, next, files.Other(placement).Current),
+                Fold(placement, current, files.Other(placement).Current)),
         });
 
     /// <summary>The current resolved settings snapshot (the fold of both files). Treat as

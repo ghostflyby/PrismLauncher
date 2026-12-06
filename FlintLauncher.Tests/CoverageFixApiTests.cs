@@ -560,7 +560,7 @@ public class CoverageFixLaunchJoinApiTests
             // seeding — the probe quintet moved out of the settings world)
             var javaHome = Path.Combine(dataDir, "java-home");
             Directory.CreateDirectory(javaHome);
-            File.WriteAllText(Path.Combine(javaHome, "release"), "JAVA_VERSION=\"17.0.2\"\n");
+            await File.WriteAllTextAsync(Path.Combine(javaHome, "release"), "JAVA_VERSION=\"17.0.2\"\n");
             await app.Services.GetRequiredService<LauncherStateStore>().UpdateAsync(state => state with
             {
                 Java = state.Java with

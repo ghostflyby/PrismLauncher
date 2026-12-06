@@ -142,14 +142,14 @@ public class ProfilerTests
             Directory.CreateDirectory(Path.Combine(dir, "bin"));
             if (OperatingSystem.IsWindows())
             {
-                File.WriteAllText(Path.Combine(dir, "bin", "jprofiler.exe"), "");
+                await File.WriteAllTextAsync(Path.Combine(dir, "bin", "jprofiler.exe"), "");
             }
             else
             {
-                File.WriteAllText(Path.Combine(dir, "bin", "jprofiler"), "");
+                await File.WriteAllTextAsync(Path.Combine(dir, "bin", "jprofiler"), "");
             }
 
-            File.WriteAllText(Path.Combine(dir, "bin", "agent.jar"), "");
+            await File.WriteAllTextAsync(Path.Combine(dir, "bin", "agent.jar"), "");
             Assert.True(factory.Check(new AbsolutePath(dir), out var okError));
             Assert.Equal("", okError);
         }
@@ -192,7 +192,7 @@ public class ProfilerTests
         {
             // the name must contain "visualvm" and the file must be executable
             var tool = Path.Combine(dir, "visualvm-run");
-            File.WriteAllText(tool, "");
+            await File.WriteAllTextAsync(tool, "");
             if (!OperatingSystem.IsWindows())
             {
                 File.SetUnixFileMode(tool,
@@ -203,7 +203,7 @@ public class ProfilerTests
             Assert.Equal("", okError);
 
             var wrongName = Path.Combine(dir, "somethingelse");
-            File.WriteAllText(wrongName, "");
+            await File.WriteAllTextAsync(wrongName, "");
             if (!OperatingSystem.IsWindows())
             {
                 File.SetUnixFileMode(wrongName,

@@ -127,7 +127,7 @@ public class MigrationEngineTests : IDisposable
         var engine = new MigrationEngine([new PrismFamilyMigrationProfile([_dir])]);
         var prismDir = (_dir / "PrismLauncher");
         (prismDir / "instances" / "one").CreateDirectory();
-        (prismDir / "prismlauncher.cfg").WriteAllText("x");
+        await (prismDir / "prismlauncher.cfg").WriteAllTextAsync("x");
         AbsolutePath dataRoot = (_dir / "data");
         AbsolutePath storeRoot = (_dir / "store");
         AbsolutePath cacheRoot = (_dir / "cache");
@@ -167,9 +167,9 @@ public class MigrationEngineTests : IDisposable
         parent2.CreateDirectory();
         var dirName = PrismSourceDetector.NameToDirectory("multimc");
         (parent1 / dirName).CreateDirectory();
-        (parent1 / dirName / "multimc.cfg").WriteAllText("x");
+        await (parent1 / dirName / "multimc.cfg").WriteAllTextAsync("x");
         (parent2 / dirName).CreateDirectory();
-        (parent2 / dirName / "mmc.cfg").WriteAllText("x");
+        await (parent2 / dirName / "mmc.cfg").WriteAllTextAsync("x");
         var engine = new MigrationEngine([new PrismFamilyMigrationProfile([parent1, parent2])]);
         AbsolutePath dataRoot = _dir / "data";
         AbsolutePath storeRoot = _dir / "store";
@@ -353,20 +353,20 @@ public class MigrationEngineTests : IDisposable
         (home / "icons").CreateDirectory();
         (home / "skins").CreateDirectory();
 
-        (home / "flint.cfg").WriteAllText("Language=zh");
-        (home / "instances" / "GTN" / "instance.cfg").WriteAllText("InstanceType=OneSix\nname=GTN\n");
-        (home / "accounts.json").WriteAllText("[]");
-        (home / "instgroups.json").WriteAllText("{}");
-        (home / "api-token").WriteAllText("tok");
-        (home / "prism_nomigrate.txt").WriteAllText("");
-        (home / "metacache").WriteAllText("prism-ledger");
-        (home / "cache" / "icons" / "i.png").WriteAllText("png");
-        (home / "meta" / "index.json").WriteAllText("{}");
-        (home / "assets" / "indexes" / "5.json").WriteAllText("{}");
-        (home / "libraries" / "x.jar").WriteAllText("jar");
-        (home / "icons" / "default.png").WriteAllText("png");
-        (home / "skins" / "steve.png").WriteAllText("png");
-        (home / "prismlauncher.cfg").WriteAllText("k=v");
+        await (home / "flint.cfg").WriteAllTextAsync("Language=zh");
+        await (home / "instances" / "GTN" / "instance.cfg").WriteAllTextAsync("InstanceType=OneSix\nname=GTN\n");
+        await (home / "accounts.json").WriteAllTextAsync("[]");
+        await (home / "instgroups.json").WriteAllTextAsync("{}");
+        await (home / "api-token").WriteAllTextAsync("tok");
+        await (home / "prism_nomigrate.txt").WriteAllTextAsync("");
+        await (home / "metacache").WriteAllTextAsync("prism-ledger");
+        await (home / "cache" / "icons" / "i.png").WriteAllTextAsync("png");
+        await (home / "meta" / "index.json").WriteAllTextAsync("{}");
+        await (home / "assets" / "indexes" / "5.json").WriteAllTextAsync("{}");
+        await (home / "libraries" / "x.jar").WriteAllTextAsync("jar");
+        await (home / "icons" / "default.png").WriteAllTextAsync("png");
+        await (home / "skins" / "steve.png").WriteAllTextAsync("png");
+        await (home / "prismlauncher.cfg").WriteAllTextAsync("k=v");
 
         var paths = FlintPaths.FromHomeDir(home);
         Assert.Equal(home, paths.HomeRoot);
@@ -521,14 +521,14 @@ public class MigrationEngineTests : IDisposable
             root.CreateDirectory();
         }
 
-        store.WriteAllText("a file blocks the store assets root");
+        await store.WriteAllTextAsync("a file blocks the store assets root");
         var decisions = new MigrationDecisionStore(paths.StateRoot / "migration");
 
         // a transfer that cannot succeed: the assets mount wants <store>/assets but the
         // store path is a file — both the whole-rename and the per-file walk fail, which
         // the pass must report instead of sealing over
         (data / "assets").CreateDirectory();
-        (data / "assets" / "5.json").WriteAllText("x");
+        await (data / "assets" / "5.json").WriteAllTextAsync("x");
 
         var result = await FlintLegacyMigration.ExecuteIfNeededAsync(paths, decisions);
 
@@ -681,9 +681,9 @@ public class MigrationEngineTests : IDisposable
         var home = _dir / "dual";
         (home / "instances" / "GTN").CreateDirectory();
         (home / "assets" / "indexes").CreateDirectory();
-        (home / "flint.cfg").WriteAllText("Language=zh");
-        (home / "instances" / "GTN" / "instance.cfg").WriteAllText("InstanceType=OneSix\nname=GTN\n");
-        (home / "assets" / "indexes" / "5.json").WriteAllText("{}");
+        await (home / "flint.cfg").WriteAllTextAsync("Language=zh");
+        await (home / "instances" / "GTN" / "instance.cfg").WriteAllTextAsync("InstanceType=OneSix\nname=GTN\n");
+        await (home / "assets" / "indexes" / "5.json").WriteAllTextAsync("{}");
 
         var paths = FlintPaths.FromHomeDir(home);
         foreach (var root in new[]
@@ -698,7 +698,7 @@ public class MigrationEngineTests : IDisposable
         // the import-landed half sits at the data root: shared content the remount hook
         // never moved (the process died before OnImportFinished ran)
         (paths.DataRoot / "assets" / "indexes").CreateDirectory();
-        (paths.DataRoot / "assets" / "indexes" / "17.json").WriteAllText("{}");
+        await (paths.DataRoot / "assets" / "indexes" / "17.json").WriteAllTextAsync("{}");
         var decisions = new MigrationDecisionStore(paths.StateRoot / "migration");
 
         var result = await FlintLegacyMigration.ExecuteIfNeededAsync(paths, decisions);
@@ -727,8 +727,8 @@ public class MigrationEngineTests : IDisposable
     {
         var home = _dir / "dualfail";
         (home / "instances" / "GTN").CreateDirectory();
-        (home / "flint.cfg").WriteAllText("Language=zh");
-        (home / "instances" / "GTN" / "instance.cfg").WriteAllText("InstanceType=OneSix\nname=GTN\n");
+        await (home / "flint.cfg").WriteAllTextAsync("Language=zh");
+        await (home / "instances" / "GTN" / "instance.cfg").WriteAllTextAsync("InstanceType=OneSix\nname=GTN\n");
 
         var paths = FlintPaths.FromHomeDir(home);
         foreach (var root in new[] { paths.DataRoot, paths.StoreRoot, paths.CacheRoot, paths.StateRoot })
@@ -738,10 +738,10 @@ public class MigrationEngineTests : IDisposable
 
         // the placeholder-file method: a FILE occupies the config root so the home pass's
         // flint.cfg mount cannot transfer
-        paths.ConfigRoot.WriteAllText("a file blocks the config root");
+        await paths.ConfigRoot.WriteAllTextAsync("a file blocks the config root");
         // the data-root half that must complete regardless: import-landed shared content
         (paths.DataRoot / "assets" / "indexes").CreateDirectory();
-        (paths.DataRoot / "assets" / "indexes" / "17.json").WriteAllText("{}");
+        await (paths.DataRoot / "assets" / "indexes" / "17.json").WriteAllTextAsync("{}");
         var decisions = new MigrationDecisionStore(paths.StateRoot / "migration");
 
         var result = await FlintLegacyMigration.ExecuteIfNeededAsync(paths, decisions);

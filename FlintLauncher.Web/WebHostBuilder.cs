@@ -90,7 +90,7 @@ public static class WebHostBuilder
         }
         else
         {
-            Console.Error.WriteLine(
+            await Console.Error.WriteLineAsync(
                 $"Flint: the logs directory '{paths.LogsDir.Value}' is unusable — console-only logging");
         }
 
@@ -204,7 +204,7 @@ public static class WebHostBuilder
             }
             else
             {
-                Console.Error.WriteLine(
+                await Console.Error.WriteLineAsync(
                     "Flint: runtime assembly failed — the process cannot start: " + e.Message);
             }
 
@@ -435,7 +435,7 @@ public static class WebHostBuilder
             }
             else
             {
-                Console.Error.WriteLine(
+                await Console.Error.WriteLineAsync(
                     "Flint: runtime assembly failed — the process cannot start: " + e.Message);
             }
 

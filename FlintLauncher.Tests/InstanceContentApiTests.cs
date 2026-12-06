@@ -146,11 +146,11 @@ internal static class WaveSeed
     {
         var instanceRoot = Path.Combine(InstancesDir(homeDir), folder);
         Directory.CreateDirectory(instanceRoot);
-        File.WriteAllText(Path.Combine(instanceRoot, "instance.cfg"), $"name={name}\n");
+        await File.WriteAllTextAsync(Path.Combine(instanceRoot, "instance.cfg"), $"name={name}\n");
         Directory.CreateDirectory(Path.Combine(instanceRoot, "patches"));
-        File.WriteAllText(Path.Combine(instanceRoot, "patches", "net.minecraft.json"),
+        await File.WriteAllTextAsync(Path.Combine(instanceRoot, "patches", "net.minecraft.json"),
             LaunchFixture.DefaultPatchJson);
-        File.WriteAllText(Path.Combine(instanceRoot, "mmc-pack.json"),
+        await File.WriteAllTextAsync(Path.Combine(instanceRoot, "mmc-pack.json"),
             """{"formatVersion":1,"components":[{"important":true,"uid":"net.minecraft"}]}""");
         // the migration pass a cfg-only directory goes through before the host lists it
         await TestLegacyConversion.ConvertAsync(new AbsolutePath(InstancesDir(homeDir)));

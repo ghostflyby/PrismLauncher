@@ -113,7 +113,7 @@ public class InstanceSettingsStoreTests : IDisposable
 
         // the settings files carry none of the descriptor members, and instance.json
         // carries none of the config members
-        var descriptorJson = (_root / "instance.json").ReadAllText();
+        var descriptorJson = await (_root / "instance.json").ReadAllTextAsync();
         var json = JsonSerializer.Deserialize(descriptorJson, StoreJsonContext.Default.InstanceDescriptorFile)!;
         Assert.Equal("Split", json.Identity.Name);
         Assert.DoesNotContain("\"launch\"", descriptorJson);
@@ -125,7 +125,7 @@ public class InstanceSettingsStoreTests : IDisposable
     {
         var store = NewStore();
         await store.UpdateAsync(InstancePlacement.Roamable, roamable => roamable with { QuitAfterGameStop = true });
-        var roamableBytes = store.FilePath.ReadAllBytes();
+        var roamableBytes = await store.FilePath.ReadAllBytesAsync();
 
         await store.UpdateAsync(InstancePlacement.Local, local => local with
         {
@@ -133,7 +133,7 @@ public class InstanceSettingsStoreTests : IDisposable
         });
 
         // the roamable file keeps its exact bytes — the raw layer's byte identity
-        Assert.Equal(roamableBytes, store.FilePath.ReadAllBytes());
+        Assert.Equal(roamableBytes, await store.FilePath.ReadAllBytesAsync());
         Assert.Equal(512, FileOf(store.LocalFilePath).Launch.Memory.MinMemAlloc);
     }
 
@@ -221,7 +221,7 @@ public class InstanceSettingsStoreTests : IDisposable
         var sink = new TestLogSink();
         var factory = LoggerFactory.Create(builder => builder.AddProvider(sink));
         (_root / ".local").CreateDirectory();
-        (_root / ".local" / "settings.json").WriteAllText("""{"launch":{"memory":{"minMemAlloc":4}}}""");
+        await (_root / ".local" / "settings.json").WriteAllTextAsync("""{"launch":{"memory":{"minMemAlloc":4}}}""");
         try
         {
             var store = await InstanceSettingsStore.CreateAsync(_root, new InstanceEnvironment(null,

@@ -80,7 +80,7 @@ public class InstanceTests : IDisposable
         // the write landed in instance.json (the INI write path is gone)
         Assert.True(File.Exists(JsonPath));
         Assert.False(File.Exists(_cfgPath)); // nothing ever wrote an instance.cfg
-        Assert.Contains("My Test", File.ReadAllText(JsonPath));
+        Assert.Contains("My Test", await File.ReadAllTextAsync(JsonPath));
 
         var reloaded = await InitializeAsync(new MinecraftInstance(Settings(), new AbsolutePath(_root)));
         Assert.Equal("My Test", reloaded.Name());
@@ -99,7 +99,7 @@ public class InstanceTests : IDisposable
         Assert.Equal("OneSix", instance.InstanceType());
         // the only thing a fresh construction persists is the generated uuid identity —
         // no InstanceType write, no INI
-        Assert.DoesNotContain("InstanceType", File.ReadAllText(JsonPath));
+        Assert.DoesNotContain("InstanceType", await File.ReadAllTextAsync(JsonPath));
         Assert.False(File.Exists(_cfgPath));
     }
 
@@ -141,7 +141,7 @@ public class InstanceTests : IDisposable
         // the derived gate: a set family member IS the override
         Assert.True(Variant.AsBool(instance.Settings.Get("OverrideMemory")));
         // the override persists in the settings file of its placement (memory is local)
-        Assert.Contains("8192", File.ReadAllText(Path.Combine(_root, ".local", "settings.json")));
+        Assert.Contains("8192", await File.ReadAllTextAsync(Path.Combine(_root, ".local", "settings.json")));
 
         // gate-write false clears the family back to inheritance
         await instance.Settings.SetAsync("OverrideMemory", false);
@@ -155,8 +155,8 @@ public class InstanceTests : IDisposable
         var instance = await CreateInstanceAsync();
         var first = Path.Combine(_root, "first.txt");
         var second = Path.Combine(_root, "second.txt");
-        File.WriteAllText(first, "1");
-        File.WriteAllText(second, "2");
+        await File.WriteAllTextAsync(first, "1");
+        await File.WriteAllTextAsync(second, "2");
 
         // the stored list is read back whatever form the setting holds it in, so the second
         // registration adds to it instead of replacing it
@@ -198,7 +198,7 @@ public class InstanceTests : IDisposable
         // resolves one name (docs/reform/LAYERING.md section 1), and until the move lands
         // the game root stays on the game rather than on a vacant minecraft/
         Directory.CreateDirectory(Path.Combine(_root, ".minecraft"));
-        File.WriteAllText(Path.Combine(_root, ".minecraft", "options.txt"), "keepMe=1");
+        await File.WriteAllTextAsync(Path.Combine(_root, ".minecraft", "options.txt"), "keepMe=1");
         Assert.Equal(FileSystemPathCombine(_root, ".minecraft"), instance.GameRoot.Value);
 
         // a minecraft/ that is an empty shell is vacant too: it does not take the game away
@@ -206,7 +206,7 @@ public class InstanceTests : IDisposable
         Assert.Equal(FileSystemPathCombine(_root, ".minecraft"), instance.GameRoot.Value);
 
         // a minecraft/ that holds anything is the game directory, an old copy notwithstanding
-        File.WriteAllText(Path.Combine(_root, "minecraft", "options.txt"), "fresh=1");
+        await File.WriteAllTextAsync(Path.Combine(_root, "minecraft", "options.txt"), "fresh=1");
         Assert.Equal(FileSystemPathCombine(_root, "minecraft"), instance.GameRoot.Value);
 
         // the layout entries move the old directory — anchored here on the evolution, over
@@ -214,11 +214,11 @@ public class InstanceTests : IDisposable
         // and the resolution follows. The constructed descriptor is already at the current
         // version; restore the pre-layering shape the anchor evolves from
         File.Delete(Path.Combine(_root, "minecraft", "options.txt"));
-        File.WriteAllText(JsonPath, """{"identity":{"name":"Anchor"},"misc":{"instanceType":"OneSix"}}""");
+        await File.WriteAllTextAsync(JsonPath, """{"identity":{"name":"Anchor"},"misc":{"instanceType":"OneSix"}}""");
         Assert.True(await InstanceLayoutEvolution.EvolveOneAsync(new AbsolutePath(_root), TestInstanceEnvironment.Default()));
 
         Assert.False(Directory.Exists(Path.Combine(_root, ".minecraft")));
-        Assert.Equal("keepMe=1", File.ReadAllText(Path.Combine(_root, "minecraft", "options.txt")));
+        Assert.Equal("keepMe=1", await File.ReadAllTextAsync(Path.Combine(_root, "minecraft", "options.txt")));
         Assert.Equal(FileSystemPathCombine(_root, "minecraft"), instance.GameRoot.Value);
     }
 
@@ -243,7 +243,7 @@ public class InstanceTests : IDisposable
     [Fact]
     public async Task PackProfile_WiresUpComponents()
     {
-        File.WriteAllText(
+        await File.WriteAllTextAsync(
             Path.Combine(_root, "mmc-pack.json"),
             """
             {
@@ -355,7 +355,7 @@ public class InstanceTests : IDisposable
         await TestLegacyConversion.ConvertOneAsync(new AbsolutePath(_root));
         Assert.True(File.Exists(JsonPath));
         Assert.True(File.Exists(PlaytimePath));
-        using (var doc = JsonDocument.Parse(File.ReadAllText(JsonPath)))
+        using (var doc = JsonDocument.Parse(await File.ReadAllTextAsync(JsonPath)))
         {
             Assert.Equal(1, doc.RootElement.GetProperty("formatVersion").GetInt32());
         }
@@ -370,10 +370,10 @@ public class InstanceTests : IDisposable
         Assert.Equal(1700000000000, instance.LastLaunch());
         Assert.Equal(3600, instance.TotalTimePlayed());
         // the cfg is never rewritten or deleted (read-compat), but instance.json wins
-        Assert.Contains("name=Prism Inst", File.ReadAllText(_cfgPath));
+        Assert.Contains("name=Prism Inst", await File.ReadAllTextAsync(_cfgPath));
 
         await instance.SetNotesAsync("converted");
-        Assert.Contains("converted", File.ReadAllText(JsonPath));
+        Assert.Contains("converted", await File.ReadAllTextAsync(JsonPath));
         var reloaded = await InitializeAsync(new MinecraftInstance(Settings(), new AbsolutePath(_root)));
         Assert.Equal("converted", reloaded.Notes());
         Assert.Equal("0123456789abcdef0123456789abcdef", reloaded.Uuid);
@@ -397,7 +397,7 @@ public class InstanceTests : IDisposable
             "InstanceType=OneSix",
             "totalTimePlayed=3600",
         ]);
-        File.WriteAllText(PlaytimePath,
+        await File.WriteAllTextAsync(PlaytimePath,
             """{"stateVersion":1,"lastLaunchTime":1700000000000,"lastTimePlayed":120,"totalTimePlayed":99}""");
 
         Assert.True(await TestLegacyConversion.ConvertOneAsync(new AbsolutePath(_root)));
@@ -566,7 +566,7 @@ public class InstanceTests : IDisposable
         // becomes minecraft — the game content moves with it
         File.WriteAllLines(_cfgPath, ["[General]", "name=Rename Inst"]);
         Directory.CreateDirectory(Path.Combine(_root, ".minecraft", "saves"));
-        File.WriteAllText(Path.Combine(_root, ".minecraft", "options.txt"), "keepMe=1\n");
+        await File.WriteAllTextAsync(Path.Combine(_root, ".minecraft", "options.txt"), "keepMe=1\n");
 
         Assert.True(await TestLegacyConversion.ConvertOneAsync(new AbsolutePath(_root)));
 
@@ -582,9 +582,9 @@ public class InstanceTests : IDisposable
         // the .minecraft copy is left in place — but the duplication is reported
         File.WriteAllLines(_cfgPath, ["[General]", "name=Both Inst"]);
         Directory.CreateDirectory(Path.Combine(_root, ".minecraft"));
-        File.WriteAllText(Path.Combine(_root, ".minecraft", "dot.txt"), "dot");
+        await File.WriteAllTextAsync(Path.Combine(_root, ".minecraft", "dot.txt"), "dot");
         Directory.CreateDirectory(Path.Combine(_root, "minecraft"));
-        File.WriteAllText(Path.Combine(_root, "minecraft", "plain.txt"), "plain");
+        await File.WriteAllTextAsync(Path.Combine(_root, "minecraft", "plain.txt"), "plain");
 
         var sink = new TestLogSink();
         var factory = LoggerFactory.Create(builder => builder.AddProvider(sink));
@@ -614,7 +614,7 @@ public class InstanceTests : IDisposable
         await instance.AddLinkedInstanceIdAsync("22222222222222222222222222222222");
         Assert.Equal(2, instance.GetLinkedInstances().Count);
         Assert.True(instance.IsLinkedToInstanceId("22222222222222222222222222222222"));
-        Assert.Contains("22222222222222222222222222222222", File.ReadAllText(JsonPath));
+        Assert.Contains("22222222222222222222222222222222", await File.ReadAllTextAsync(JsonPath));
 
         var reloaded = await InitializeAsync(new MinecraftInstance(Settings(), new AbsolutePath(_root)));
         Assert.Equal(2, reloaded.GetLinkedInstances().Count);

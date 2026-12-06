@@ -68,7 +68,7 @@ public sealed class FlintConfigStore : IOptionsFactory<FlintConfigFile>, IOption
         public StateStore<FlintConfigFile> Roamable = null!;
         public StateStore<FlintConfigFile> Local = null!;
 
-        public StateStore<FlintConfigFile>? Other(ConfigPlacement placement) =>
+        public StateStore<FlintConfigFile> Other(ConfigPlacement placement) =>
             placement == ConfigPlacement.Local ? Roamable : Local;
     }
 
@@ -81,8 +81,8 @@ public sealed class FlintConfigStore : IOptionsFactory<FlintConfigFile>, IOption
             Format = Json,
             MaterializeDefault = false,
             Validate = (next, current) => IntroducedFailures(validation,
-                Fold(placement, next, files.Other(placement)?.Current),
-                Fold(placement, current, files.Other(placement)?.Current)),
+                Fold(placement, next, files.Other(placement).Current),
+                Fold(placement, current, files.Other(placement).Current)),
         });
 
     /// <summary>The current resolved config snapshot. Treat as immutable — mutate through

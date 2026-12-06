@@ -71,7 +71,7 @@ public class InstanceListTests : IDisposable
         }
 
         lines.AddRange(extraLines);
-        File.WriteAllLines(Path.Combine(dir, "instance.cfg"), lines);
+        await File.WriteAllLinesAsync(Path.Combine(dir, "instance.cfg"), lines);
         await TestLegacyConversion.ConvertAsync(new AbsolutePath(_instancesDir));
     }
 
@@ -85,7 +85,7 @@ public class InstanceListTests : IDisposable
         await MakeInstanceDirAsync("ccc", name: "C");
         // junk: a folder without instance.cfg and a plain file must be ignored
         Directory.CreateDirectory(Path.Combine(_instancesDir, "junk"));
-        File.WriteAllText(Path.Combine(_instancesDir, "stray.txt"), "x");
+        await File.WriteAllTextAsync(Path.Combine(_instancesDir, "stray.txt"), "x");
 
         var list = CreateList();
         Assert.Equal(InstListError.NoError, await LoadListAndGroupsAsync(list));
@@ -139,13 +139,13 @@ public class InstanceListTests : IDisposable
         await MakeInstanceDirAsync("moved", name: "Moved");
         var instanceDir = Path.Combine(_instancesDir, "moved");
         Directory.CreateDirectory(Path.Combine(instanceDir, ".minecraft", "saves"));
-        File.WriteAllText(Path.Combine(instanceDir, ".minecraft", "options.txt"), "keepMe=1");
+        await File.WriteAllTextAsync(Path.Combine(instanceDir, ".minecraft", "options.txt"), "keepMe=1");
 
         var list = CreateList();
         Assert.Equal(InstListError.NoError, await LoadListAndGroupsAsync(list));
 
         Assert.False(Directory.Exists(Path.Combine(instanceDir, ".minecraft")));
-        Assert.Equal("keepMe=1", File.ReadAllText(Path.Combine(instanceDir, "minecraft", "options.txt")));
+        Assert.Equal("keepMe=1", await File.ReadAllTextAsync(Path.Combine(instanceDir, "minecraft", "options.txt")));
         Assert.True(Directory.Exists(Path.Combine(instanceDir, "minecraft", "saves")));
         Assert.Equal(Path.Combine(instanceDir, "minecraft"), list.GetInstanceById("moved")!.GameRoot.Value);
     }
@@ -162,7 +162,7 @@ public class InstanceListTests : IDisposable
         await MakeInstanceDirAsync("stuck", "OneSix", "Stuck", "uuid=0123456789abcdef0123456789abcdef");
         var instanceDir = Path.Combine(_instancesDir, "stuck");
         Directory.CreateDirectory(Path.Combine(instanceDir, ".minecraft"));
-        File.WriteAllText(Path.Combine(instanceDir, ".minecraft", "options.txt"), "keepMe=1");
+        await File.WriteAllTextAsync(Path.Combine(instanceDir, ".minecraft", "options.txt"), "keepMe=1");
 
         // the directory takes no rename
         var unixMode = File.GetUnixFileMode(instanceDir);
@@ -185,7 +185,7 @@ public class InstanceListTests : IDisposable
             Assert.True(sink.Has(LogLevel.Warning, typeof(InstanceList).FullName!, ".minecraft"));
 
             // the old directory is untouched
-            Assert.Equal("keepMe=1", File.ReadAllText(Path.Combine(instanceDir, ".minecraft", "options.txt")));
+            Assert.Equal("keepMe=1", await File.ReadAllTextAsync(Path.Combine(instanceDir, ".minecraft", "options.txt")));
         }
         finally
         {
@@ -270,7 +270,7 @@ public class InstanceListTests : IDisposable
         var stagingPath = list.GetStagedInstancePath(default);
         Assert.NotNull(stagingPath);
         var staging = stagingPath.Value.Value;
-        File.WriteAllText(Path.Combine(staging, "instance.cfg"),
+        await File.WriteAllTextAsync(Path.Combine(staging, "instance.cfg"),
             "InstanceType=OneSix\nname=Uuid Staged\nuuid=abc123def456\n");
         // the migration pass a cfg-only staging directory goes through before the commit
         await TestLegacyConversion.ConvertOneAsync(new AbsolutePath(staging));
@@ -279,7 +279,7 @@ public class InstanceListTests : IDisposable
         task.SetName("Uuid Staged");
         Assert.True(await list.CommitStagedInstanceAsync(staging, task, task.Group));
 
-        using (var doc = JsonDocument.Parse(File.ReadAllText(_groupFile)))
+        using (var doc = JsonDocument.Parse(await File.ReadAllTextAsync(_groupFile)))
         {
             Assert.Equal(["abc123def456"], doc.RootElement.GetProperty("groups")
                 .GetProperty("UuidGroup").GetProperty("instances").EnumerateArray()
@@ -304,7 +304,7 @@ public class InstanceListTests : IDisposable
         await MakeInstanceDirAsync("c", name: "C");
         // upstream format: formatVersion is the STRING "1", groups are name -> {hidden, instances}
         // (the hidden flag is legacy/Prism payload — read-compat seed)
-        File.WriteAllText(_groupFile,
+        await File.WriteAllTextAsync(_groupFile,
             """
             {
                 "formatVersion": "1",
@@ -343,7 +343,7 @@ public class InstanceListTests : IDisposable
         Assert.NotNull(a);
         Assert.NotNull(b);
         Assert.NotNull(c);
-        using (var doc = JsonDocument.Parse(File.ReadAllText(_groupFile)))
+        using (var doc = JsonDocument.Parse(await File.ReadAllTextAsync(_groupFile)))
         {
             var root = doc.RootElement;
             // the typed write emits the formatVersion as a number (the read converter keeps
@@ -385,7 +385,7 @@ public class InstanceListTests : IDisposable
 
         // the write mode is one property per line — the definitions file is a person-edited
         // config; only the shape changed, the content stays the group definitions
-        var text = File.ReadAllText(_groupFile);
+        var text = await File.ReadAllTextAsync(_groupFile);
         Assert.Contains("\n  \"formatVersion\": 1,", text);
         Assert.Contains("\n  \"groups\": {", text);
         Assert.DoesNotContain("hidden", text);
@@ -400,7 +400,7 @@ public class InstanceListTests : IDisposable
     public async Task Instgroups_UngroupedHiddenKey_IsRoundTripped()
     {
         await MakeInstanceDirAsync("solo", name: "Solo");
-        File.WriteAllText(_groupFile,
+        await File.WriteAllTextAsync(_groupFile,
             """
             {
                 "formatVersion": "1",
@@ -423,11 +423,11 @@ public class InstanceListTests : IDisposable
 
         // a later collapse writes the state only — the group file is untouched (collapse
         // split made collapse purely machine-local state; the file carries definitions)
-        var before = File.ReadAllText(_groupFile);
+        var before = await File.ReadAllTextAsync(_groupFile);
         await list.SetGroupCollapsedAsync("", false);
         Assert.False(list.IsGroupCollapsed(""));
         Assert.False(state.Current.Ui.UngroupedHidden);
-        Assert.Equal(before, File.ReadAllText(_groupFile));
+        Assert.Equal(before, await File.ReadAllTextAsync(_groupFile));
     }
 
     // toVariant().toInt() never throws upstream — a non-int32-representable number
@@ -436,7 +436,7 @@ public class InstanceListTests : IDisposable
     [Fact]
     public async Task Instgroups_DecimalFormatVersion_IsSilentlyRejected()
     {
-        File.WriteAllText(_groupFile,
+        await File.WriteAllTextAsync(_groupFile,
             """
             {
                 "formatVersion": 1.5,
@@ -457,7 +457,7 @@ public class InstanceListTests : IDisposable
     [Fact]
     public async Task Instgroups_OverflowFormatVersion_IsSilentlyRejected()
     {
-        File.WriteAllText(_groupFile,
+        await File.WriteAllTextAsync(_groupFile,
             """
             {
                 "formatVersion": 9999999999,
@@ -482,7 +482,7 @@ public class InstanceListTests : IDisposable
     public async Task Instgroups_DirnameMembers_ConvertOnTheNextLoadList()
     {
         // no instance dir yet: the first group access loads with the member stuck as a dirname
-        File.WriteAllText(_groupFile,
+        await File.WriteAllTextAsync(_groupFile,
             """
             {
                 "formatVersion": "1",
@@ -505,7 +505,7 @@ public class InstanceListTests : IDisposable
         Assert.Equal("Group", list.GetInstanceGroup("late"));
         var late = list.GetInstanceById("late");
         Assert.NotNull(late);
-        using var doc = JsonDocument.Parse(File.ReadAllText(_groupFile));
+        using var doc = JsonDocument.Parse(await File.ReadAllTextAsync(_groupFile));
         Assert.Equal([late.Uuid], doc.RootElement.GetProperty("groups")
             .GetProperty("Group").GetProperty("instances").EnumerateArray()
             .Select(v => v.GetString()).ToList());
@@ -546,7 +546,7 @@ public class InstanceListTests : IDisposable
     {
         await MakeInstanceDirAsync("a", name: "A");
         await MakeInstanceDirAsync("b", name: "B");
-        File.WriteAllText(_groupFile,
+        await File.WriteAllTextAsync(_groupFile,
             """
             {
                 "formatVersion": "1",
@@ -571,7 +571,7 @@ public class InstanceListTests : IDisposable
         Assert.True(state.Current.Ui.UngroupedHidden);
 
         // one-shot completion: the file no longer carries the flags after the seed
-        using (var doc = JsonDocument.Parse(File.ReadAllText(_groupFile)))
+        using (var doc = JsonDocument.Parse(await File.ReadAllTextAsync(_groupFile)))
         {
             var root = doc.RootElement;
             Assert.False(root.GetProperty("groups").GetProperty("B").TryGetProperty("hidden", out _));
@@ -607,7 +607,7 @@ public class InstanceListTests : IDisposable
         {
             Ui = new UiState { HiddenGroups = ["B"] },
         });
-        File.WriteAllText(_groupFile,
+        await File.WriteAllTextAsync(_groupFile,
             """
             {
                 "formatVersion": "1",
@@ -624,7 +624,7 @@ public class InstanceListTests : IDisposable
         await LoadListAndGroupsAsync(list);
         Assert.True(list.IsGroupCollapsed("B")); // state still says collapsed
 
-        using (var doc = JsonDocument.Parse(File.ReadAllText(_groupFile)))
+        using (var doc = JsonDocument.Parse(await File.ReadAllTextAsync(_groupFile)))
         {
             Assert.False(doc.RootElement.GetProperty("groups").GetProperty("B")
                 .TryGetProperty("hidden", out _));
@@ -659,7 +659,7 @@ public class InstanceListTests : IDisposable
         Assert.Equal("", list.GetInstanceGroup("two"));
         Assert.Empty(list.GetGroups());
 
-        using var doc = JsonDocument.Parse(File.ReadAllText(_groupFile));
+        using var doc = JsonDocument.Parse(await File.ReadAllTextAsync(_groupFile));
         Assert.Empty(doc.RootElement.GetProperty("groups").EnumerateObject());
     }
 
@@ -677,7 +677,7 @@ public class InstanceListTests : IDisposable
         Assert.Equal("G", list.GetInstanceGroup("one"));
         await list.SetGroupCollapsedAsync("G", true); // collapse persists to state without touching the file
         Assert.Equal(["G"], state.Current.Ui.HiddenGroups);
-        var before = File.ReadAllText(_groupFile);
+        var before = await File.ReadAllTextAsync(_groupFile);
 
         await WithUnwritableGroupFileDirectoryAsync(async () =>
             await Assert.ThrowsAsync<UnauthorizedAccessException>(() => list.RenameGroupAsync("G", "H")));
@@ -687,7 +687,7 @@ public class InstanceListTests : IDisposable
         Assert.True(list.IsGroupCollapsed("G"));
         Assert.False(list.IsGroupCollapsed("H"));
         Assert.Equal(["G"], state.Current.Ui.HiddenGroups);
-        Assert.Equal(before, File.ReadAllText(_groupFile));
+        Assert.Equal(before, await File.ReadAllTextAsync(_groupFile));
     }
 
     [Fact]
@@ -752,7 +752,7 @@ public class InstanceListTests : IDisposable
         await MakeInstanceDirAsync("m", name: "M");
         // legacy location: inside the (primary) instances dir
         var legacyFile = Path.Combine(_instancesDir, "instgroups.json");
-        File.WriteAllText(legacyFile, """{"formatVersion": "1", "groups": {"Old": {"instances": ["m"]}}}""");
+        await File.WriteAllTextAsync(legacyFile, """{"formatVersion": "1", "groups": {"Old": {"instances": ["m"]}}}""");
 
         var list = CreateList();
         await LoadListAndGroupsAsync(list);
@@ -763,7 +763,7 @@ public class InstanceListTests : IDisposable
         Assert.True(File.Exists(_groupFile));
         var m = list.GetInstanceById("m");
         Assert.NotNull(m);
-        using var doc = JsonDocument.Parse(File.ReadAllText(_groupFile));
+        using var doc = JsonDocument.Parse(await File.ReadAllTextAsync(_groupFile));
         Assert.Equal([m.Uuid], doc.RootElement.GetProperty("groups")
             .GetProperty("Old").GetProperty("instances").EnumerateArray()
             .Select(v => v.GetString()).ToList());
@@ -798,7 +798,7 @@ public class InstanceListTests : IDisposable
         // a hand-written instance.cfg without an InstanceType key (old instances)
         var dir = Path.Combine(_instancesDir, "notype");
         Directory.CreateDirectory(dir);
-        File.WriteAllText(Path.Combine(dir, "instance.cfg"), "name=NoType\n");
+        await File.WriteAllTextAsync(Path.Combine(dir, "instance.cfg"), "name=NoType\n");
         await TestLegacyConversion.ConvertAsync(new AbsolutePath(_instancesDir));
 
         var list = CreateList();
@@ -847,7 +847,7 @@ public class InstanceListTests : IDisposable
             ["InstanceType=OneSix", "name=U", "uuid=0123456789abcdef0123456789abcdef"]);
         await TestLegacyConversion.ConvertOneAsync(new AbsolutePath(played));
         File.Delete(Path.Combine(played, "playtime.json"));
-        File.WriteAllText(Path.Combine(played, "instance-state.json"),
+        await File.WriteAllTextAsync(Path.Combine(played, "instance-state.json"),
             """{"stateVersion":1,"lastLaunchTime":1700000000000,"lastTimePlayed":120,"totalTimePlayed":3600}""");
 
         var state = TestLauncherState.Create();
@@ -885,7 +885,7 @@ public class InstanceListTests : IDisposable
         Assert.Contains(".tmp", staging);
         Assert.True(Directory.Exists(staging));
 
-        File.WriteAllText(Path.Combine(staging, "instance.cfg"), "InstanceType=OneSix\nname=Staged Instance\n");
+        await File.WriteAllTextAsync(Path.Combine(staging, "instance.cfg"), "InstanceType=OneSix\nname=Staged Instance\n");
         // the migration pass a cfg-only staging directory goes through before the commit
         await TestLegacyConversion.ConvertOneAsync(new AbsolutePath(staging));
 
@@ -900,7 +900,7 @@ public class InstanceListTests : IDisposable
         await LoadListAndGroupsAsync(list);
         Assert.NotNull(list.GetInstanceById("Staged Instance"));
         Assert.Equal("StagedGroup", list.GetInstanceGroup("Staged Instance"));
-        using var doc = JsonDocument.Parse(File.ReadAllText(_groupFile));
+        using var doc = JsonDocument.Parse(await File.ReadAllTextAsync(_groupFile));
         Assert.Equal(["Staged Instance"], doc.RootElement.GetProperty("groups")
             .GetProperty("StagedGroup").GetProperty("instances").EnumerateArray()
             .Select(v => v.GetString()).ToList());
@@ -965,7 +965,7 @@ public class InstanceListTests : IDisposable
         var stagingPath = list.GetStagedInstancePath(default);
         Assert.NotNull(stagingPath);
         var staging = stagingPath.Value.Value;
-        File.WriteAllText(Path.Combine(staging, "instance.cfg"), "InstanceType=OneSix\nname=Taken\n");
+        await File.WriteAllTextAsync(Path.Combine(staging, "instance.cfg"), "InstanceType=OneSix\nname=Taken\n");
 
         Assert.True(await list.CommitStagedInstanceAsync(staging, task, ""));
         // FS::DirNameFromString picked the next free folder name
@@ -997,7 +997,7 @@ public class InstanceListTests : IDisposable
         var otherDir = Path.Combine(_root, "other-instances");
         Directory.CreateDirectory(otherDir);
         Directory.CreateDirectory(Path.Combine(otherDir, "in-new"));
-        File.WriteAllText(Path.Combine(otherDir, "in-new", "instance.cfg"), "InstanceType=OneSix\nname=New\n");
+        await File.WriteAllTextAsync(Path.Combine(otherDir, "in-new", "instance.cfg"), "InstanceType=OneSix\nname=New\n");
         await TestLegacyConversion.ConvertOneAsync(new AbsolutePath(Path.Combine(otherDir, "in-new")));
 
         await list.SetInstanceDirsAsync([new AbsolutePath(otherDir)]);
@@ -1047,7 +1047,7 @@ public class InstanceListTests : IDisposable
         // ...and the conversion persisted (the dual-track write landed the uuid form, at the
         // descriptor root — linkedInstances is instance data, not config)
         using (var doc = JsonDocument.Parse(
-                   File.ReadAllText(Path.Combine(_instancesDir, "link", "instance.json"))))
+                   await File.ReadAllTextAsync(Path.Combine(_instancesDir, "link", "instance.json"))))
         {
             Assert.Equal([baseInst.Uuid!], doc.RootElement
                 .GetProperty("linkedInstances")
@@ -1072,13 +1072,13 @@ public class InstanceListTests : IDisposable
         // unresolvable: kept verbatim — the persisted payload still carries the raw dirname
         // (only the uuid identity write of the fresh construction touched the file)
         Assert.Equal(["ghost"], late.GetLinkedInstances());
-        var afterFirstLoad = File.ReadAllText(
+        var afterFirstLoad = await File.ReadAllTextAsync(
             Path.Combine(_instancesDir, "late-link", "instance.json"));
         Assert.Contains("ghost", afterFirstLoad);
 
         // a converged list must not rewrite: another round without the target changes nothing
         await LoadListAndGroupsAsync(list);
-        Assert.Equal(afterFirstLoad, File.ReadAllText(
+        Assert.Equal(afterFirstLoad, await File.ReadAllTextAsync(
             Path.Combine(_instancesDir, "late-link", "instance.json")));
 
         // the target appears; the next discovery round converts

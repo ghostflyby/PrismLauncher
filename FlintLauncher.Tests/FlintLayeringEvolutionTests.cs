@@ -128,11 +128,11 @@ public class FlintLayeringEvolutionTests : IDisposable
         var store = NewStore();
         var decisions = NewDecisions();
         await FlintLayeringEvolution.RunAsync(store, decisions);
-        var roamableBytes = ConfigPath.ReadAllText();
+        var roamableBytes = await ConfigPath.ReadAllTextAsync();
 
         // the sealed pass returns immediately — a second call never rewrites
         Assert.Empty(await FlintLayeringEvolution.RunAsync(store, decisions));
-        Assert.Equal(roamableBytes, ConfigPath.ReadAllText());
+        Assert.Equal(roamableBytes, await ConfigPath.ReadAllTextAsync());
     }
 
     [Fact]
@@ -141,13 +141,13 @@ public class FlintLayeringEvolutionTests : IDisposable
         // the bytes are there but read as nothing: the pass has no source for their values,
         // and replacing the file would drop them — the seal must not close over it
         const string broken = """{"launcher":{"instSortMode":""";
-        ConfigPath.WriteAllText(broken);
+        await ConfigPath.WriteAllTextAsync(broken);
         var store = NewStore();
         var decisions = NewDecisions();
 
         await Assert.ThrowsAsync<IOException>(() => FlintLayeringEvolution.RunAsync(store, decisions));
 
-        Assert.Equal(broken, ConfigPath.ReadAllText());
+        Assert.Equal(broken, await ConfigPath.ReadAllTextAsync());
         Assert.Null(await decisions.ReadAsync(FlintMigration.LayeringSourceName));
         Assert.False(LocalConfigPath.ExistsFile());
     }
@@ -166,9 +166,9 @@ public class FlintLayeringEvolutionTests : IDisposable
             Memory = FlintConfigFile.Default().Memory with { MinMemAlloc = 1111 },
             Launcher = FlintConfigFile.Default().Launcher with { InstSortMode = "LastLaunch" },
         };
-        ConfigPath.WriteAllText(JsonSerializer.Serialize(legacy, StoreJsonContext.Default.FlintConfigFile));
+        await ConfigPath.WriteAllTextAsync(JsonSerializer.Serialize(legacy, StoreJsonContext.Default.FlintConfigFile));
         (_dir / ".local").CreateDirectory();
-        LocalConfigPath.WriteAllText("""{"memory":{"minMemAlloc":2048}}""");
+        await LocalConfigPath.WriteAllTextAsync("""{"memory":{"minMemAlloc":2048}}""");
 
         var store = NewStore();
         var decisions = NewDecisions();
@@ -188,19 +188,19 @@ public class FlintLayeringEvolutionTests : IDisposable
         // files are in the store's own serialization, so the no-op is byte-exact), and
         // the seal lands without clearing the local file
         (_dir / ".local").CreateDirectory();
-        LocalConfigPath.WriteAllText(JsonSerializer.Serialize(
+        await LocalConfigPath.WriteAllTextAsync(JsonSerializer.Serialize(
             new FlintConfigFile { Memory = new MemoryConfig { MinMemAlloc = 2048 } },
             StoreJsonContext.Default.FlintConfigFile));
-        ConfigPath.WriteAllText(JsonSerializer.Serialize(
+        await ConfigPath.WriteAllTextAsync(JsonSerializer.Serialize(
             new FlintConfigFile { Launcher = new LauncherConfig { InstSortMode = "LastLaunch" } },
             StoreJsonContext.Default.FlintConfigFile));
-        var localBytes = LocalConfigPath.ReadAllText();
+        var localBytes = await LocalConfigPath.ReadAllTextAsync();
 
         var store = NewStore();
         var decisions = NewDecisions();
         Assert.Empty(await FlintLayeringEvolution.RunAsync(store, decisions));
 
-        Assert.Equal(localBytes, LocalConfigPath.ReadAllText());
+        Assert.Equal(localBytes, await LocalConfigPath.ReadAllTextAsync());
         Assert.Equal("LastLaunch", Parsed(ConfigPath).GetProperty("launcher").GetProperty("instSortMode").GetString());
         Assert.NotNull(await decisions.ReadAsync(FlintMigration.LayeringSourceName));
     }
@@ -214,7 +214,7 @@ public class FlintLayeringEvolutionTests : IDisposable
         // as unset — the explicitness of a value equal to the default is lost (the value
         // is unchanged, the behavior is invisible), and the safe side is pinned here
         (_dir / ".local").CreateDirectory();
-        LocalConfigPath.WriteAllText("""{"launcher":{},"memory":{"minMemAlloc":512,"maxMemAlloc":2048}}""");
+        await LocalConfigPath.WriteAllTextAsync("""{"launcher":{},"memory":{"minMemAlloc":512,"maxMemAlloc":2048}}""");
         var store = NewStore();
         var decisions = NewDecisions();
 

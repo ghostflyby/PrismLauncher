@@ -524,7 +524,7 @@ public class PrismSourceDetectorTests : IDisposable
     {
         var prism = Path.Combine(_root, "PrismLauncher");
         Directory.CreateDirectory(Path.Combine(prism, "instances", "one"));
-        File.WriteAllText(Path.Combine(prism, "prismlauncher.cfg"), "x");
+        await File.WriteAllTextAsync(Path.Combine(prism, "prismlauncher.cfg"), "x");
 
         var candidates = await PrismSourceDetector.DetectAsync(new AbsolutePath(_root), [new AbsolutePath(_root)]);
 
@@ -540,8 +540,8 @@ public class PrismSourceDetectorTests : IDisposable
     {
         var prism = Path.Combine(_root, "PrismLauncher");
         Directory.CreateDirectory(prism);
-        File.WriteAllText(Path.Combine(prism, "prismlauncher.cfg"), "x");
-        File.WriteAllText(Path.Combine(_root, "prism_nomigrate.txt"), "");
+        await File.WriteAllTextAsync(Path.Combine(prism, "prismlauncher.cfg"), "x");
+        await File.WriteAllTextAsync(Path.Combine(_root, "prism_nomigrate.txt"), "");
 
         var candidates = await PrismSourceDetector.DetectAsync(new AbsolutePath(_root), [new AbsolutePath(_root)]);
 
@@ -558,7 +558,7 @@ public class PrismSourceDetectorTests : IDisposable
     {
         var multimc = Path.Combine(_root, PrismSourceDetector.NameToDirectory("multimc"));
         Directory.CreateDirectory(multimc);
-        File.WriteAllText(Path.Combine(multimc, "multimc.cfg"), "x");
+        await File.WriteAllTextAsync(Path.Combine(multimc, "multimc.cfg"), "x");
 
         var candidates = await PrismSourceDetector.DetectAsync(new AbsolutePath(_root), [new AbsolutePath(_root)]);
 
@@ -575,7 +575,7 @@ public class PrismSourceDetectorTests : IDisposable
     {
         var multimc = Path.Combine(_root, PrismSourceDetector.NameToDirectory("multimc"));
         Directory.CreateDirectory(multimc);
-        File.WriteAllText(Path.Combine(multimc, "mmc.cfg"), "x");
+        await File.WriteAllTextAsync(Path.Combine(multimc, "mmc.cfg"), "x");
 
         var candidates = await PrismSourceDetector.DetectAsync(new AbsolutePath(_root), [new AbsolutePath(_root)]);
 
@@ -590,8 +590,8 @@ public class PrismSourceDetectorTests : IDisposable
     {
         var multimc = Path.Combine(_root, PrismSourceDetector.NameToDirectory("multimc"));
         Directory.CreateDirectory(multimc);
-        File.WriteAllText(Path.Combine(multimc, "multimc.cfg"), "x");
-        File.WriteAllText(Path.Combine(multimc, "mmc.cfg"), "x");
+        await File.WriteAllTextAsync(Path.Combine(multimc, "multimc.cfg"), "x");
+        await File.WriteAllTextAsync(Path.Combine(multimc, "mmc.cfg"), "x");
 
         var hit = Assert.Single(await PrismSourceDetector.DetectAsync(new AbsolutePath(_root), [new AbsolutePath(_root)]));
 
@@ -619,7 +619,7 @@ public class PrismSourceDetectorTests : IDisposable
     {
         var prism = Path.Combine(_root, "PrismLauncher");
         Directory.CreateDirectory(prism);
-        File.WriteAllText(Path.Combine(prism, "prismlauncher.cfg"), "x");
+        await File.WriteAllTextAsync(Path.Combine(prism, "prismlauncher.cfg"), "x");
         var configRoot = Path.Combine(_root, "config");
         Directory.CreateDirectory(configRoot);
         var flintJson = Path.Combine(configRoot, "flint.json");
@@ -630,7 +630,7 @@ public class PrismSourceDetectorTests : IDisposable
         Assert.False(before.TargetHasOwnConfig);
 
         // Flint's own config appears → the C++ existing-data protection fires
-        File.WriteAllText(flintJson, "{}");
+        await File.WriteAllTextAsync(flintJson, "{}");
         var hit = Assert.Single(await PrismSourceDetector.DetectAsync(new AbsolutePath(_root), [new AbsolutePath(_root)], null, new AbsolutePath(flintJson)));
         Assert.Equal(DataMigration.MigrationDecision.CurrentDataExists, hit.Decision);
         Assert.True(hit.TargetHasOwnConfig);

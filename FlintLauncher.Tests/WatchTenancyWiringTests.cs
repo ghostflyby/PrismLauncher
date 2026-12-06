@@ -130,7 +130,7 @@ public class WatchTenancyWiringTests : IDisposable
         var saves = MaterializedDirectory.Ensure(_root / "saves")!;
         var world = saves.Path / "New World";
         world.CreateDirectory();
-        (world / "level.dat").WriteAllBytes([1, 2, 3]);
+        await (world / "level.dat").WriteAllBytesAsync([1, 2, 3]);
 
         var list = new WorldList(saves);
         list.AttachWatcher(_space);
@@ -148,7 +148,7 @@ public class WatchTenancyWiringTests : IDisposable
     public async Task ModFolderModelFollowsItsRootMove()
     {
         var mods = MaterializedDirectory.Ensure(_root / "mods")!;
-        (mods.Path / "somemod.jar").WriteAllBytes([1]);
+        await (mods.Path / "somemod.jar").WriteAllBytesAsync([1]);
 
         var model = new ModFolderModel(mods, isIndexed: false);
         model.AttachWatcher(_space);

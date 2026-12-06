@@ -159,7 +159,7 @@ public sealed class LaunchFixture : IDisposable
         {
             var homePath = Path.Combine(Root, "java-probe-homes", Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(homePath);
-            File.WriteAllText(Path.Combine(homePath, "release"), $"JAVA_VERSION=\"{version}\"\n");
+            await File.WriteAllTextAsync(Path.Combine(homePath, "release"), $"JAVA_VERSION=\"{version}\"\n");
             home = new DirectoryInfo(homePath);
         }
 

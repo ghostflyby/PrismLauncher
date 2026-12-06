@@ -164,7 +164,7 @@ public class FlintConfigStoreTests : IDisposable
     {
         // a payload written by an older schema (fewer members) keeps its stored values and
         // takes the record defaults for the absent ones — no nulls reach the resolved view
-        ConfigPath.WriteAllText(
+        await ConfigPath.WriteAllTextAsync(
             """{"launcher":{"numberOfConcurrentTasks":3},"memory":{"minMemAlloc":768}}""");
         var store = NewStore();
         Assert.Equal(3, store.Current.Launcher.NumberOfConcurrentTasks);
@@ -213,13 +213,13 @@ public class FlintConfigStoreTests : IDisposable
         await store.SetAsync("ProxyPort", 0);         // explicit 0
         await store.SetAsync("MinMemAlloc", 1024);
 
-        var roamable = JsonDocument.Parse(ConfigPath.ReadAllText()).RootElement;
+        var roamable = JsonDocument.Parse(await ConfigPath.ReadAllTextAsync()).RootElement;
         Assert.Equal(60, roamable.GetProperty("launcher").GetProperty("requestTimeout").GetInt32());
         Assert.False(roamable.GetProperty("console").GetProperty("showConsole").GetBoolean());
         Assert.False(roamable.GetProperty("launcher").TryGetProperty("numberOfConcurrentTasks", out _));
         Assert.False(roamable.GetProperty("console").TryGetProperty("showConsoleOnError", out _));
 
-        var local = JsonDocument.Parse(LocalConfigPath.ReadAllText()).RootElement;
+        var local = JsonDocument.Parse(await LocalConfigPath.ReadAllTextAsync()).RootElement;
         Assert.Equal("", local.GetProperty("commands").GetProperty("preLaunchCommand").GetString());
         Assert.Equal(0, local.GetProperty("proxy").GetProperty("proxyPort").GetInt32());
         Assert.Equal(1024, local.GetProperty("memory").GetProperty("minMemAlloc").GetInt32());
@@ -238,14 +238,14 @@ public class FlintConfigStoreTests : IDisposable
     {
         var store = NewStore();
         await store.SetAsync("MinMemAlloc", 3072);
-        Assert.Equal(3072, JsonDocument.Parse(LocalConfigPath.ReadAllText()).RootElement
+        Assert.Equal(3072, JsonDocument.Parse(await LocalConfigPath.ReadAllTextAsync()).RootElement
             .GetProperty("memory").GetProperty("minMemAlloc").GetInt32());
 
         // Reset clears to the unset state: the member leaves the file and inherits the
         // fold's default again
         await store.ResetAsync("MinMemAlloc");
         Assert.Equal(512, store.Current.Memory.MinMemAlloc);
-        Assert.False(JsonDocument.Parse(LocalConfigPath.ReadAllText()).RootElement
+        Assert.False(JsonDocument.Parse(await LocalConfigPath.ReadAllTextAsync()).RootElement
             .GetProperty("memory").TryGetProperty("minMemAlloc", out _));
     }
 
@@ -268,8 +268,8 @@ public class FlintConfigStoreTests : IDisposable
         // each file carries exactly its placement set (parsed shape, not byte offsets;
         // the unset domains serialize as empty objects — WhenWritingNull drops their
         // null members)
-        var local = JsonDocument.Parse(LocalConfigPath.ReadAllText()).RootElement;
-        var roamable = JsonDocument.Parse(ConfigPath.ReadAllText()).RootElement;
+        var local = JsonDocument.Parse(await LocalConfigPath.ReadAllTextAsync()).RootElement;
+        var roamable = JsonDocument.Parse(await ConfigPath.ReadAllTextAsync()).RootElement;
         Assert.Equal("HTTP", local.GetProperty("proxy").GetProperty("proxyType").GetString());
         Assert.Equal("proxy.corp", local.GetProperty("proxy").GetProperty("proxyAddr").GetString());
         Assert.False(local.GetProperty("launcher").EnumerateObject().Any());
@@ -283,9 +283,9 @@ public class FlintConfigStoreTests : IDisposable
         // the transition overlap: the pre-split flint.json still carries the non-roaming
         // members; until the launch evolution moves them, a value the non-roaming file
         // carries wins over the stale copy (the fold folds local last)
-        ConfigPath.WriteAllText("""{"proxy":{"proxyPort":1111},"launcher":{"requestTimeout":5}}""");
+        await ConfigPath.WriteAllTextAsync("""{"proxy":{"proxyPort":1111},"launcher":{"requestTimeout":5}}""");
         (_dir / ".local").CreateDirectory();
-        LocalConfigPath.WriteAllText("""{"proxy":{"proxyPort":2222}}""");
+        await LocalConfigPath.WriteAllTextAsync("""{"proxy":{"proxyPort":2222}}""");
         var store = NewStore();
         Assert.Equal(2222, store.Current.Proxy.ProxyPort);
         Assert.Equal(5, store.Current.Launcher.RequestTimeout);
@@ -301,7 +301,7 @@ public class FlintConfigStoreTests : IDisposable
 
         // an external edit of the roamable file is adopted; the untouched local file keeps
         // its payload (the resolved union folds both)
-        ConfigPath.WriteAllText("""{"launcher":{"requestTimeout":120}}""");
+        await ConfigPath.WriteAllTextAsync("""{"launcher":{"requestTimeout":120}}""");
         Assert.True(await store.ReloadAsync());
         Assert.Equal(120, store.Current.Launcher.RequestTimeout);
         Assert.Equal(1, commits);
@@ -317,7 +317,7 @@ public class FlintConfigStoreTests : IDisposable
         Assert.Equal("corpus", store.Current.Proxy.ProxyUser);
 
         // an external edit of the local file is adopted as well; the roamable edit survives
-        LocalConfigPath.WriteAllText("""{"proxy":{"proxyPort":3128}}""");
+        await LocalConfigPath.WriteAllTextAsync("""{"proxy":{"proxyPort":3128}}""");
         Assert.True(await store.ReloadAsync());
         Assert.Equal(3128, store.Current.Proxy.ProxyPort);
         Assert.Equal(120, store.Current.Launcher.RequestTimeout);
@@ -409,7 +409,7 @@ public class FlintConfigStoreTests : IDisposable
     {
         var paths = Paths;
         paths.DataRoot.CreateDirectory();
-        (paths.DataRoot / "prismlauncher.cfg").WriteAllText("""
+        await (paths.DataRoot / "prismlauncher.cfg").WriteAllTextAsync("""
                                                                              [General]
                                                                              ConfigVersion=1.3
                                                                              NumberOfConcurrentTasks=4
@@ -448,8 +448,8 @@ public class FlintConfigStoreTests : IDisposable
         Assert.Equal("corpus", store.Current.Proxy.ProxyUser);
         Assert.Equal("zh_CN", store.Current.Language.Language);
         // secrets must NOT be config members (the format carries no secret fields)
-        Assert.DoesNotContain("hunter2", ConfigPath.ReadAllText());
-        Assert.DoesNotContain("mr-token", ConfigPath.ReadAllText());
+        Assert.DoesNotContain("hunter2", await ConfigPath.ReadAllTextAsync());
+        Assert.DoesNotContain("mr-token", await ConfigPath.ReadAllTextAsync());
 
         // (1) the secret trio → the store
         Assert.Equal("hunter2", secrets.Get("ProxyPass"));
@@ -471,20 +471,20 @@ public class FlintConfigStoreTests : IDisposable
         var paths = Paths;
         paths.DataRoot.CreateDirectory();
 
-        (paths.DataRoot / "mmc.cfg").WriteAllText("[General]\nLanguage=from-mmc\n");
+        await (paths.DataRoot / "mmc.cfg").WriteAllTextAsync("[General]\nLanguage=from-mmc\n");
         Assert.EndsWith("mmc.cfg", FlintConfigImporter.FindChainFile(paths)?.Value);
 
-        (paths.DataRoot / "multimc.cfg").WriteAllText("[General]\nLanguage=from-multimc\n");
+        await (paths.DataRoot / "multimc.cfg").WriteAllTextAsync("[General]\nLanguage=from-multimc\n");
         Assert.EndsWith("multimc.cfg", FlintConfigImporter.FindChainFile(paths)?.Value);
 
-        (paths.DataRoot / "polymc.cfg").WriteAllText("[General]\nLanguage=from-polymc\n");
+        await (paths.DataRoot / "polymc.cfg").WriteAllTextAsync("[General]\nLanguage=from-polymc\n");
         Assert.EndsWith("polymc.cfg", FlintConfigImporter.FindChainFile(paths)?.Value);
 
-        (paths.DataRoot / "prismlauncher.cfg").WriteAllText("[General]\nLanguage=from-prism\n");
+        await (paths.DataRoot / "prismlauncher.cfg").WriteAllTextAsync("[General]\nLanguage=from-prism\n");
         Assert.EndsWith("prismlauncher.cfg", FlintConfigImporter.FindChainFile(paths)?.Value);
 
         // the config root outranks the flat data root for the same name
-        (paths.ConfigRoot / "flint.cfg").WriteAllText("[General]\nLanguage=from-flint\n");
+        await (paths.ConfigRoot / "flint.cfg").WriteAllTextAsync("[General]\nLanguage=from-flint\n");
         Assert.EndsWith("flint.cfg", FlintConfigImporter.FindChainFile(paths)?.Value);
 
         var store = NewStore();
@@ -499,7 +499,7 @@ public class FlintConfigStoreTests : IDisposable
     {
         var paths = Paths;
         paths.DataRoot.CreateDirectory();
-        (paths.DataRoot / "flint.cfg").WriteAllText(
+        await (paths.DataRoot / "flint.cfg").WriteAllTextAsync(
             "[General]\nMinMemAlloc=256\nProxyPass=first\n");
         var store = NewStore();
         var (secrets, state) = await NewSideStoresAsync();
@@ -511,14 +511,14 @@ public class FlintConfigStoreTests : IDisposable
         // customized — a later INI change lands nowhere, and a stored secret is never
         // overwritten (a value that coincidentally EQUALS the default is the heuristic's
         // known blind spot: only MaxMemAlloc is machine-derived, the rest are fixed)
-        (paths.DataRoot / "flint.cfg").WriteAllText(
+        await (paths.DataRoot / "flint.cfg").WriteAllTextAsync(
             "[General]\nMinMemAlloc=999\nProxyPass=second\n");
         Assert.NotNull((await FlintConfigImporter.ImportAsync(paths, store, secrets, state)).ImportedIni);
         Assert.Equal(256, store.Current.Memory.MinMemAlloc);
         Assert.Equal("first", secrets.Get("ProxyPass"));
 
         // the projection fills members still at default: an INI key the first pass missed
-        (paths.DataRoot / "flint.cfg").WriteAllText(
+        await (paths.DataRoot / "flint.cfg").WriteAllTextAsync(
             "[General]\nMinMemAlloc=999\nProxyPass=second\nRequestTimeout=90\n");
         await FlintConfigImporter.ImportAsync(paths, store, secrets, state);
         Assert.Equal(256, store.Current.Memory.MinMemAlloc);
@@ -532,7 +532,7 @@ public class FlintConfigStoreTests : IDisposable
         // default instead of landing as the coercion's 0 (docs/VALIDATION.md section 6)
         var paths = Paths;
         paths.DataRoot.CreateDirectory();
-        (paths.DataRoot / "flint.cfg").WriteAllText(
+        await (paths.DataRoot / "flint.cfg").WriteAllTextAsync(
             "[General]\nMinMemAlloc=not-a-number\nProxyPort=banana\nRequestTimeout=90\nLanguage=zh_CN\n");
         var store = NewStore();
         var (secrets, state) = await NewSideStoresAsync();
@@ -553,7 +553,7 @@ public class FlintConfigStoreTests : IDisposable
     {
         var paths = Paths;
         paths.DataRoot.CreateDirectory();
-        (paths.DataRoot / "flint.cfg").WriteAllText(
+        await (paths.DataRoot / "flint.cfg").WriteAllTextAsync(
             "[General]\nMinMemAlloc=not-a-number\nProxyPort=banana\nRequestTimeout=90\n");
         var ini = new IniFile();
         Assert.True(ini.LoadFile(paths.DataRoot / "flint.cfg"));
@@ -575,7 +575,7 @@ public class FlintConfigStoreTests : IDisposable
     {
         var paths = Paths;
         paths.DataRoot.CreateDirectory();
-        (paths.DataRoot / "flint.cfg").WriteAllText("[General]\nMinMemAlloc=999\nProxyAddr=proxy.corp\n");
+        await (paths.DataRoot / "flint.cfg").WriteAllTextAsync("[General]\nMinMemAlloc=999\nProxyAddr=proxy.corp\n");
         var store = NewStore();
         var (secrets, state) = await NewSideStoresAsync();
 
@@ -593,7 +593,7 @@ public class FlintConfigStoreTests : IDisposable
     {
         var paths = Paths;
         paths.DataRoot.CreateDirectory();
-        (paths.DataRoot / "flint.cfg").WriteAllText("""
+        await (paths.DataRoot / "flint.cfg").WriteAllTextAsync("""
                                                                      [General]
                                                                      JavaSignature=abc
                                                                      JavaArchitecture=64
@@ -621,7 +621,7 @@ public class FlintConfigStoreTests : IDisposable
         // and the wizard question stays asked. The strict "true"/"1" match read these false.
         var paths = Paths;
         paths.DataRoot.CreateDirectory();
-        (paths.DataRoot / "prismlauncher.cfg").WriteAllText("""
+        await (paths.DataRoot / "prismlauncher.cfg").WriteAllTextAsync("""
                                                                              [General]
                                                                              TotalPlayTime=999
                                                                              TotalPlayTimeMigrated=True
@@ -686,7 +686,7 @@ public class FlintConfigStoreTests : IDisposable
         // on the single pass's exact match
         var paths = Paths;
         paths.DataRoot.CreateDirectory();
-        (paths.DataRoot / "prismlauncher.cfg").WriteAllText("""
+        await (paths.DataRoot / "prismlauncher.cfg").WriteAllTextAsync("""
                                                                              [General]
                                                                              ConfigVersion=1.3
                                                                              MCWindowMaximize=true
@@ -726,7 +726,7 @@ public class FlintConfigStoreTests : IDisposable
         Assert.Null(secrets.Get("ProxyPassword"));
         Assert.Null(secrets.Get("CFKeyOverride"));
         // and never reach flint.json
-        var flintJson = ConfigPath.ReadAllText();
+        var flintJson = await ConfigPath.ReadAllTextAsync();
         Assert.DoesNotContain("oldpass", flintJson);
         Assert.DoesNotContain("cf-old", flintJson);
     }
@@ -736,7 +736,7 @@ public class FlintConfigStoreTests : IDisposable
     {
         var paths = Paths;
         paths.DataRoot.CreateDirectory();
-        (paths.DataRoot / "flint.cfg").WriteAllText("""
+        await (paths.DataRoot / "flint.cfg").WriteAllTextAsync("""
                                                                      [General]
                                                                      MinMemAlloc=1111
                                                                      MinMemoryAlloc=2222
@@ -764,9 +764,9 @@ public class FlintConfigStoreTests : IDisposable
         // a real Prism import takes the pair from the separate file
         var paths = Paths;
         paths.DataRoot.CreateDirectory();
-        (paths.DataRoot / "prismlauncher.cfg").WriteAllText(
+        await (paths.DataRoot / "prismlauncher.cfg").WriteAllTextAsync(
             "[General]\nLanguage=zh_CN\n");
-        (paths.DataRoot / "playtime.cfg").WriteAllText("""
+        await (paths.DataRoot / "playtime.cfg").WriteAllTextAsync("""
                                                                         [General]
                                                                         TotalPlayTime=654321
                                                                         TotalPlayTimeMigrated=true
@@ -786,14 +786,14 @@ public class FlintConfigStoreTests : IDisposable
     {
         var paths = Paths;
         paths.DataRoot.CreateDirectory();
-        (paths.DataRoot / "flint.cfg").WriteAllText("""
+        await (paths.DataRoot / "flint.cfg").WriteAllTextAsync("""
                                                                      [General]
                                                                      TotalPlayTime=111
                                                                      TotalPlayTimeMigrated=true
                                                                      """);
         // a half-populated playtime.cfg: only the total — the migrated flag falls back to
         // the in-chain branch, member by member
-        (paths.DataRoot / "playtime.cfg").WriteAllText(
+        await (paths.DataRoot / "playtime.cfg").WriteAllTextAsync(
             "[General]\nTotalPlayTime=222\n");
         var store = NewStore();
         var (secrets, state) = await NewSideStoresAsync();
@@ -814,7 +814,7 @@ public class FlintConfigStoreTests : IDisposable
         // JVM on the next launch (AutoInstallJava / BaseInstance consult this value)
         var paths = Paths;
         paths.DataRoot.CreateDirectory();
-        (paths.DataRoot / "prismlauncher.cfg").WriteAllText(
+        await (paths.DataRoot / "prismlauncher.cfg").WriteAllTextAsync(
             "[General]\nJavaPath=/opt/pinned-jdk\n");
         var store = NewStore();
         var (secrets, state) = await NewSideStoresAsync();
@@ -825,15 +825,15 @@ public class FlintConfigStoreTests : IDisposable
         // the derived pair materialized as EXPLICIT raw members of the roamable file (the
         // launch path reads the resolved fold — with the pair unset it would fall back to
         // the records' `?? true` and override the user's pinned JVM)
-        var written = JsonDocument.Parse(ConfigPath.ReadAllText()).RootElement;
+        var written = JsonDocument.Parse(await ConfigPath.ReadAllTextAsync()).RootElement;
         Assert.False(written.GetProperty("java").GetProperty("automaticJavaSwitch").GetBoolean());
         Assert.False(written.GetProperty("java").GetProperty("automaticJavaDownload").GetBoolean());
 
         // the derived pair is set in the raw layer: a re-run reads it set and re-derives
         // nothing (idempotent)
-        var bytes = ConfigPath.ReadAllText();
+        var bytes = await ConfigPath.ReadAllTextAsync();
         Assert.NotNull((await FlintConfigImporter.ImportAsync(paths, store, secrets, state)).ImportedIni);
-        Assert.Equal(bytes, ConfigPath.ReadAllText());
+        Assert.Equal(bytes, await ConfigPath.ReadAllTextAsync());
     }
 
     [Fact]
@@ -841,7 +841,7 @@ public class FlintConfigStoreTests : IDisposable
     {
         var paths = Paths;
         paths.DataRoot.CreateDirectory();
-        (paths.DataRoot / "prismlauncher.cfg").WriteAllText("""
+        await (paths.DataRoot / "prismlauncher.cfg").WriteAllTextAsync("""
                                                                              [General]
                                                                              JavaPath=/opt/pinned-jdk
                                                                              AutomaticJavaSwitch=true
@@ -859,7 +859,7 @@ public class FlintConfigStoreTests : IDisposable
     {
         var paths = Paths;
         paths.DataRoot.CreateDirectory();
-        (paths.DataRoot / "prismlauncher.cfg").WriteAllText(
+        await (paths.DataRoot / "prismlauncher.cfg").WriteAllTextAsync(
             "[General]\nLanguage=en\n");
         var store = NewStore();
         var (secrets, state) = await NewSideStoresAsync();
@@ -878,7 +878,7 @@ public class FlintConfigStoreTests : IDisposable
         // not touch
         var paths = Paths;
         paths.DataRoot.CreateDirectory();
-        (paths.DataRoot / "prismlauncher.cfg").WriteAllText(
+        await (paths.DataRoot / "prismlauncher.cfg").WriteAllTextAsync(
             "[General]\nAutomaticJava=false\nLanguage=zh_CN\n");
         var store = NewStore();
         var (secrets, state) = await NewSideStoresAsync();
@@ -890,7 +890,7 @@ public class FlintConfigStoreTests : IDisposable
         // the java domain does not even materialize (the resolved fold still serves the
         // automatic-java pair's default true)
         Assert.Equal("zh_CN", store.Current.Language.Language);
-        var written = JsonDocument.Parse(ConfigPath.ReadAllText()).RootElement;
+        var written = JsonDocument.Parse(await ConfigPath.ReadAllTextAsync()).RootElement;
         Assert.False(written.GetProperty("java").TryGetProperty("automaticJava", out _));
         Assert.False(written.GetProperty("java").TryGetProperty("automaticJavaSwitch", out _));
         Assert.True(store.Current.Java.AutomaticJavaSwitch);
@@ -911,7 +911,7 @@ public class FlintConfigStoreTests : IDisposable
         Assert.Null(idle.UnreadableIni);
         Assert.False(store.FilePath.ExistsFile());
 
-        (paths.DataRoot / "flint.cfg").WriteAllText("[General]\nLanguage=x\n");
+        await (paths.DataRoot / "flint.cfg").WriteAllTextAsync("[General]\nLanguage=x\n");
         Assert.NotNull((await FlintConfigImporter.ImportAsync(paths, store, secrets, state)).ImportedIni);
         Assert.NotNull((await FlintConfigImporter.ImportAsync(paths, store, secrets, state)).ImportedIni);
     }
@@ -925,26 +925,26 @@ public class FlintConfigStoreTests : IDisposable
         // INI values at all under the absence merge
         var paths = Paths;
         paths.DataRoot.CreateDirectory();
-        (paths.DataRoot / "flint.cfg").WriteAllText("[General]\nRequestTimeout=90\nMinMemAlloc=3072\n");
+        await (paths.DataRoot / "flint.cfg").WriteAllTextAsync("[General]\nRequestTimeout=90\nMinMemAlloc=3072\n");
 
         var store = NewStore();
         var (secrets, state) = await NewSideStoresAsync();
         Assert.NotNull((await FlintConfigImporter.ImportAsync(paths, store, secrets, state)).ImportedIni);
 
-        var roamable = JsonDocument.Parse(ConfigPath.ReadAllText()).RootElement;
+        var roamable = JsonDocument.Parse(await ConfigPath.ReadAllTextAsync()).RootElement;
         Assert.Equal(90, roamable.GetProperty("launcher").GetProperty("requestTimeout").GetInt32());
         Assert.False(roamable.GetProperty("launcher").TryGetProperty("numberOfConcurrentTasks", out _));
         Assert.False(roamable.GetProperty("window").EnumerateObject().Any());
-        var local = JsonDocument.Parse(LocalConfigPath.ReadAllText()).RootElement;
+        var local = JsonDocument.Parse(await LocalConfigPath.ReadAllTextAsync()).RootElement;
         Assert.Equal(3072, local.GetProperty("memory").GetProperty("minMemAlloc").GetInt32());
         Assert.False(local.GetProperty("memory").TryGetProperty("maxMemAlloc", out _));
 
         // a re-run over the now-set members merges on absence: no byte changes
-        var roamableBytes = ConfigPath.ReadAllText();
-        var localBytes = LocalConfigPath.ReadAllText();
+        var roamableBytes = await ConfigPath.ReadAllTextAsync();
+        var localBytes = await LocalConfigPath.ReadAllTextAsync();
         Assert.NotNull((await FlintConfigImporter.ImportAsync(paths, store, secrets, state)).ImportedIni);
-        Assert.Equal(roamableBytes, ConfigPath.ReadAllText());
-        Assert.Equal(localBytes, LocalConfigPath.ReadAllText());
+        Assert.Equal(roamableBytes, await ConfigPath.ReadAllTextAsync());
+        Assert.Equal(localBytes, await LocalConfigPath.ReadAllTextAsync());
     }
 
     [Fact]
@@ -956,10 +956,10 @@ public class FlintConfigStoreTests : IDisposable
         // stays on disk for the next run's retry
         var paths = Paths;
         paths.DataRoot.CreateDirectory();
-        (paths.DataRoot / "prismlauncher.cfg").WriteAllText("[General]\nLanguage=zh_CN\n");
+        await (paths.DataRoot / "prismlauncher.cfg").WriteAllTextAsync("[General]\nLanguage=zh_CN\n");
         // the pre-layering roamable file carries an explicit non-roaming member, so the
         // evolution really has a local value to save
-        ConfigPath.WriteAllText("""{"memory":{"minMemAlloc":2048}}""");
+        await ConfigPath.WriteAllTextAsync("""{"memory":{"minMemAlloc":2048}}""");
         (_dir / ".local" / "flint.json").CreateDirectory();
 
         var store = NewStore();
@@ -983,7 +983,7 @@ public class FlintConfigStoreTests : IDisposable
         Assert.EndsWith("prismlauncher.cfg", second.Config.ImportedIni);
         Assert.Equal("zh_CN", store.Current.Language.Language);
         Assert.Equal(2048, store.Current.Memory.MinMemAlloc);
-        Assert.Equal(2048, JsonDocument.Parse(LocalConfigPath.ReadAllText()).RootElement
+        Assert.Equal(2048, JsonDocument.Parse(await LocalConfigPath.ReadAllTextAsync()).RootElement
             .GetProperty("memory").GetProperty("minMemAlloc").GetInt32());
         Assert.NotNull(await decisions.ReadAsync(FlintMigration.ConfigSourceName));
     }
@@ -997,7 +997,7 @@ public class FlintConfigStoreTests : IDisposable
         // the instance conversion runs in the same pass — nothing fails the run
         var paths = Paths;
         paths.DataRoot.CreateDirectory();
-        (paths.DataRoot / "prismlauncher.cfg").WriteAllText("""
+        await (paths.DataRoot / "prismlauncher.cfg").WriteAllTextAsync("""
                                                              [General]
                                                              MinMemAlloc=not-a-number
                                                              ProxyPort=banana
@@ -1008,7 +1008,7 @@ public class FlintConfigStoreTests : IDisposable
         var instancesRoot = _dir / "instances";
         var instanceDir = instancesRoot / "garbage-inst";
         instanceDir.CreateDirectory();
-        (instanceDir / "instance.cfg").WriteAllText("[General]\nname=Garbage Inst\n");
+        await (instanceDir / "instance.cfg").WriteAllTextAsync("[General]\nname=Garbage Inst\n");
 
         var store = NewStore();
         var decisions = NewDecisions();
@@ -1039,7 +1039,7 @@ public class FlintConfigStoreTests : IDisposable
         // names every value it dropped — the half completes instead of idling
         var paths = Paths;
         paths.DataRoot.CreateDirectory();
-        (paths.DataRoot / "prismlauncher.cfg").WriteAllText("""
+        await (paths.DataRoot / "prismlauncher.cfg").WriteAllTextAsync("""
                                                              [General]
                                                              MinMemAlloc=4
                                                              ProxyPort=99999
@@ -1050,7 +1050,7 @@ public class FlintConfigStoreTests : IDisposable
         var instancesRoot = _dir / "instances";
         var instanceDir = instancesRoot / "violating-inst";
         instanceDir.CreateDirectory();
-        (instanceDir / "instance.cfg").WriteAllText(
+        await (instanceDir / "instance.cfg").WriteAllTextAsync(
             "[General]\nname=Violating Inst\nOverrideMemory=true\nMaxMemAlloc=9999999\nOverrideJavaArgs=true\nJvmArgs=-Xmx2G\n");
 
         var store = NewStore();
@@ -1091,7 +1091,7 @@ public class FlintConfigStoreTests : IDisposable
         // leaves the pair reversed the minimum is the value the import drops
         var paths = Paths;
         paths.DataRoot.CreateDirectory();
-        (paths.DataRoot / "prismlauncher.cfg").WriteAllText(
+        await (paths.DataRoot / "prismlauncher.cfg").WriteAllTextAsync(
             "[General]\nMinMemAlloc=6144\nMaxMemAlloc=2048\nLanguage=zh_CN\n");
         var store = NewStore();
         var (secrets, state) = await NewSideStoresAsync();

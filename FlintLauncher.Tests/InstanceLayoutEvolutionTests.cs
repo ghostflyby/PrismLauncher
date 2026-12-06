@@ -133,15 +133,15 @@ public class InstanceLayoutEvolutionTests : IDisposable
         // keeps its leftovers)
         Assert.Equal(3600, FileOf(dir / "playtime.json", StoreJsonContext.Default.InstancePlaytimeFile).TotalTimePlayed);
         Assert.True((dir / "instance-state.json").ExistsFile());
-        Assert.Equal(LegacyStateJson, (dir / "instance-state.json").ReadAllText());
+        Assert.Equal(LegacyStateJson, await (dir / "instance-state.json").ReadAllTextAsync());
 
         // the game directory settled by a rename, content and all
         Assert.False((dir / ".minecraft").ExistsDirectory());
-        Assert.Equal("keepMe=1", (dir / "minecraft" / "options.txt").ReadAllText());
+        Assert.Equal("keepMe=1", await (dir / "minecraft" / "options.txt").ReadAllTextAsync());
 
         // the descriptor keeps its data and carries the version stamp — the config members
         // are gone from the bytes, and the misc-carried type and links moved to the root
-        var json = (dir / "instance.json").ReadAllText();
+        var json = await (dir / "instance.json").ReadAllTextAsync();
         Assert.DoesNotContain("\"launch\"", json);
         Assert.DoesNotContain("\"misc\"", json);
         var descriptor = DescriptorOf(dir);
@@ -163,12 +163,12 @@ public class InstanceLayoutEvolutionTests : IDisposable
     {
         var dir = Dir("both");
         dir.CreateDirectory();
-        (dir / "instance.json").WriteAllText(
+        await (dir / "instance.json").WriteAllTextAsync(
             """{"identity":{"name":"Both"},"misc":{"instanceType":"OneSix"}}""");
         (dir / ".minecraft").CreateDirectory();
-        (dir / ".minecraft" / "dot.txt").WriteAllText("dot");
+        await (dir / ".minecraft" / "dot.txt").WriteAllTextAsync("dot");
         (dir / "minecraft").CreateDirectory();
-        (dir / "minecraft" / "plain.txt").WriteAllText("plain");
+        await (dir / "minecraft" / "plain.txt").WriteAllTextAsync("plain");
 
         var sink = new TestLogSink();
         var factory = LoggerFactory.Create(builder => builder.AddProvider(sink));
@@ -199,15 +199,15 @@ public class InstanceLayoutEvolutionTests : IDisposable
         var dir = Dir("evolved");
         WriteFullFixture(dir);
         Assert.Equal(1, (await InstanceLayoutEvolution.EvolveAsync([_instancesDir], TestInstanceEnvironment.Default())).Converted);
-        var descriptorBytes = (dir / "instance.json").ReadAllBytes();
-        var roamableBytes = (dir / "settings.json").ReadAllBytes();
+        var descriptorBytes = await (dir / "instance.json").ReadAllBytesAsync();
+        var roamableBytes = await (dir / "settings.json").ReadAllBytesAsync();
 
         // the version gate: a second pass finds nothing pending and rewrites nothing
         var second = await InstanceLayoutEvolution.EvolveAsync([_instancesDir], TestInstanceEnvironment.Default());
         Assert.Equal(0, second.Converted);
         Assert.Equal(0, second.Failed);
-        Assert.Equal(descriptorBytes, (dir / "instance.json").ReadAllBytes());
-        Assert.Equal(roamableBytes, (dir / "settings.json").ReadAllBytes());
+        Assert.Equal(descriptorBytes, await (dir / "instance.json").ReadAllBytesAsync());
+        Assert.Equal(roamableBytes, await (dir / "settings.json").ReadAllBytesAsync());
     }
 
     [Fact]
@@ -220,9 +220,9 @@ public class InstanceLayoutEvolutionTests : IDisposable
         var dir = Dir("interrupted");
         dir.CreateDirectory();
         (dir / ".local").CreateDirectory();
-        (dir / ".local" / "settings.json").WriteAllText(
+        await (dir / ".local" / "settings.json").WriteAllTextAsync(
             """{"launch":{"memory":{"maxMemAlloc":2048}}}""");
-        (dir / "instance.json").WriteAllText(LegacyWholeJson);
+        await (dir / "instance.json").WriteAllTextAsync(LegacyWholeJson);
         (dir / ".minecraft").CreateDirectory();
 
         Assert.Equal(1, (await InstanceLayoutEvolution.EvolveAsync([_instancesDir], TestInstanceEnvironment.Default())).Converted);
@@ -246,7 +246,7 @@ public class InstanceLayoutEvolutionTests : IDisposable
         // must not gain empty ones (and no playtime.json without a legacy state file)
         var dir = Dir("bare");
         dir.CreateDirectory();
-        (dir / "instance.json").WriteAllText(
+        await (dir / "instance.json").WriteAllTextAsync(
             """{"identity":{"uuid":"0123456789abcdef0123456789abcdef","name":"Bare"},"misc":{"instanceType":"OneSix"}}""");
         (dir / ".minecraft").CreateDirectory();
 
@@ -271,8 +271,8 @@ public class InstanceLayoutEvolutionTests : IDisposable
         // copy only fills what the files lack
         var dir = Dir("both-set");
         dir.CreateDirectory();
-        (dir / "settings.json").WriteAllText("""{"profiler":"myprofiler"}""");
-        (dir / "instance.json").WriteAllText(LegacyWholeJson);
+        await (dir / "settings.json").WriteAllTextAsync("""{"profiler":"myprofiler"}""");
+        await (dir / "instance.json").WriteAllTextAsync(LegacyWholeJson);
 
         Assert.Equal(1, (await InstanceLayoutEvolution.EvolveAsync([_instancesDir], TestInstanceEnvironment.Default())).Converted);
 
@@ -289,7 +289,7 @@ public class InstanceLayoutEvolutionTests : IDisposable
         // family lands
         var dir = Dir("refused");
         dir.CreateDirectory();
-        (dir / "instance.json").WriteAllText(
+        await (dir / "instance.json").WriteAllTextAsync(
             """{"identity":{"name":"Refused"},"launch":{"memory":{"minMemAlloc":6144,"maxMemAlloc":4096}},"misc":{"instanceType":"OneSix"}}""");
 
         var result = await InstanceLayoutEvolution.EvolveAsync([_instancesDir], TestInstanceEnvironment.Default());
@@ -315,9 +315,9 @@ public class InstanceLayoutEvolutionTests : IDisposable
         var dir = Dir("combined");
         dir.CreateDirectory();
         (dir / ".local").CreateDirectory();
-        (dir / ".local" / "settings.json").WriteAllText(
+        await (dir / ".local" / "settings.json").WriteAllTextAsync(
             """{"launch":{"memory":{"maxMemAlloc":1024}}}""");
-        (dir / "instance.json").WriteAllText(
+        await (dir / "instance.json").WriteAllTextAsync(
             """{"identity":{"name":"Combined"},"launch":{"memory":{"minMemAlloc":6144,"maxMemAlloc":8192}},"misc":{"instanceType":"OneSix"}}""");
 
         var result = await InstanceLayoutEvolution.EvolveAsync([_instancesDir], TestInstanceEnvironment.Default());
@@ -344,13 +344,13 @@ public class InstanceLayoutEvolutionTests : IDisposable
         // itself — the live file is the slim shape then, and the evolution reads the copy
         var dir = Dir("evidence");
         dir.CreateDirectory();
-        (dir / "instance.json").WriteAllText(LegacyWholeJson);
+        await (dir / "instance.json").WriteAllTextAsync(LegacyWholeJson);
 
         var store = await InstanceDescriptorStore.CreateAsync(dir,
             new InstanceEnvironment(null, TestValidation.Validation, NullLoggerFactory.Instance));
         await store.UpdateAsync(current => current with { Identity = current.Identity with { Name = "Renamed" } });
         Assert.True(store.PreLayeringSourcePath.ExistsFile());
-        Assert.DoesNotContain("\"launch\"", (dir / "instance.json").ReadAllText());
+        Assert.DoesNotContain("\"launch\"", await (dir / "instance.json").ReadAllTextAsync());
 
         Assert.Equal(1, (await InstanceLayoutEvolution.EvolveAsync([_instancesDir], TestInstanceEnvironment.Default())).Converted);
 
@@ -402,7 +402,7 @@ public class InstanceLayoutEvolutionTests : IDisposable
         // stays pending for a repaired source, and the bytes keep their .corrupt evidence
         var dir = Dir("unparsed");
         dir.CreateDirectory();
-        (dir / "instance.json").WriteAllText(
+        await (dir / "instance.json").WriteAllTextAsync(
             """{"identity":{"name":"Unparsed"},"launch":{"memory":{"minMemAlloc":"not-a-number"}}}""");
 
         var result = await InstanceLayoutEvolution.EvolveAsync([_instancesDir], TestInstanceEnvironment.Default());
@@ -436,7 +436,7 @@ public class InstanceLayoutEvolutionTests : IDisposable
         WriteFullFixture(goodOne);
         var goodTwo = Dir("good-two");
         goodTwo.CreateDirectory();
-        (goodTwo / "instance.json").WriteAllText(LegacyWholeJson);
+        await (goodTwo / "instance.json").WriteAllTextAsync(LegacyWholeJson);
 
         var unixMode = File.GetUnixFileMode(bad.Value);
         File.SetUnixFileMode(bad.Value, UnixFileMode.UserRead | UnixFileMode.UserExecute);

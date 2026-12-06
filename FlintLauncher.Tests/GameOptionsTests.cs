@@ -126,7 +126,7 @@ public class GameOptionsTests : IDisposable
         await options.UpdateAsync(items => GameOptions.With(items, "lang", "de_de"));
 
         // the "version:" line comes FIRST (when non-zero), then every item as key:value\n
-        Assert.Equal("version:3583\nlang:de_de\nmusic:0.53212\n", path.ReadAllText());
+        Assert.Equal("version:3583\nlang:de_de\nmusic:0.53212\n", await path.ReadAllTextAsync());
     }
 
     [Fact]
@@ -136,7 +136,7 @@ public class GameOptionsTests : IDisposable
         var options = await LoadAsync(path);
 
         await options.UpdateAsync(items => GameOptions.With(items, "a", "2"));
-        Assert.Equal("a:2\n", path.ReadAllText());
+        Assert.Equal("a:2\n", await path.ReadAllTextAsync());
     }
 
     [Fact]
@@ -163,7 +163,7 @@ public class GameOptionsTests : IDisposable
         Assert.False(options.IsLoaded);
 
         await options.UpdateAsync(items => GameOptions.With(items, "a", "1"));
-        Assert.Equal("a:1\n", File.ReadAllText(path));
+        Assert.Equal("a:1\n", await File.ReadAllTextAsync(path));
     }
 
     [Fact]
@@ -174,7 +174,7 @@ public class GameOptionsTests : IDisposable
         var options = await LoadAsync(path);
 
         await options.UpdateAsync(items => items);
-        Assert.Equal(original, path.ReadAllText());
+        Assert.Equal(original, await path.ReadAllTextAsync());
     }
 
     // an edit made outside since the last read is part of what the function maps
@@ -183,11 +183,11 @@ public class GameOptionsTests : IDisposable
     {
         var path = OptionsPath("a:1\n");
         var options = await LoadAsync(path);
-        path.WriteAllText("a:1\nb:2\n");
+        await path.WriteAllTextAsync("a:1\nb:2\n");
 
         await options.UpdateAsync(items => GameOptions.With(items, "a", "9"));
 
-        Assert.Equal("a:9\nb:2\n", path.ReadAllText());
+        Assert.Equal("a:9\nb:2\n", await path.ReadAllTextAsync());
     }
 
     // ---------------------------------------------------------------- item helpers
@@ -204,7 +204,7 @@ public class GameOptionsTests : IDisposable
         Assert.NotNull(lang);
         Assert.Equal("de_de", lang.Value);
         Assert.Equal(2, options.Count);
-        Assert.Equal("lang:de_de\nfov:0.75\n", path.ReadAllText());
+        Assert.Equal("lang:de_de\nfov:0.75\n", await path.ReadAllTextAsync());
     }
 
     [Fact]
@@ -217,7 +217,7 @@ public class GameOptionsTests : IDisposable
         await options.UpdateAsync(items => items.Where(item => item.Key != "lang").ToArray());
 
         Assert.Single(options.Contents);
-        Assert.Equal("music:1.0\n", path.ReadAllText());
+        Assert.Equal("music:1.0\n", await path.ReadAllTextAsync());
     }
 
     [Fact]
@@ -225,7 +225,7 @@ public class GameOptionsTests : IDisposable
     {
         var path = OptionsPath("a:1\n");
         var options = await LoadAsync(path);
-        path.WriteAllText("version:9\nb:2\n");
+        await path.WriteAllTextAsync("version:9\nb:2\n");
         Assert.True(await options.ReloadAsync());
         Assert.Equal(9, options.Version);
         Assert.Equal("b", Assert.Single(options.Contents).Key);

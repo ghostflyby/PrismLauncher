@@ -69,7 +69,7 @@ public class FlameExportTests : IDisposable
         Assert.True(pack.WriteZip(zipPath));
         var staging = TempPath($"staging-{name}");
         Directory.CreateDirectory(staging);
-        ZipFile.ExtractToDirectory(zipPath, staging, overwriteFiles: true);
+        await ZipFile.ExtractToDirectoryAsync(zipPath, staging, overwriteFiles: true);
 
         var task = new FlameCreationTask(new AbsolutePath(staging), trustedSource: true, _global, _modrinth, _http, flame: _flameApi);
         task.SetName(name);

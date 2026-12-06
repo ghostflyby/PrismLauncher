@@ -35,10 +35,8 @@ public sealed class InstancePlaytimeStore
     private readonly AbsolutePath _legacyPath;
     private readonly ILogger _logger;
 
-    private InstancePlaytimeStore(AbsolutePath filePath, AbsolutePath legacyPath,
-        StateStore<InstancePlaytimeFile> store, ILogger logger)
+    private InstancePlaytimeStore(AbsolutePath legacyPath, StateStore<InstancePlaytimeFile> store, ILogger logger)
     {
-        FilePath = filePath;
         _legacyPath = legacyPath;
         _store = store;
         _logger = logger;
@@ -56,7 +54,7 @@ public sealed class InstancePlaytimeStore
             Format = StateFormat<InstancePlaytimeFile>.Json(StoreJsonContext.Default.InstancePlaytimeFile),
             Evolve = payload => payload is null ? null : Evolve(payload.StateVersion, payload),
         });
-        var playtime = new InstancePlaytimeStore(filePath, instanceRoot / "instance-state.json", store,
+        var playtime = new InstancePlaytimeStore(instanceRoot / "instance-state.json", store,
             environment.LoggerFactory.CreateLogger<InstancePlaytimeStore>());
         await playtime.AbsorbLegacyFileAsync();
         return playtime;
@@ -65,8 +63,6 @@ public sealed class InstancePlaytimeStore
     /// <summary>The current snapshot. Treat as immutable — mutate through
     /// <see cref="UpdateAsync"/>.</summary>
     public InstancePlaytimeFile Current => _store.Current;
-
-    public AbsolutePath FilePath { get; }
 
     public static InstancePlaytimeFile CurrentDefault() => new() { StateVersion = InstancePlaytimeFile.CurrentVersion };
 

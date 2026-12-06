@@ -283,7 +283,11 @@ public sealed class PackProfile(IPackProfileEnv env, Index? metadataIndex = null
 
             // https://github.com/PrismLauncher/PrismLauncher/issues/5209
             // FIXME upstream: HACK HACK HACK
-            _updateTaskAbort?.Cancel();
+            if (_updateTaskAbort is { } abort)
+            {
+                await abort.CancelAsync();
+            }
+
             _updateTask = null;
         }
 

@@ -242,7 +242,7 @@ public class DataMigrationTests : IDisposable
         var old = MakeDir(PolyMcConfigFile, "instances/a.zip");
         // a FILE occupies the migration records path, so every store Write throws
         var blocker = Path.Combine(_dir, "blocked-store-" + Guid.NewGuid().ToString("N"));
-        File.WriteAllText(blocker, "a file blocks the migration records directory");
+        await File.WriteAllTextAsync(blocker, "a file blocks the migration records directory");
         var decisions = new MigrationDecisionStore(new AbsolutePath(blocker));
 
         Assert.Equal(DataMigration.MigrationDecision.MarkerPresent,
@@ -305,7 +305,7 @@ public class DataMigrationTests : IDisposable
                 currentConfigFile: new AbsolutePath(flintJson)));
 
         // flint.json appears (Flint configured / INI imported) → the protection fires
-        File.WriteAllText(flintJson, "{}");
+        await File.WriteAllTextAsync(flintJson, "{}");
         Assert.Equal(DataMigration.MigrationDecision.CurrentDataExists,
             await DataMigration.DecideAsync(new AbsolutePath(current), new AbsolutePath(old), "PolyMC", PolyMcConfigFile, LauncherConfigFile,
                 currentConfigFile: new AbsolutePath(flintJson)));
