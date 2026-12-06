@@ -175,6 +175,7 @@ public class InstanceDescriptorStoreTests : IDisposable
         {
             var store = new InstanceDescriptorStore(_root,
                 new InstanceEnvironment(null, TestValidation.Validation, factory));
+            await store.Loaded;
 
             Assert.Null(store.Current.FormatVersion);
             Assert.DoesNotContain(sink.Entries,

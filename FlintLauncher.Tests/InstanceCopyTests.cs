@@ -220,6 +220,7 @@ public class InstanceCopyTests : IAsyncLifetime
         var copy = new MinecraftInstance(
             new InstanceJsonSettingsObject(new AbsolutePath(copyDir), _global.Environment),
             new AbsolutePath(copyDir));
+        await copy.InitializeAsync();
         Assert.Equal(0, copy.TotalTimePlayed());
         Assert.Equal(0, copy.LastTimePlayed());
         var stored = JsonSerializer.Deserialize(

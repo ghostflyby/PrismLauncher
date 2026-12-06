@@ -204,7 +204,9 @@ public class ConfigStoreValidationTests : IDisposable
         // stays where it belongs (the user store warned once)
         var inheriting = _dir / "inst-user-violation";
         inheriting.CreateDirectory();
-        _ = new InstanceSettingsStore(inheriting, environment);
+        var settings = new InstanceSettingsStore(inheriting, environment);
+        await user.Loaded;
+        await settings.Loaded;
 
         Assert.Empty(Warnings(sink, typeof(InstanceSettingsStore).FullName!));
         Assert.Single(Warnings(sink, typeof(FlintConfigStore).FullName!));

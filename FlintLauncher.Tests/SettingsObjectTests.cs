@@ -217,6 +217,7 @@ public class SettingsObjectTests : IDisposable
         // the migration pass materializes the instance layer before the store reads it
         await TestLegacyConversion.ConvertOneAsync(_root);
         var settings = Settings();
+        await settings.Loaded;
         settings.RegisterSetting("name", "Unnamed Instance");
         settings.RegisterSetting("notes", "");
         Assert.Equal("Legacy", Variant.AsString(settings.Get("name")));
