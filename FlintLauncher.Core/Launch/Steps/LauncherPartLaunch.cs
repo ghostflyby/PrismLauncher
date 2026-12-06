@@ -55,6 +55,7 @@ public sealed class LauncherPartLaunch : LaunchStep
     private bool _mayProceed;
     private TaskCompletionSource? _exitSignal;
     private string? _failureReason;
+    private volatile Task _playtime = Task.CompletedTask;
 
     /// <summary>The injected install root is the only layout this step reads: the
     /// jars/NewLaunch.jar lookup anchor.</summary>
@@ -170,6 +171,10 @@ public sealed class LauncherPartLaunch : LaunchStep
         // only then does the step unwind
         await _exitSignal.Task.ConfigureAwait(false);
 
+        // the exit callback issued the last recording before it signalled: the step does not
+        // end with that write in flight
+        await _playtime;
+
         // the exit callback records the reason instead of faulting the signal, so a body that
         // already unwound through cancellation leaves no unobserved exception behind
         if (_failureReason is { } failure)
@@ -240,13 +245,14 @@ public sealed class LauncherPartLaunch : LaunchStep
         }
     }
 
-    // the process callbacks cannot await: the playtime is recorded detached, and a write
-    // that failed is logged
+    // the process callbacks cannot await: each recording waits for the one before it, the
+    // last one is awaited before the step ends, and a write that failed is logged
     private void RecordPlaytime(bool running) =>
-        _ = RecordPlaytimeAsync(running);
+        _playtime = RecordPlaytimeAfter(_playtime, running);
 
-    private async Task RecordPlaytimeAsync(bool running)
+    private async Task RecordPlaytimeAfter(Task previous, bool running)
     {
+        await previous;
         try
         {
             await Parent.Instance.SetMinecraftRunningAsync(running);
