@@ -145,7 +145,7 @@ public sealed class FlintLegacyMigrationProfile : IMigrationSourceProfile
             return [];
         }
 
-        var decided = decisions is null || await decisions.ReadAsync(ProfileName) is not null;
+        var decided = decisions is not null && await decisions.ReadAsync(ProfileName) is not null;
         return
         [
             new MigrationSourceCandidate

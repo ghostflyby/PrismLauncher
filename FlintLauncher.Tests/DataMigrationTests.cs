@@ -310,4 +310,16 @@ public class DataMigrationTests : IDisposable
             await DataMigration.DecideAsync(new AbsolutePath(current), new AbsolutePath(old), "PolyMC", PolyMcConfigFile, LauncherConfigFile,
                 currentConfigFile: new AbsolutePath(flintJson)));
     }
+
+    // the record-gated remount runs when no decision store is given: the absence of a record
+    // means the source is undecided, never that it was decided
+    [Fact]
+    public async Task The_Legacy_Remount_Without_A_Decision_Store_Is_Not_Taken_As_Decided()
+    {
+        using var paths = TestFlintPaths.IndependentRoots();
+        Directory.CreateDirectory(Path.Combine(paths.DataDir.Value, "meta"));
+
+        var candidate = Assert.Single(await new FlintLegacyMigrationProfile().DetectAsync(paths.Paths, null));
+        Assert.False(candidate.DecisionRecorded);
+    }
 }
