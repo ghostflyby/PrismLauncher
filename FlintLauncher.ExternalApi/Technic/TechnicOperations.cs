@@ -78,7 +78,7 @@ public readonly record struct TechnicPackMetadataQuery(TechnicClientOptions Opti
 public readonly record struct TechnicSolderPackQuery(string SolderUrl, string Slug)
     : IApiOperation<SolderPack?>
 {
-    public HttpRequestMessage CreateRequest() => new(HttpMethod.Get, $"{SolderUrl}/modpack/{Slug}");
+    public HttpRequestMessage CreateRequest() => new(HttpMethod.Get, $"{SolderUrl.TrimEnd('/')}/modpack/{Slug}");
 
     public Exception WrapFailure(Exception failure) => new TechnicApiException(failure.Message, failure);
 
@@ -95,7 +95,7 @@ public readonly record struct TechnicSolderBuildQuery(string SolderUrl, string S
     : IApiOperation<SolderPackBuild>
 {
     public HttpRequestMessage CreateRequest() =>
-        new(HttpMethod.Get, $"{SolderUrl}/modpack/{Slug}/{Build}");
+        new(HttpMethod.Get, $"{SolderUrl.TrimEnd('/')}/modpack/{Slug}/{Build}");
 
     public Exception WrapFailure(Exception failure) => new TechnicApiException(failure.Message, failure);
 

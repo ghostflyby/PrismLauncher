@@ -22,30 +22,30 @@ using Xunit;
 namespace FlintLauncher.Tests;
 
 [Collection("FlameApi")]
-public class FlameImportTests : IDisposable
+public class FlameImportTests : IClassFixture<StubFixture<StubFlameServer>>, IDisposable
 {
     private readonly FlameClient _flameApi = new();
     private readonly ModrinthClient _modrinth;
     private readonly HttpClient _http;
     private readonly string _root = Path.Combine(Path.GetTempPath(), $"flint-flame-import-{Guid.NewGuid():N}");
     private readonly TestGlobalSettings _global = new();
-    private readonly StubFlameServer _server = new();
+    private readonly StubFlameServer _server;
 
     private readonly byte[] _downloadBytes = "resolved flame mod binary payload"u8.ToArray();
     private readonly string _downloadSha1;
 
-    public FlameImportTests()
+    public FlameImportTests(StubFixture<StubFlameServer> stub)
     {
-        (_modrinth, _http) = TestModrinthApi.Unreachable();
+        (_modrinth, _) = TestModrinthApi.Unreachable();
         Directory.CreateDirectory(_root);
-        _flameApi.Options.BaseUrl = _server.Url;
+        _server = stub.Reset();
+        _http = stub.Client;
         _downloadSha1 = Convert.ToHexString(SHA1.HashData(_downloadBytes))
             .ToLowerInvariant();
     }
 
     public void Dispose()
     {
-        _server.Dispose();
         try
         {
             Directory.Delete(_root, recursive: true);

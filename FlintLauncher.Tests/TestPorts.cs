@@ -1,8 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // SPDX-FileCopyrightText: 2026 FlintLauncher Contributors
-//
-// Flint test infrastructure (no upstream counterpart): the PortAllocator/PortLease pair —
-// the single allocation source for test TCP ports (16 call sites converged here).
 
 using System.Net;
 using System.Net.Sockets;
@@ -22,43 +19,6 @@ internal static class PortAllocator
     /// <summary>Bind an ephemeral loopback port and hold it for the caller.</summary>
     public static PortLease Reserve() => new();
 
-    /// <summary>
-    /// Start an <see cref="HttpListener"/> on a freshly reserved loopback port. HttpListener
-    /// cannot adopt the lease's socket (the documented HttpListener case of
-    /// <see cref="PortLease"/>), so the takeover keeps a Stop→Start rebind window; under a
-    /// loaded run a peer listener or a TIME_WAIT entry can take the freed port in that window
-    /// ("address already in use" — observed once per several full-suite runs on the gate).
-    /// The start therefore RETRIES on a fresh lease: every attempt gets a brand-new port, so
-    /// losing the window delays the fixture start instead of failing it.
-    /// </summary>
-    public static (HttpListener Listener, string Url) StartHttpListener()
-    {
-        var listener = new HttpListener();
-        var attempt = 1;
-        while (true)
-        {
-            string url;
-            using (var lease = Reserve())
-            {
-                url = $"http://127.0.0.1:{lease.Port}";
-            }
-
-            listener.Prefixes.Clear();
-            listener.Prefixes.Add(url + "/");
-            try
-            {
-                listener.Start();
-                return (listener, url);
-            }
-            catch (HttpListenerException) when (attempt < 8)
-            {
-                // the freed port was taken inside the rebind window — next lease, next port
-            }
-
-            attempt++;
-        }
-    }
-
     /// <summary>A held reservation of a free loopback port.</summary>
     internal sealed class PortLease : IDisposable
     {
@@ -77,8 +37,7 @@ internal static class PortAllocator
         /// <summary>
         /// Take over the reservation: hands the caller the already-bound, already-listening
         /// TcpListener itself, so no Stop/rebind — and therefore no window — ever happens.
-        /// The lease becomes inert and its Dispose is a no-op afterwards. For listeners that
-        /// cannot adopt a socket (HttpListener), dispose the lease immediately before Start().
+        /// The lease becomes inert and its Dispose is a no-op afterwards.
         /// </summary>
         public TcpListener TakeListener()
         {

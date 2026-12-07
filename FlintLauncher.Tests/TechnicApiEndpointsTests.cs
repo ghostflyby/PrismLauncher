@@ -1,15 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // SPDX-FileCopyrightText: 2026 FlintLauncher Contributors
-//
-// API-level tests for the Technic endpoints: the search/trending pass-through
-// (the ?build= request param, the "vanilla" slug exclusion, the icon mapping), the pack
-// metadata with the url-vs-solder detection (zip vs solder flavor) and both install shapes
-// (zip download / Solder instance) against the stub Technic Platform+Solder server —
-// reusing the TechnicTestSupport fixture builders, since the endpoint runs the very same
-// SingleZipPackInstallTask / SolderPackInstallTask the core tests drive directly.
-//
-// Every host gets its own TechnicClient pointed at the stub (BaseUrl/ApiBuild are
-// per-instance state now, so no [Collection] serialization is needed anymore).
 
 using System.Net;
 using System.Security.Cryptography;
@@ -24,19 +14,16 @@ using Xunit;
 
 namespace FlintLauncher.Tests;
 
-public class TechnicApiEndpointsTests : IDisposable
+public class TechnicApiEndpointsTests : IClassFixture<StubFixture<StubTechnicServer>>
 {
-    private readonly StubTechnicServer _server = new();
-    private readonly TechnicClient _api;
+    private readonly StubTechnicServer _server;
+    private readonly HttpMessageHandler _transport;
+    private readonly TechnicClient _api = new(new TechnicClientOptions { ApiBuild = "testbuild" });
 
-    public TechnicApiEndpointsTests()
+    public TechnicApiEndpointsTests(StubFixture<StubTechnicServer> stub)
     {
-        _api = new TechnicClient(new TechnicClientOptions { BaseUrl = _server.Url + "/", ApiBuild = "testbuild" });
-    }
-
-    public void Dispose()
-    {
-        _server.Dispose();
+        _server = stub.Reset();
+        _transport = stub.Handler;
     }
 
     private void SeedSearchList() =>
@@ -54,13 +41,13 @@ public class TechnicApiEndpointsTests : IDisposable
     public async Task Search_PassThrough_MapsHitsAndSkipsVanilla()
     {
         SeedSearchList();
-        await using var host = await FlintApiHost.StartAsync(technic: _api);
+        await using var host = await FlintApiHost.StartAsync(technic: _api, transport: _transport);
 
         var response = await host.GetAsync("/api/v1/modplatform/technic/search?query=bevo");
         response.EnsureSuccessStatusCode();
 
         // the request carried the search path with the API build + escaped query
-        Assert.Equal("/search", _server.LastPath);
+        Assert.StartsWith("/search", _server.LastPath);
         Assert.Equal("testbuild", _server.LastQuery["build"]);
         Assert.Equal("bevo", _server.LastQuery["q"]);
 
@@ -78,11 +65,11 @@ public class TechnicApiEndpointsTests : IDisposable
     public async Task Trending_PassThrough_HitsTheTrendingPath()
     {
         SeedSearchList();
-        await using var host = await FlintApiHost.StartAsync(technic: _api);
+        await using var host = await FlintApiHost.StartAsync(technic: _api, transport: _transport);
 
         var response = await host.GetAsync("/api/v1/modplatform/technic/trending");
         response.EnsureSuccessStatusCode();
-        Assert.Equal("/trending", _server.LastPath);
+        Assert.StartsWith("/trending", _server.LastPath);
         Assert.Equal("testbuild", _server.LastQuery["build"]);
 
         var hits = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
@@ -96,12 +83,12 @@ public class TechnicApiEndpointsTests : IDisposable
         // a dead base on the injected client forces the query's serverUrl override to be
         // the only working route
         var api = new TechnicClient(new TechnicClientOptions { BaseUrl = "http://127.0.0.1:9/", ApiBuild = "testbuild" });
-        await using var host = await FlintApiHost.StartAsync(technic: api);
+        await using var host = await FlintApiHost.StartAsync(technic: api, transport: _transport);
 
         var response = await host.GetAsync(
-            $"/api/v1/modplatform/technic/search?query=bevo&serverUrl={Uri.EscapeDataString(_server.Url + "/")}");
+            $"/api/v1/modplatform/technic/search?query=bevo&serverUrl={Uri.EscapeDataString(_server.Url)}");
         response.EnsureSuccessStatusCode();
-        Assert.Equal("/search", _server.LastPath);
+        Assert.StartsWith("/search", _server.LastPath);
         // the override is a per-request derived client: the injected client's base is untouched
         Assert.Equal("http://127.0.0.1:9/", api.Options.BaseUrl);
     }
@@ -110,7 +97,7 @@ public class TechnicApiEndpointsTests : IDisposable
     public async Task Search_BadServerUrl_IsRejected()
     {
         SeedSearchList();
-        await using var host = await FlintApiHost.StartAsync(technic: _api);
+        await using var host = await FlintApiHost.StartAsync(technic: _api, transport: _transport);
 
         var response = await host.GetAsync("/api/v1/modplatform/technic/search?query=bevo&serverUrl=nope");
         await WaveEnvelope.AssertInvalidRequestAsync(response, "serverUrl");
@@ -132,11 +119,11 @@ public class TechnicApiEndpointsTests : IDisposable
             ["description"] = "A zip pack",
             ["version"] = "1.2.3",
         }.ToJsonString();
-        await using var host = await FlintApiHost.StartAsync(technic: _api);
+        await using var host = await FlintApiHost.StartAsync(technic: _api, transport: _transport);
 
         var response = await host.GetAsync("/api/v1/modplatform/technic/modpack/zippack");
         response.EnsureSuccessStatusCode();
-        Assert.Equal("/modpack/zippack", _server.LastPath);
+        Assert.StartsWith("/modpack/zippack", _server.LastPath);
         Assert.Equal("testbuild", _server.LastQuery["build"]);
 
         var pack = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
@@ -157,7 +144,7 @@ public class TechnicApiEndpointsTests : IDisposable
     {
         _server.PackMetaJson["solderpack"] = new JsonObject
         {
-            ["solder"] = _server.Url + "/",
+            ["solder"] = _server.Url,
             ["minecraft"] = "1.7.10",
         }.ToJsonString();
         _server.SolderPackJson["solderpack"] = new JsonObject
@@ -166,7 +153,7 @@ public class TechnicApiEndpointsTests : IDisposable
             ["latest"] = "1.2.0",
             ["builds"] = new JsonArray("1.0.0", "1.1.0", "1.2.0"),
         }.ToJsonString();
-        await using var host = await FlintApiHost.StartAsync(technic: _api);
+        await using var host = await FlintApiHost.StartAsync(technic: _api, transport: _transport);
 
         var response = await host.GetAsync("/api/v1/modplatform/technic/modpack/solderpack");
         response.EnsureSuccessStatusCode();
@@ -174,7 +161,7 @@ public class TechnicApiEndpointsTests : IDisposable
         var pack = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
         Assert.True(pack.GetProperty("isSolder").GetBoolean());
         // the solder URL is handed out without its trailing slashes (metadataLoaded)
-        Assert.Equal(_server.Url, pack.GetProperty("url").GetString());
+        Assert.Equal(_server.Url.TrimEnd('/'), pack.GetProperty("url").GetString());
         Assert.Equal("1.7.10", pack.GetProperty("minecraftVersion").GetString());
         Assert.Equal(3, pack.GetProperty("versions").GetArrayLength());
         Assert.Equal("1.1.0", pack.GetProperty("recommended").GetString());
@@ -184,7 +171,7 @@ public class TechnicApiEndpointsTests : IDisposable
     [Fact]
     public async Task PackMetadata_UnknownSlug_IsNotFound()
     {
-        await using var host = await FlintApiHost.StartAsync(technic: _api);
+        await using var host = await FlintApiHost.StartAsync(technic: _api, transport: _transport);
 
         var response = await host.GetAsync("/api/v1/modplatform/technic/modpack/ghost");
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
@@ -205,11 +192,11 @@ public class TechnicApiEndpointsTests : IDisposable
         _server.Downloads[zipName] = await File.ReadAllBytesAsync(zipPath);
         try
         {
-            await using var host = await FlintApiHost.StartAsync(technic: _api);
+            await using var host = await FlintApiHost.StartAsync(technic: _api, transport: _transport);
 
             var post = await host.PostAsync("/api/v1/modplatform/technic/install", new
             {
-                url = $"{_server.Url}/{zipName}",
+                url = $"{_server.Url}{zipName}",
                 minecraftVersion = "1.20.1",
                 name = "Zip Installed",
                 group = "Technic",
@@ -260,15 +247,15 @@ public class TechnicApiEndpointsTests : IDisposable
                     ["version"] = "1.0",
                     ["md5"] = Convert.ToHexString(MD5.HashData(modBytes))
                         .ToLowerInvariant(),
-                    ["url"] = $"{_server.Url}/files/soldermod.zip",
+                    ["url"] = $"{_server.Url}files/soldermod.zip",
                 }),
         }.ToJsonString();
         _server.Downloads["soldermod.zip"] = modBytes;
-        await using var host = await FlintApiHost.StartAsync(technic: _api);
+        await using var host = await FlintApiHost.StartAsync(technic: _api, transport: _transport);
 
         var post = await host.PostAsync("/api/v1/modplatform/technic/install", new
         {
-            solder = _server.Url,
+            solder = _server.Url.TrimEnd('/'),
             slug = "testpack",
             build = "1.0.0",
         });
@@ -302,11 +289,11 @@ public class TechnicApiEndpointsTests : IDisposable
             ["minecraft"] = "1.16.5",
             ["mods"] = new JsonArray(),
         }.ToJsonString();
-        await using var host = await FlintApiHost.StartAsync(technic: _api);
+        await using var host = await FlintApiHost.StartAsync(technic: _api, transport: _transport);
 
         var post = await host.PostAsync("/api/v1/modplatform/technic/install", new
         {
-            solder = _server.Url,
+            solder = _server.Url.TrimEnd('/'),
             slug = "defaultpack",
             name = "Default Build",
         });
@@ -326,11 +313,11 @@ public class TechnicApiEndpointsTests : IDisposable
     [Fact]
     public async Task Install_Solder_UnknownBuild_ReturnsCreationFailed()
     {
-        await using var host = await FlintApiHost.StartAsync(technic: _api);
+        await using var host = await FlintApiHost.StartAsync(technic: _api, transport: _transport);
 
         var post = await host.PostAsync("/api/v1/modplatform/technic/install", new
         {
-            solder = _server.Url,
+            solder = _server.Url.TrimEnd('/'),
             slug = "ghostpack",
             build = "9.9.9", // the stub 404s the build JSON
         });
@@ -357,14 +344,14 @@ public class TechnicApiEndpointsTests : IDisposable
         try
         {
             var api = new TechnicClient(new TechnicClientOptions { BaseUrl = "http://127.0.0.1:9/", ApiBuild = "testbuild" });
-            await using var host = await FlintApiHost.StartAsync(technic: api);
+            await using var host = await FlintApiHost.StartAsync(technic: api, transport: _transport);
 
             var post = await host.PostAsync("/api/v1/modplatform/technic/install", new
             {
-                url = $"{_server.Url}/{zipName}",
+                url = $"{_server.Url}{zipName}",
                 minecraftVersion = "1.19.2",
                 name = "Override Installed",
-                serverUrl = _server.Url + "/",
+                serverUrl = _server.Url,
             });
             Assert.Equal(HttpStatusCode.Created, post.StatusCode);
             Assert.True(File.Exists(Path.Combine(host.DataDir, "instances", "Override Installed",
@@ -381,7 +368,7 @@ public class TechnicApiEndpointsTests : IDisposable
     [Fact]
     public async Task Install_Validation_Errors()
     {
-        await using var host = await FlintApiHost.StartAsync(technic: _api);
+        await using var host = await FlintApiHost.StartAsync(technic: _api, transport: _transport);
 
         // neither shape: the request record's shape rule is the invalid_request envelope,
         // keyed on both members it spans

@@ -1,72 +1,97 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // SPDX-FileCopyrightText: 2026 FlintLauncher Contributors
-//
-// Test doubles for the Flame layer tests: a stub CurseForge API/download server (free-port
-// HttpListener pattern, see StubModrinthServer) plus synthetic CurseForge manifest.zip
-// payload builders (manifest.json + overrides) and the file/project/fingerprint JSON
-// templates shared by the tests.
 
 using System.IO.Compression;
-using System.Net;
-using System.Text;
 using System.Text.Json.Nodes;
 using FlintLauncher.Core.ModPlatform.Hashing;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Extensions;
+using Microsoft.AspNetCore.Routing;
 using Xunit;
 
 namespace FlintLauncher.Tests;
 
 /// <summary>
-/// Routes a local HttpListener as a CurseForge API stub:
-///   POST /fingerprints            -> FingerprintJson
-///   POST /mods/files              -> FilesJson (batch file fetch)
-///   POST /mods                    -> ProjectsJson (batch project fetch)
-///   GET  /mods/search             -> SearchJson
-///   GET  /categories              -> CategoriesJson
-///   GET  /mods/{a}/files/{f}/changelog -> ChangelogJson
-///   GET  /mods/{id}/description   -> DescriptionJson
-///   GET  /mods/{a}/files?...      -> FilesJson (version list for update checks)
-///   GET  /mods/{a}/files/{f}      -> FileJson
-///   GET  /mods/{id}               -> ProjectJson (single project: {"data":{...}})
-///   GET  /&lt;name&gt;                 -> Downloads[name] (e.g. mod.bin; missing -> 404)
+/// A CurseForge API stub mounted with <see cref="StubFlameExtensions.UseFlameStub"/> on
+/// api.curseforge.com:
+///   POST /v1/fingerprints                     -> FingerprintJson
+///   POST /v1/mods/files                       -> FilesJson (batch file fetch)
+///   POST /v1/mods                             -> ProjectsJson (batch project fetch)
+///   GET  /v1/mods/search                      -> SearchJson
+///   GET  /v1/categories                       -> CategoriesJson
+///   GET  /v1/mods/{a}/files/{f:long}/changelog -> ChangelogJson
+///   GET  /v1/mods/{id}/description            -> DescriptionJson
+///   GET  /v1/mods/{a}/files                   -> FilesJson (version list for update checks)
+///   GET  /v1/mods/{a}/files/{f:long}          -> FileJson
+///   GET  /v1/mods/{id}                        -> ProjectJson (single project: {"data":{...}})
+///   GET  /v1/&lt;name&gt;                          -> Downloads[name] (e.g. mod.bin; missing -> 404)
 /// </summary>
-internal sealed class StubFlameServer : IDisposable
+public sealed class StubFlameServer : IWebHostStub<StubFlameServer>
 {
-    private readonly HttpListener _listener;
+    public const string BaseUrl = "https://api.curseforge.com/v1";
 
-    public StubFlameServer()
+    public static void MapEndpoints(IEndpointRouteBuilder endpoints, Func<StubFlameServer> current)
     {
-        // TestPorts owns the port lease AND the rebind-retry (HttpListener cannot adopt the
-        // lease socket, so losing the takeover window retries on a fresh port)
-        (_listener, Url) = PortAllocator.StartHttpListener();
-        _ = Task.Run(async () =>
+        var api = endpoints.MapGroup("/v1").RequireHost("api.curseforge.com");
+        api.MapPost("/fingerprints", (HttpRequest req) =>
         {
-            while (_listener.IsListening)
-            {
-                try
-                {
-                    var context = await _listener.GetContextAsync();
-                    try
-                    {
-                        Handle(context);
-                    }
-                    finally
-                    {
-                        context.Response.Close();
-                    }
-                }
-                catch (HttpListenerException)
-                {
-                    break;
-                }
-                catch (ObjectDisposedException)
-                {
-                    break;
-                }
-            }
+            var stub = current();
+            return stub.JsonAsync(req, stub.FingerprintJson);
         });
+        api.MapPost("/mods/files", (HttpRequest req) =>
+        {
+            var stub = current();
+            return stub.JsonAsync(req, stub.FilesJson);
+        });
+        api.MapPost("/mods", (HttpRequest req) =>
+        {
+            var stub = current();
+            return stub.JsonAsync(req, stub.ProjectsJson);
+        });
+        api.MapGet("/mods/search", (HttpRequest req) =>
+        {
+            var stub = current();
+            return stub.JsonAsync(req, stub.SearchJson);
+        });
+        api.MapGet("/categories", (HttpRequest req) =>
+        {
+            var stub = current();
+            return stub.JsonAsync(req, stub.CategoriesJson);
+        });
+        api.MapGet("/mods/{addonId}/files/{fileId:long}/changelog", (HttpRequest req) =>
+        {
+            var stub = current();
+            return stub.JsonAsync(req, stub.ChangelogJson);
+        });
+        api.MapGet("/mods/{id}/description", (HttpRequest req) =>
+        {
+            var stub = current();
+            return stub.JsonAsync(req, stub.DescriptionJson);
+        });
+        api.MapGet("/mods/{addonId}/files/{fileId:long}", (HttpRequest req) =>
+        {
+            var stub = current();
+            return stub.JsonAsync(req, stub.FileJson);
+        });
+        api.MapGet("/mods/{addonId}/files", (HttpRequest req) =>
+        {
+            var stub = current();
+            return stub.JsonAsync(req, stub.FilesJson);
+        });
+        api.MapGet("/mods/{id}", (HttpRequest req) =>
+        {
+            var stub = current();
+            return stub.JsonAsync(req, stub.ProjectJson);
+        });
+        api.MapGet("/{name}", (HttpRequest req, string name) => current().DownloadAsync(req, name));
     }
 
-    public string Url { get; }
+    private readonly Lock _recordLock = new();
+
+    /// <summary>The absolute base URL the stub answers on; payload builders use it for download links.</summary>
+    public string Url => BaseUrl;
 
     public string FingerprintJson { get; set; } = """{"data":{"exactMatches":[]}}""";
     public string FilesJson { get; set; } = """{"data":[]}""";
@@ -87,127 +112,62 @@ internal sealed class StubFlameServer : IDisposable
     // last request info (single-request tests only)
     public string? LastPath { get; private set; } = "";
     public Dictionary<string, string> LastQuery { get; } = new(StringComparer.Ordinal);
-    public Dictionary<string, string> LastHeaders { get; } = new(StringComparer.Ordinal);
+    public Dictionary<string, string> LastHeaders { get; } = new(StringComparer.OrdinalIgnoreCase);
     public byte[]? LastBody { get; private set; }
 
-    private void Handle(HttpListenerContext ctx)
+    internal async Task<IResult> JsonAsync(HttpRequest request, string json)
     {
-        var url = ctx.Request.Url ?? throw new InvalidOperationException("the HTTP request has no URL");
-        var path = url.PathAndQuery;
-        LastPath = url.GetComponents(UriComponents.AbsoluteUri, UriFormat.SafeUnescaped);
-        Requests.Add($"{ctx.Request.HttpMethod} {path}");
-        LastHeaders.Clear();
-        foreach (var key in ctx.Request.Headers.AllKeys)
-        {
-            if (key is not null)
-            {
-                LastHeaders[key] = ctx.Request.Headers[key] ?? "";
-            }
-        }
-
-        LastQuery.Clear();
-        foreach (var key in ctx.Request.QueryString.AllKeys)
-        {
-            if (key is not null)
-            {
-                LastQuery[key] = ctx.Request.QueryString[key] ?? "";
-            }
-        }
-
-        if (ctx.Request.HasEntityBody)
-        {
-            using var ms = new MemoryStream();
-            ctx.Request.InputStream.CopyTo(ms);
-            LastBody = ms.ToArray();
-        }
-        else
-        {
-            LastBody = null;
-        }
-
-        byte[] body;
-        if (ctx.Request.HttpMethod == "POST" && path.EndsWith("/fingerprints", StringComparison.Ordinal))
-        {
-            body = Encoding.UTF8.GetBytes(FingerprintJson);
-        }
-        else if (ctx.Request.HttpMethod == "POST" && path.EndsWith("/mods/files", StringComparison.Ordinal))
-        {
-            body = Encoding.UTF8.GetBytes(FilesJson);
-        }
-        else if (ctx.Request.HttpMethod == "POST" && path.EndsWith("/mods", StringComparison.Ordinal))
-        {
-            body = Encoding.UTF8.GetBytes(ProjectsJson);
-        }
-        else if (path.Contains("/mods/search", StringComparison.Ordinal))
-        {
-            body = Encoding.UTF8.GetBytes(SearchJson);
-        }
-        else if (path.Contains("/categories", StringComparison.Ordinal))
-        {
-            body = Encoding.UTF8.GetBytes(CategoriesJson);
-        }
-        else if (path.Contains("/changelog", StringComparison.Ordinal))
-        {
-            body = Encoding.UTF8.GetBytes(ChangelogJson);
-        }
-        else if (path.Contains("/description", StringComparison.Ordinal))
-        {
-            body = Encoding.UTF8.GetBytes(DescriptionJson);
-        }
-        else if (IsSingleFileGet(path))
-        {
-            body = Encoding.UTF8.GetBytes(FileJson);
-        }
-        else if (path.Contains("/files", StringComparison.Ordinal))
-        {
-            // GET /mods/{id}/files?... (the version list)
-            body = Encoding.UTF8.GetBytes(FilesJson);
-        }
-        else if (path.Contains("/mods/", StringComparison.Ordinal))
-        {
-            // GET /mods/{id}
-            body = Encoding.UTF8.GetBytes(ProjectJson);
-        }
-        else
-        {
-            var slash = path.LastIndexOf('/');
-            var name = slash >= 0 ? path[(slash + 1)..] : path;
-            if (Downloads.TryGetValue(name, out var payload))
-            {
-                body = payload;
-            }
-            else
-            {
-                ctx.Response.StatusCode = 404;
-                return;
-            }
-        }
-
-        ctx.Response.StatusCode = 200;
-        ctx.Response.ContentLength64 = body.Length;
-        ctx.Response.OutputStream.Write(body);
+        await RecordAsync(request);
+        return Results.Text(json, "application/json");
     }
 
-    // GET /mods/{addonId}/files/{fileId} — a numeric last segment after "/files/"
-    private static bool IsSingleFileGet(string path)
+    internal async Task<IResult> DownloadAsync(HttpRequest request, string name)
     {
-        var marker = path.IndexOf("/files/", StringComparison.Ordinal);
-        if (marker < 0)
-        {
-            return false;
-        }
-
-        var tail = path[(marker + "/files/".Length)..].Split('?')[0];
-        return tail.Length != 0 && tail.All(char.IsDigit);
+        await RecordAsync(request);
+        return Downloads.TryGetValue(name, out var payload)
+            ? Results.Bytes(payload)
+            : Results.NotFound();
     }
 
-    public void Dispose()
+    private async Task RecordAsync(HttpRequest request)
     {
-        try
+        var encodedUrl = request.GetEncodedUrl();
+        var requestLine = $"{request.Method} {request.Path.Value}{request.QueryString.Value}";
+        var headers = TestHttp.Headers(request);
+        var query = TestHttp.Query(request);
+        var body = await TestHttp.ReadBodyAsync(request);
+
+        lock (_recordLock)
         {
-            _listener.Close();
+            LastPath = encodedUrl;
+            Requests.Add(requestLine);
+
+            LastHeaders.Clear();
+            foreach (var (key, value) in headers)
+            {
+                LastHeaders[key] = value;
+            }
+
+            LastQuery.Clear();
+            foreach (var (key, value) in query)
+            {
+                LastQuery[key] = value;
+            }
+
+            LastBody = body.Length == 0 ? null : body;
         }
-        catch (ObjectDisposedException) { }
+    }
+}
+
+internal static class StubFlameExtensions
+{
+    /// <summary>Configures the CurseForge API stub on <c>api.curseforge.com</c> over
+    /// <see cref="Microsoft.AspNetCore.TestHost.TestServer"/>.</summary>
+    public static StubFlameServer UseFlameStub(this IWebHostBuilder builder)
+    {
+        var stub = new StubFlameServer();
+        builder.UseStubEndpoints(endpoints => StubFlameServer.MapEndpoints(endpoints, () => stub));
+        return stub;
     }
 }
 

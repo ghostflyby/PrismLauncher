@@ -1,63 +1,38 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // SPDX-FileCopyrightText: 2026 FlintLauncher Contributors
-//
-// Test doubles for the FTB App API layer tests: a stub modpacks.ch server (free-port
-// HttpListener pattern, see AtlTestSupport) serving /modpack/all, /modpack/{id} and
-// /modpack/{id}/{version} plus file downloads, and a synthetic pack/version fixture with
-// real sha1 checksums.
 
-using System.Net;
 using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json.Nodes;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
 
 namespace FlintLauncher.Tests;
 
 /// <summary>
-/// Routes a local HttpListener as an FTB App API stub:
-///   GET /modpack/all             -> ModpacksIndexJson
-///   GET /modpack/{id}            -> Modpacks[id]
-///   GET /modpack/{id}/{version}  -> Versions["{id}/{version}"]
-///   GET /&lt;anything else&gt;         -> Downloads[last path segment]
+/// An FTB App API stub mounted with <see cref="StubFtbExtensions.UseFtbStub"/> on
+/// api.feed-the-beast.com:
+///   GET /v1/modpacks/public/modpack/all             -> ModpacksIndexJson
+///   GET /v1/modpacks/public/modpack/{id}            -> Modpacks[id] (missing -> 404)
+///   GET /v1/modpacks/public/modpack/{id}/{version}  -> Versions["{id}/{version}"] (missing -> 404)
+///   GET /v1/modpacks/public/&lt;anything else&gt;         -> Downloads[last path segment] (missing -> 404)
 /// </summary>
-internal sealed class StubFtbServer : IDisposable
+public sealed class StubFtbServer : IWebHostStub<StubFtbServer>
 {
-    private readonly HttpListener _listener;
+    public const string BaseUrl = "https://api.feed-the-beast.com/v1/modpacks/public";
 
-    public StubFtbServer()
+    public static void MapEndpoints(IEndpointRouteBuilder endpoints, Func<StubFtbServer> current)
     {
-        // TestPorts owns the port lease AND the rebind-retry (HttpListener cannot adopt the
-        // lease socket, so losing the takeover window retries on a fresh port)
-        (_listener, Url) = PortAllocator.StartHttpListener();
-        _ = Task.Run(async () =>
-        {
-            while (_listener.IsListening)
-            {
-                try
-                {
-                    var context = await _listener.GetContextAsync();
-                    try
-                    {
-                        Handle(context);
-                    }
-                    finally
-                    {
-                        context.Response.Close();
-                    }
-                }
-                catch (HttpListenerException)
-                {
-                    break;
-                }
-                catch (ObjectDisposedException)
-                {
-                    break;
-                }
-            }
-        });
+        var api = endpoints.MapGroup("/v1/modpacks/public").RequireHost("api.feed-the-beast.com");
+        api.MapGet("/modpack/all", () => current().Index());
+        api.MapGet("/modpack/{id}", (string id) => current().Modpack(id));
+        api.MapGet("/modpack/{id}/{version}", (string id, string version) => current().Version(id, version));
+        api.MapGet("/{**path}", (string path) => current().Download(path));
     }
 
-    public string Url { get; }
+    /// <summary>The absolute base URL the stub answers on; payload builders use it for download links.</summary>
+    public string Url => BaseUrl;
 
     public string ModpacksIndexJson { get; set; } = """{"packs":[]}""";
 
@@ -70,62 +45,36 @@ internal sealed class StubFtbServer : IDisposable
     /// <summary>Payloads served per path segment name, e.g. Downloads["testmod.jar"].</summary>
     public Dictionary<string, byte[]> Downloads { get; } = new(StringComparer.Ordinal);
 
-    private void Handle(HttpListenerContext ctx)
+    internal IResult Index() => Results.Text(ModpacksIndexJson, "application/json");
+
+    internal IResult Modpack(string id) =>
+        Modpacks.TryGetValue(id, out var modpackJson)
+            ? Results.Text(modpackJson, "application/json")
+            : Results.NotFound();
+
+    internal IResult Version(string id, string version) =>
+        Versions.TryGetValue($"{id}/{version}", out var versionJson)
+            ? Results.Text(versionJson, "application/json")
+            : Results.NotFound();
+
+    internal IResult Download(string path)
     {
-        var url = ctx.Request.Url ?? throw new InvalidOperationException("the HTTP request has no URL");
-        var path = url.AbsolutePath;
-        var segments = path.Split('/', StringSplitOptions.RemoveEmptyEntries);
-
-        byte[] body;
-        if (segments is ["modpack", "all"])
-        {
-            body = Encoding.UTF8.GetBytes(ModpacksIndexJson);
-        }
-        else if (segments is ["modpack", _])
-        {
-            if (!Modpacks.TryGetValue(segments[1], out var modpackJson))
-            {
-                ctx.Response.StatusCode = 404;
-                return;
-            }
-
-            body = Encoding.UTF8.GetBytes(modpackJson);
-        }
-        else if (segments is ["modpack", _, _])
-        {
-            var key = $"{segments[1]}/{segments[2]}";
-            if (!Versions.TryGetValue(key, out var versionJson))
-            {
-                ctx.Response.StatusCode = 404;
-                return;
-            }
-
-            body = Encoding.UTF8.GetBytes(versionJson);
-        }
-        else
-        {
-            var name = segments.LastOrDefault() ?? "";
-            if (!Downloads.TryGetValue(name, out var payload))
-            {
-                ctx.Response.StatusCode = 404;
-                return;
-            }
-
-            body = payload;
-        }
-
-        ctx.Response.StatusCode = 200;
-        ctx.Response.ContentLength64 = body.Length;
-        ctx.Response.OutputStream.Write(body);
+        var name = path.Split('/', StringSplitOptions.RemoveEmptyEntries).LastOrDefault() ?? "";
+        return Downloads.TryGetValue(name, out var payload)
+            ? Results.Bytes(payload)
+            : Results.NotFound();
     }
+}
 
-    public void Dispose()
+internal static class StubFtbExtensions
+{
+    /// <summary>Configures the FTB App API stub on <c>api.feed-the-beast.com</c> over
+    /// <see cref="Microsoft.AspNetCore.TestHost.TestServer"/>.</summary>
+    public static StubFtbServer UseFtbStub(this IWebHostBuilder builder)
     {
-        try
-        {
-            _listener.Close();
-        }
-        catch (ObjectDisposedException) { }
+        var stub = new StubFtbServer();
+        builder.UseStubEndpoints(endpoints => StubFtbServer.MapEndpoints(endpoints, () => stub));
+        return stub;
     }
 }
 

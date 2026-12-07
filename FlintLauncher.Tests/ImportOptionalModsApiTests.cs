@@ -1,14 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // SPDX-FileCopyrightText: 2026 FlintLauncher Contributors
-//
-// API-level tests for the import optional-mods input: POST /instances/import gains
-// `optionalMods` ({manifest path: selected}) and the selection is honored by the Modrinth
-// creation task — an explicitly unselected optional file installs under its ".disabled"
-// name, a selected one under its real path (the OptionalModDialog answers, headless).
-//
-// [Collection("ModrinthApi")] matches InstanceImportTaskTests: each suite injects its own
-// ModrinthClient pointed at its own stub server, and the API host runs the very same
-// InstanceImportTask the core tests drive directly.
 
 using System.Net;
 using System.Text.Json;
@@ -18,23 +9,23 @@ using Xunit;
 namespace FlintLauncher.Tests;
 
 [Collection("ModrinthApi")]
-public class ImportOptionalModsApiTests : IDisposable
+public class ImportOptionalModsApiTests : IClassFixture<StubFixture<StubModrinthServer>>, IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), $"flint-import-api-{Guid.NewGuid():N}");
-    private readonly StubModrinthServer _server = new();
-
+    private readonly StubModrinthServer _server;
+    private readonly HttpMessageHandler _transport;
     private readonly ModrinthClient _modrinth;
 
-    public ImportOptionalModsApiTests()
+    public ImportOptionalModsApiTests(StubFixture<StubModrinthServer> stub)
     {
         Directory.CreateDirectory(_root);
-        _modrinth = TestModrinthApi.At(_server.Url).Client;
-        _modrinth.DownloadHost = "127.0.0.1";
+        _server = stub.Reset();
+        _transport = stub.Handler;
+        _modrinth = new ModrinthClient { DownloadHost = new Uri(_server.Url).Host };
     }
 
     public void Dispose()
     {
-        _server.Dispose();
         try
         {
             Directory.Delete(_root, recursive: true);
@@ -76,7 +67,8 @@ public class ImportOptionalModsApiTests : IDisposable
     public async Task Unselected_Optional_Installs_Disabled()
     {
         var url = WriteMrpack();
-        await using var host = await FlintApiHost.StartAsync(_modrinth);
+        await using var host = await FlintApiHost.StartAsync(_modrinth,
+            transport: _transport);
 
         var instanceDir = await ImportAndAwait(host, url, "Opt Disabled",
             new Dictionary<string, bool> { ["mods/optional.jar"] = false });
@@ -91,7 +83,8 @@ public class ImportOptionalModsApiTests : IDisposable
     public async Task Selected_Optional_Installs_Enabled()
     {
         var url = WriteMrpack();
-        await using var host = await FlintApiHost.StartAsync(_modrinth);
+        await using var host = await FlintApiHost.StartAsync(_modrinth,
+            transport: _transport);
 
         var instanceDir = await ImportAndAwait(host, url, "Opt Selected",
             new Dictionary<string, bool> { ["mods/optional.jar"] = true });
@@ -106,7 +99,8 @@ public class ImportOptionalModsApiTests : IDisposable
     public async Task Absent_Selection_Keeps_The_Default_Disabled_Install()
     {
         var url = WriteMrpack();
-        await using var host = await FlintApiHost.StartAsync(_modrinth);
+        await using var host = await FlintApiHost.StartAsync(_modrinth,
+            transport: _transport);
 
         // no optionalMods in the body: unchanged behavior for old callers
         var instanceDir = await ImportAndAwait(host, url, "Opt Absent", null);

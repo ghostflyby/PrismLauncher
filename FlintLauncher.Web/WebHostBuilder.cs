@@ -41,6 +41,11 @@ public static class WebHostBuilder
     /// <summary>Assembles the host and runs the start-time statements; completes once every
     /// store has read its files and the instance list is loaded — the returned application
     /// serves what is on disk.</summary>
+    /// <remarks>An embedding host may pass <paramref name="transport"/> as the innermost HTTP
+    /// handler so the shared client routes its traffic elsewhere while the stack above it
+    /// (user agent, retries, timeouts) stays in place, and <paramref name="configureWebHost"/>
+    /// to customize the underlying <see cref="IWebHostBuilder"/> before the application
+    /// builds.</remarks>
     public static async Task<WebApplication> BuildWebApplicationAsync(string[] args,
         ModrinthClient? modrinth = null,
         FlameClient? flame = null,
@@ -49,7 +54,9 @@ public static class WebHostBuilder
         FtbClient? ftb = null,
         AuthEndpointsOptions? auth = null,
         FlintPaths? paths = null,
-        IReadOnlyList<AbsolutePath>? migrationSourceParents = null)
+        IReadOnlyList<AbsolutePath>? migrationSourceParents = null,
+        HttpMessageHandler? transport = null,
+        Action<IWebHostBuilder>? configureWebHost = null)
     {
         // the five-root layout; tests override to point InstallRoot (the jars/ lookup)
         // at a fixture root
@@ -67,6 +74,7 @@ public static class WebHostBuilder
         var apiAuth = ApiAuthService.Resolve(args);
 
         var builder = WebApplication.CreateSlimBuilder(args);
+        configureWebHost?.Invoke(builder.WebHost);
 
         // diagnostics channel (Application.cpp:513-528 parity): level from --log-level /
         // FLINT_LOG_LEVEL (default Information), default console provider plus the rolling
@@ -106,7 +114,9 @@ public static class WebHostBuilder
         // the host owns the persistent client and its configuration carriers: the two
         // handlers hold the proxy/user agent/retries/timeout (the applier writes them), and
         // the client over their chain is what every caller threads through
-        var primaryHandler = new NetPrimaryHandler();
+        var primaryHandler = transport is null
+            ? new NetPrimaryHandler()
+            : new NetPrimaryHandler(transport);
         var retryHandler = new RetryHandler { InnerHandler = primaryHandler };
         var http = new HttpClient(retryHandler, disposeHandler: false)
         {

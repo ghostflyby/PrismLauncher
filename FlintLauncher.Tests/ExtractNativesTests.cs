@@ -13,13 +13,15 @@
 // fixture's injected Paths root instead (the CWD-relative "assets/" fallback is gone).
 
 using System.IO.Compression;
-using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using FlintLauncher.Core.Instances;
 using FlintLauncher.Core.Launch;
 using FlintLauncher.Core.Launch.Steps;
 using FlintLauncher.Core.Net;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.TestHost;
 using TruePath;
 using TruePath.SystemIo;
 using Xunit;
@@ -291,29 +293,12 @@ public class ExtractNativesTests
         // CWD-relative — pin CWD back there so foreign chdir (API hosts) cannot break it
         Environment.CurrentDirectory = AppContext.BaseDirectory;
         using var assetsRoot = new AssetsRootRedirect();
-        using var server = new TestHttpServer(context =>
+        await using var server = await TestStubBuilderExtensions.StartStubAppAsync(endpoints =>
         {
-            var requestUrl = context.Request.Url ?? throw new InvalidOperationException("the HTTP request has no URL");
-            var path = requestUrl.AbsolutePath.TrimEnd('/');
-            byte[] payload;
-            if (path.EndsWith("/indexes/" + assetsId + ".json"))
-            {
-                payload = indexBody;
-            }
-            else if (path.EndsWith("/objects/" + objectHash[..2] + "/" + objectHash))
-            {
-                payload = objectBody;
-            }
-            else
-            {
-                context.Response.StatusCode = 404;
-                return;
-            }
-
-            context.Response.StatusCode = 200;
-            context.Response.ContentLength64 = payload.Length;
-            context.Response.OutputStream.Write(payload);
+            endpoints.MapGet($"/indexes/{assetsId}.json", () => Results.Bytes(indexBody, "application/json"));
+            endpoints.MapGet($"/objects/{objectHash[..2]}/{objectHash}", () => Results.Bytes(objectBody));
         });
+        using var client = server.GetTestClient();
 
         using var fixture = new LaunchFixture();
         // the asset index download goes through the profile's assetIndex entry (URL + sha1),
@@ -321,7 +306,7 @@ public class ExtractNativesTests
         var patch = LaunchFixture.DefaultPatchJson.Replace("\"assets\": \"5\"",
             $"\"assets\": \"{assetsId}\", \"assetIndex\": " +
             "{ \"id\": \"ID\", \"url\": \"URL/indexes/ID.json\", \"sha1\": \"SHA\", \"size\": 0, \"totalSize\": 0 }"
-                .Replace("ID", assetsId).Replace("URL", server.Url).Replace("SHA", indexSha));
+                .Replace("ID", assetsId).Replace("URL", TestStubBuilderExtensions.DefaultBaseUrl).Replace("SHA", indexSha));
         // the layout arrives through the ctor-injected store root (the instance derives its
         // assets anchors from it): the anchors read through the <BaseDirectory>/assets
         // symlink (the CWD-lexical fallback of FILE-LAYOUT §1.5), so the STORE root is
@@ -337,7 +322,7 @@ public class ExtractNativesTests
         var instanceCache = new HttpMetaCache(
             Temporary.SystemTempDirectory() / $"flint-asset-indexes-{Guid.NewGuid():N}" / "metacache.json")
         {
-            Http = TestNet.Http,
+            Http = client,
         };
         instanceCache.AddBase("asset_indexes", new AbsolutePath(Path.Combine(assetsRoot.Root, "indexes")));
         instance.MetaCache = instanceCache;
@@ -353,7 +338,7 @@ public class ExtractNativesTests
             // before the using-vars dispose
             // ReSharper disable once AccessToDisposedClosure
             task.AppendStep(new TaskStepWrapper(task,
-                cancellationToken => AssetUpdateTask.RunAsync(instance, server.Url + "/objects/",
+                cancellationToken => AssetUpdateTask.RunAsync(instance, TestStubBuilderExtensions.DefaultBaseUrl + "/objects/",
                     cancellationToken)));
 
             var outcome = await task.RunToCompletionAsync(TestContext.Current.CancellationToken);
@@ -454,59 +439,5 @@ internal sealed class AssetsRootRedirect : IDisposable
                                       or UnauthorizedAccessException)
         {
         }
-    }
-}
-
-/// <summary>Free-port HTTP stub (the NetTests pattern).</summary>
-internal sealed class TestHttpServer : IDisposable
-{
-    private readonly HttpListener _listener;
-
-    public TestHttpServer(Action<HttpListenerContext> handler)
-    {
-        // TestPorts owns the port lease AND the rebind-retry (HttpListener cannot adopt the
-        // lease socket, so losing the takeover window retries on a fresh port)
-        (_listener, Url) = PortAllocator.StartHttpListener();
-        _ = Task.Run(async () =>
-        {
-            while (_listener.IsListening)
-            {
-                try
-                {
-                    var context = await _listener.GetContextAsync();
-                    try
-                    {
-                        handler(context);
-                    }
-                    finally
-                    {
-                        context.Response.Close();
-                    }
-                }
-                catch (HttpListenerException)
-                {
-                    break;
-                }
-                catch (ObjectDisposedException)
-                {
-                    break;
-                }
-                catch (InvalidOperationException)
-                {
-                    break;
-                }
-            }
-        });
-    }
-
-    public string Url { get; }
-
-    public void Dispose()
-    {
-        try
-        {
-            _listener.Close();
-        }
-        catch (ObjectDisposedException) { }
     }
 }

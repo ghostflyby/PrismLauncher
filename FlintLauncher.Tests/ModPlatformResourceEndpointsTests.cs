@@ -1,17 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // SPDX-FileCopyrightText: 2026 FlintLauncher Contributors
-//
-// Fix-1 endpoint tests for the resource-type search pass, the categories surface and the
-// description/changelog routes (ModPlatformEndpoints), against the real in-process web host
-// (FlintApiHost) and the provider stub servers from ModrinthTestSupport/FlameTestSupport.
-//
-// Collections: the provider base URLs / Flame key provider are process-global static hooks,
-// so these classes join the suites that own them (see ModPlatformApiTests):
-//  - the flame class joins "FlameApi" (FlameClient Options.BaseUrl/ApiKey);
-//  - the modrinth class joins "ModrinthApi" (ModrinthClient Options.BaseUrl).
 
 using System.Net;
-using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using FlintLauncher.Core.Validation;
@@ -27,19 +17,16 @@ namespace FlintLauncher.Tests;
 // --------------------------------------------------------------------- flame provider surface
 
 [Collection("FlameApi")]
-public class FlintApiFlameResourceTests : IDisposable
+public class FlintApiFlameResourceTests : IClassFixture<StubFixture<StubFlameServer>>
 {
     private readonly FlameClient _flameApi = new();
-    private readonly StubFlameServer _server = new();
+    private readonly StubFlameServer _server;
+    private readonly HttpMessageHandler _transport;
 
-    public FlintApiFlameResourceTests()
+    public FlintApiFlameResourceTests(StubFixture<StubFlameServer> stub)
     {
-        _flameApi.Options.BaseUrl = _server.Url;
-    }
-
-    public void Dispose()
-    {
-        _server.Dispose();
+        _server = stub.Reset();
+        _transport = stub.Handler;
     }
 
     [Fact]
@@ -47,7 +34,7 @@ public class FlintApiFlameResourceTests : IDisposable
     {
         _server.SearchJson = """{"data":[]}""";
 
-        await using var host = await FlintApiHost.StartAsync(flame: _flameApi);
+        await using var host = await FlintApiHost.StartAsync(flame: _flameApi, transport: _transport);
         var response = await host.GetAsync("/api/v1/modplatform/flame/search?type=shaderpacks&query=shaders");
         response.EnsureSuccessStatusCode();
 
@@ -60,7 +47,7 @@ public class FlintApiFlameResourceTests : IDisposable
     {
         _server.SearchJson = """{"data":[]}""";
 
-        await using var host = await FlintApiHost.StartAsync(flame: _flameApi);
+        await using var host = await FlintApiHost.StartAsync(flame: _flameApi, transport: _transport);
         var response = await host.GetAsync("/api/v1/modplatform/flame/search?query=fabric");
         response.EnsureSuccessStatusCode();
 
@@ -74,7 +61,7 @@ public class FlintApiFlameResourceTests : IDisposable
     {
         _server.SearchJson = """{"data":[]}""";
 
-        await using var host = await FlintApiHost.StartAsync(flame: _flameApi);
+        await using var host = await FlintApiHost.StartAsync(flame: _flameApi, transport: _transport);
         var response = await host.GetAsync("/api/v1/modplatform/flame/search?type=texturepacks");
         response.EnsureSuccessStatusCode();
 
@@ -84,7 +71,7 @@ public class FlintApiFlameResourceTests : IDisposable
     [Fact]
     public async Task Flame_Search_UnknownType_IsInvalidRequest()
     {
-        await using var host = await FlintApiHost.StartAsync(flame: _flameApi);
+        await using var host = await FlintApiHost.StartAsync(flame: _flameApi, transport: _transport);
         var response = await host.GetAsync("/api/v1/modplatform/flame/search?type=floppies");
         await WaveEnvelope.AssertInvalidRequestAsync(response, "type");
     }
@@ -95,7 +82,7 @@ public class FlintApiFlameResourceTests : IDisposable
     {
         _server.SearchJson = """{"data":[]}""";
 
-        await using var host = await FlintApiHost.StartAsync(flame: _flameApi);
+        await using var host = await FlintApiHost.StartAsync(flame: _flameApi, transport: _transport);
         var response = await host.GetAsync("/api/v1/modplatform/ Flame /search?type= ShaderPacks ");
         response.EnsureSuccessStatusCode();
 
@@ -105,7 +92,7 @@ public class FlintApiFlameResourceTests : IDisposable
     [Fact]
     public async Task Flame_Search_Loader_The_Search_Does_Not_Filter_IsInvalidRequest()
     {
-        await using var host = await FlintApiHost.StartAsync(flame: _flameApi);
+        await using var host = await FlintApiHost.StartAsync(flame: _flameApi, transport: _transport);
         var response = await host.GetAsync("/api/v1/modplatform/flame/search?loader=liteloader");
         await WaveEnvelope.AssertInvalidRequestAsync(response, "loader");
     }
@@ -113,7 +100,7 @@ public class FlintApiFlameResourceTests : IDisposable
     [Fact]
     public async Task Flame_Categories_NonNumericClassId_IsInvalidRequest()
     {
-        await using var host = await FlintApiHost.StartAsync(flame: _flameApi);
+        await using var host = await FlintApiHost.StartAsync(flame: _flameApi, transport: _transport);
         var response = await host.GetAsync("/api/v1/modplatform/flame/categories?classId=twelve");
         await WaveEnvelope.AssertInvalidRequestAsync(response, "classId");
     }
@@ -121,7 +108,7 @@ public class FlintApiFlameResourceTests : IDisposable
     [Fact]
     public async Task Flame_Search_NonNumericOffset_IsABindingFailure()
     {
-        await using var host = await FlintApiHost.StartAsync(flame: _flameApi);
+        await using var host = await FlintApiHost.StartAsync(flame: _flameApi, transport: _transport);
         var response = await host.GetAsync("/api/v1/modplatform/flame/search?offset=abc");
 
         // the Int32 member binds by its type: the failed parse is a binding failure (a bare
@@ -146,7 +133,7 @@ public class FlintApiFlameResourceTests : IDisposable
                 new JsonObject { ["id"] = 406, ["name"] = "Technology" }),
         }.ToJsonString();
 
-        await using var host = await FlintApiHost.StartAsync(flame: _flameApi);
+        await using var host = await FlintApiHost.StartAsync(flame: _flameApi, transport: _transport);
         var response = await host.GetAsync("/api/v1/modplatform/flame/categories?type=mods");
         response.EnsureSuccessStatusCode();
         var categories = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
@@ -168,7 +155,7 @@ public class FlintApiFlameResourceTests : IDisposable
     {
         _server.CategoriesJson = """{"data":[]}""";
 
-        await using var host = await FlintApiHost.StartAsync(flame: _flameApi);
+        await using var host = await FlintApiHost.StartAsync(flame: _flameApi, transport: _transport);
         var response = await host.GetAsync("/api/v1/modplatform/flame/categories?classId=1234");
         response.EnsureSuccessStatusCode();
         Assert.Equal(JsonValueKind.Array,
@@ -180,7 +167,7 @@ public class FlintApiFlameResourceTests : IDisposable
     [Fact]
     public async Task Flame_Description_WrapsBody()
     {
-        await using var host = await FlintApiHost.StartAsync(flame: _flameApi);
+        await using var host = await FlintApiHost.StartAsync(flame: _flameApi, transport: _transport);
         var response = await host.GetAsync("/api/v1/modplatform/flame/mods/306612/description");
         response.EnsureSuccessStatusCode();
         var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
@@ -192,7 +179,7 @@ public class FlintApiFlameResourceTests : IDisposable
     [Fact]
     public async Task Flame_Description_NonNumericProjectId_IsInvalidRequest()
     {
-        await using var host = await FlintApiHost.StartAsync(flame: _flameApi);
+        await using var host = await FlintApiHost.StartAsync(flame: _flameApi, transport: _transport);
         var response = await host.GetAsync("/api/v1/modplatform/flame/mods/jei/description");
         await WaveEnvelope.AssertInvalidRequestAsync(response, "projectId");
     }
@@ -200,7 +187,7 @@ public class FlintApiFlameResourceTests : IDisposable
     [Fact]
     public async Task Flame_Changelog_RequiresFileId()
     {
-        await using var host = await FlintApiHost.StartAsync(flame: _flameApi);
+        await using var host = await FlintApiHost.StartAsync(flame: _flameApi, transport: _transport);
         var missing = await host.GetAsync("/api/v1/modplatform/flame/mods/306612/changelog");
         await WaveEnvelope.AssertInvalidRequestAsync(missing, "fileId");
 
@@ -349,115 +336,23 @@ public class ProviderQueryValidationTests : IDisposable
 
 // ------------------------------------------------------------------- modrinth provider surface
 
-/// <summary>
-/// A minimal free-port Modrinth stub for the routes the shared StubModrinthServer does
-/// not model: GET /tag/category (categories) and GET /project/{id}/description (the plain
-/// text body endpoint; the shared stub's /project route only handles bare project ids).
-/// </summary>
-internal sealed class StubModrinthResourceServer : IDisposable
-{
-    private readonly HttpListener _listener;
-
-    public StubModrinthResourceServer()
-    {
-        // TestPorts owns the port lease AND the rebind-retry (HttpListener cannot adopt the
-        // lease socket, so losing the takeover window retries on a fresh port)
-        (_listener, Url) = PortAllocator.StartHttpListener();
-        _ = Task.Run(async () =>
-        {
-            while (_listener.IsListening)
-            {
-                try
-                {
-                    var context = await _listener.GetContextAsync();
-                    try
-                    {
-                        Handle(context);
-                    }
-                    finally
-                    {
-                        context.Response.Close();
-                    }
-                }
-                catch (HttpListenerException)
-                {
-                    break;
-                }
-                catch (ObjectDisposedException)
-                {
-                    break;
-                }
-            }
-        });
-    }
-
-    public string Url { get; }
-
-    public string CategoriesJson { get; set; } = "[]";
-
-    public string? DescriptionText { get; set; } = "";
-
-    public string? LastPath { get; private set; } = "";
-
-    private void Handle(HttpListenerContext ctx)
-    {
-        var url = ctx.Request.Url ?? throw new InvalidOperationException("the HTTP request has no URL");
-        var path = url.PathAndQuery;
-        LastPath = path;
-
-        byte[] body;
-        if (path.EndsWith("/description", StringComparison.Ordinal))
-        {
-            body = Encoding.UTF8.GetBytes(DescriptionText ?? "");
-        }
-        else if (path.EndsWith("/tag/category", StringComparison.Ordinal))
-        {
-            body = Encoding.UTF8.GetBytes(CategoriesJson);
-        }
-        else
-        {
-            ctx.Response.StatusCode = 404;
-            return;
-        }
-
-        ctx.Response.StatusCode = 200;
-        ctx.Response.ContentLength64 = body.Length;
-        ctx.Response.OutputStream.Write(body);
-    }
-
-    public void Dispose()
-    {
-        try
-        {
-            _listener.Close();
-        }
-        catch (ObjectDisposedException) { }
-    }
-}
-
 [Collection("ModrinthApi")]
-public class FlintApiModrinthResourceTests : IDisposable
+public class FlintApiModrinthResourceTests : IClassFixture<StubFixture<StubModrinthServer>>
 {
-    private readonly StubModrinthServer _server = new();
-    private readonly StubModrinthResourceServer _resourceServer = new();
+    private readonly StubModrinthServer _server;
+    private readonly HttpMessageHandler _transport;
+    private ModrinthClient _modrinthApi = new();
 
-    private ModrinthClient _modrinthApi;
-
-    public FlintApiModrinthResourceTests()
+    public FlintApiModrinthResourceTests(StubFixture<StubModrinthServer> stub)
     {
-        _modrinthApi = TestModrinthApi.At(_server.Url).Client;
-    }
-
-    public void Dispose()
-    {
-        _server.Dispose();
-        _resourceServer.Dispose();
+        _server = stub.Reset();
+        _transport = stub.Handler;
     }
 
     [Fact]
     public async Task Modrinth_Search_TypeParam_SelectsProjectTypeFacet()
     {
-        await using var host = await FlintApiHost.StartAsync(_modrinthApi);
+        await using var host = await FlintApiHost.StartAsync(_modrinthApi, transport: _transport);
         var response = await host.GetAsync("/api/v1/modplatform/modrinth/search?type=resourcepacks");
         response.EnsureSuccessStatusCode();
 
@@ -469,7 +364,7 @@ public class FlintApiModrinthResourceTests : IDisposable
     [Fact]
     public async Task Modrinth_Search_Datapacks_Facet()
     {
-        await using var host = await FlintApiHost.StartAsync(_modrinthApi);
+        await using var host = await FlintApiHost.StartAsync(_modrinthApi, transport: _transport);
         var response = await host.GetAsync("/api/v1/modplatform/modrinth/search?type=datapacks");
         response.EnsureSuccessStatusCode();
 
@@ -487,7 +382,7 @@ public class FlintApiModrinthResourceTests : IDisposable
     [Fact]
     public async Task Modrinth_Categories_FiltersByProjectType()
     {
-        _resourceServer.CategoriesJson = new JsonArray(
+        _server.CategoriesJson = new JsonArray(
             new JsonObject
             {
                 ["name"] = "adventure",
@@ -510,8 +405,8 @@ public class FlintApiModrinthResourceTests : IDisposable
                 ["header"] = "Resolution Categories",
             }).ToJsonString();
 
-        _modrinthApi = TestModrinthApi.At(_resourceServer.Url).Client;
-        await using var host = await FlintApiHost.StartAsync(_modrinthApi);
+        _modrinthApi = new ModrinthClient();
+        await using var host = await FlintApiHost.StartAsync(_modrinthApi, transport: _transport);
         var response = await host.GetAsync("/api/v1/modplatform/modrinth/categories?type=resourcepacks");
         response.EnsureSuccessStatusCode();
         var categories = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
@@ -524,22 +419,22 @@ public class FlintApiModrinthResourceTests : IDisposable
         Assert.Equal("16x", categories[1].GetProperty("id").GetString());
         Assert.Equal("", categories[1].GetProperty("icon").GetString());
 
-        Assert.EndsWith("/tag/category", _resourceServer.LastPath);
+        Assert.EndsWith("/tag/category", _server.LastPath);
     }
 
     [Fact]
     public async Task Modrinth_Description_WrapsPlainTextBody()
     {
-        _resourceServer.DescriptionText = "This is a plain-text project body.";
+        _server.DescriptionText = "This is a plain-text project body.";
 
-        _modrinthApi = TestModrinthApi.At(_resourceServer.Url).Client;
-        await using var host = await FlintApiHost.StartAsync(_modrinthApi);
+        _modrinthApi = new ModrinthClient();
+        await using var host = await FlintApiHost.StartAsync(_modrinthApi, transport: _transport);
         var response = await host.GetAsync("/api/v1/modplatform/modrinth/mods/projId1/description");
         response.EnsureSuccessStatusCode();
         var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
 
         Assert.Equal("This is a plain-text project body.", body.GetProperty("body").GetString());
-        Assert.EndsWith("/project/projId1/description", _resourceServer.LastPath);
+        Assert.EndsWith("/project/projId1/description", _server.LastPath);
     }
 
     [Fact]

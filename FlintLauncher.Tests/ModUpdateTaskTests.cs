@@ -25,25 +25,23 @@ using Xunit;
 namespace FlintLauncher.Tests;
 
 [Collection("FlameApi")]
-public class ModUpdateTaskTests : IDisposable
+public class ModUpdateTaskTests : IClassFixture<StubFixture<StubFlameServer>>, IDisposable
 {
     private readonly FlameClient _flameApi = new();
     private readonly string _root = Path.Combine(Path.GetTempPath(), $"flint-mod-update-{Guid.NewGuid():N}");
-    private readonly StubFlameServer _server = new();
+    private readonly StubFlameServer _server;
     private readonly ModInstallTestEnv _env;
+    private readonly HttpClient _http;
 
-    public ModUpdateTaskTests()
+    public ModUpdateTaskTests(StubFixture<StubFlameServer> stub)
     {
         Directory.CreateDirectory(_root);
-        _flameApi.Options.BaseUrl = _server.Url;
+        _server = stub.Reset();
+        _http = stub.Client;
         _env = new ModInstallTestEnv(_root);
     }
 
-    public void Dispose()
-    {
-        _server.Dispose();
-        _env.Dispose();
-    }
+    public void Dispose() => _env.Dispose();
 
     private string ModsDir => Path.Combine(_root, "mods");
 
@@ -98,7 +96,7 @@ public class ModUpdateTaskTests : IDisposable
 
         // 1. check: the Flame update pass finds the newer file 789
         var check = new FlameCheckUpdate([mod], [new McVersion("1.18.2")], [ModLoaderType.Forge],
-            _ => MetadataHandler.Get(new AbsolutePath(IndexDir), "test-mod"), flame: _flameApi, http: TestNet.Http);
+            _ => MetadataHandler.Get(new AbsolutePath(IndexDir), "test-mod"), flame: _flameApi, http: _http);
         var result = await check.CheckAsync(TestContext.Current.CancellationToken);
         var update = Assert.Single(result.Updates);
 
@@ -114,7 +112,7 @@ public class ModUpdateTaskTests : IDisposable
             Name = update.Name,
             Provider = ResourceProvider.Flame,
         };
-        var download = new ResourceDownloadTask(pack, update.Version, model, TestModrinthApi.Unreachable().Client, TestModrinthApi.Unreachable().Http,
+        var download = new ResourceDownloadTask(pack, update.Version, model, TestModrinthApi.Unreachable().Client, _http,
             isIndexed: true, downloadReason: "update", instance: instance);
 
         await ModUpdateTask.ApplyAsync(model, [download], CancellationToken.None);
@@ -155,7 +153,7 @@ public class ModUpdateTaskTests : IDisposable
             HashType = "sha1",
             Hash = Sha1(goodBytes),
         };
-        var goodDownload = new ResourceDownloadTask(goodPack, goodVersion, model, TestModrinthApi.Unreachable().Client, TestModrinthApi.Unreachable().Http,
+        var goodDownload = new ResourceDownloadTask(goodPack, goodVersion, model, TestModrinthApi.Unreachable().Client, _http,
             instance: instance);
 
         // ...and one whose checksum cannot match
@@ -171,7 +169,7 @@ public class ModUpdateTaskTests : IDisposable
             HashType = "sha1",
             Hash = Sha1("totally different content"u8.ToArray()),
         };
-        var badDownload = new ResourceDownloadTask(badPack, badVersion, model, TestModrinthApi.Unreachable().Client, TestModrinthApi.Unreachable().Http,
+        var badDownload = new ResourceDownloadTask(badPack, badVersion, model, TestModrinthApi.Unreachable().Client, _http,
             instance: instance);
 
         // the batch fails (like the C++ ConcurrentTask reports at the end)...

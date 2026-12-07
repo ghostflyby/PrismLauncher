@@ -15,21 +15,28 @@ using Xunit;
 
 namespace FlintLauncher.Tests;
 
-public class ImgurTests : IDisposable
+public class ImgurTests : IClassFixture<StubFixture<PeripheralStubServer>>, IDisposable
 {
-    private readonly PeripheralStubServer _server = new();
+    private readonly PeripheralStubServer _server;
     private readonly string _dir = Path.Combine(Path.GetTempPath(), $"flint-imgur-{Guid.NewGuid():N}");
+    private readonly HttpClient _http;
+
+    public ImgurTests(StubFixture<PeripheralStubServer> stub)
+    {
+        _server = stub.Reset();
+        _http = stub.Client;
+    }
 
     /// <summary>An upload of the screenshot through a client at the given base and client id
     /// (the option defaults when null).</summary>
-    private static ImgurUpload MakeUpload(ScreenShot shot, string? baseUrl = null, string? clientId = null) =>
-        new(shot, Client(baseUrl, clientId), TestNet.Http);
+    private ImgurUpload MakeUpload(ScreenShot shot, string? baseUrl = null, string? clientId = null) =>
+        new(shot, Client(baseUrl, clientId), _http);
 
     /// <summary>An album over the screenshots through a client at the given base and client
     /// id (the option defaults when null).</summary>
-    private static ImgurAlbumCreation MakeAlbum(ImgurAlbumResult result, IReadOnlyList<ScreenShot> screenshots,
+    private ImgurAlbumCreation MakeAlbum(ImgurAlbumResult result, IReadOnlyList<ScreenShot> screenshots,
         string? baseUrl = null, string? clientId = null) =>
-        new(result, screenshots, Client(baseUrl, clientId), TestNet.Http);
+        new(result, screenshots, Client(baseUrl, clientId), _http);
 
     private static ImgurClient Client(string? baseUrl, string? clientId)
     {
@@ -49,7 +56,6 @@ public class ImgurTests : IDisposable
 
     public void Dispose()
     {
-        _server.Dispose();
         try
         {
             Directory.Delete(_dir, recursive: true);
@@ -103,10 +109,10 @@ public class ImgurTests : IDisposable
         _server.Responder = _ => (200, """{"success":true,"data":{"id":"abc123","link":"https://i.imgur.com/abc123.png","deletehash":"del789"}}""", "OK");
 
         var shot = new ScreenShot(path);
-        var upload = MakeUpload(shot, _server.BaseUrl + "/", "client-id-42");
+        var upload = MakeUpload(shot, clientId: "client-id-42");
         await upload.UploadAsync();
 
-        var request = _server.Request("/image");
+        var request = _server.Request("/3/image");
         Assert.NotNull(request);
         Assert.Equal("POST", request.Method);
         Assert.Equal("Client-ID client-id-42", request.Headers["Authorization"]);
@@ -131,7 +137,7 @@ public class ImgurTests : IDisposable
             "OK");
 
         var shot = new ScreenShot(path);
-        var upload = MakeUpload(shot, _server.BaseUrl + "/", "cid");
+        var upload = MakeUpload(shot, clientId: "cid");
         await upload.UploadAsync();
 
         Assert.Equal("abc123", shot.ImgurId);
@@ -146,7 +152,7 @@ public class ImgurTests : IDisposable
         _server.Responder = _ => (200, """{"success":false,"status":403,"data":{"error":"rate limit"}}""", "OK");
 
         var shot = new ScreenShot(path);
-        var upload = MakeUpload(shot, _server.BaseUrl + "/", "cid");
+        var upload = MakeUpload(shot, clientId: "cid");
         try
         {
             await upload.UploadAsync();
@@ -165,7 +171,7 @@ public class ImgurTests : IDisposable
         _server.Responder = _ => (200, "<html>gateway error</html>", "OK");
 
         var shot = new ScreenShot(path);
-        var upload = MakeUpload(shot, _server.BaseUrl + "/", "cid");
+        var upload = MakeUpload(shot, clientId: "cid");
         try
         {
             await upload.UploadAsync();
@@ -184,7 +190,7 @@ public class ImgurTests : IDisposable
         _server.Responder = _ => (429, """{"success":false}""", "Too Many Requests");
 
         var shot = new ScreenShot(path);
-        var upload = MakeUpload(shot, _server.BaseUrl + "/", "cid");
+        var upload = MakeUpload(shot, clientId: "cid");
         try
         {
             await upload.UploadAsync();
@@ -200,7 +206,7 @@ public class ImgurTests : IDisposable
     public async Task Upload_Fails_When_File_Missing()
     {
         var shot = new ScreenShot(new AbsolutePath(Path.Combine(_dir, "does-not-exist.png")));
-        var upload = MakeUpload(shot, _server.BaseUrl + "/", "cid");
+        var upload = MakeUpload(shot, clientId: "cid");
         try
         {
             await upload.UploadAsync();
@@ -239,13 +245,13 @@ public class ImgurTests : IDisposable
         var album = MakeAlbum(result,
         [
             ShotWithHash("hash-one"), ShotWithHash("hash-two"), ShotWithHash("hash-three"),
-        ], _server.BaseUrl + "/", "cid");
+        ], clientId: "cid");
         await album.CreateAsync();
 
         Assert.Equal("dhXyZ", result.DeleteHash);
         Assert.Equal("aB1cD2e", result.Id);
 
-        var request = _server.Request("/album");
+        var request = _server.Request("/3/album");
         Assert.NotNull(request);
         Assert.Equal("POST", request.Method);
         Assert.Equal("Client-ID cid", request.Headers["Authorization"]);
@@ -258,7 +264,7 @@ public class ImgurTests : IDisposable
         _server.Responder = _ => (200, """{"success":false,"status":403}""", "OK");
 
         var result = new ImgurAlbumResult();
-        var album = MakeAlbum(result, [ShotWithHash("h")], _server.BaseUrl + "/", "cid");
+        var album = MakeAlbum(result, [ShotWithHash("h")], clientId: "cid");
         try
         {
             await album.CreateAsync();
@@ -278,7 +284,7 @@ public class ImgurTests : IDisposable
         _server.Responder = _ => (200, "nope", "OK");
 
         var result = new ImgurAlbumResult();
-        var album = MakeAlbum(result, [ShotWithHash("h")], _server.BaseUrl + "/", "cid");
+        var album = MakeAlbum(result, [ShotWithHash("h")], clientId: "cid");
         try
         {
             await album.CreateAsync();
@@ -296,7 +302,7 @@ public class ImgurTests : IDisposable
         _server.Responder = _ => (500, "boom", "Internal Server Error");
 
         var result = new ImgurAlbumResult();
-        var album = MakeAlbum(result, [ShotWithHash("h")], _server.BaseUrl + "/", "cid");
+        var album = MakeAlbum(result, [ShotWithHash("h")], clientId: "cid");
         try
         {
             await album.CreateAsync();
@@ -317,7 +323,7 @@ public class ImgurTests : IDisposable
         _server.Responder = _ => (200, """{"success":true}""", "OK");
 
         var shot = new ScreenShot(path);
-        var upload = MakeUpload(shot, _server.BaseUrl + "/", "cid");
+        var upload = MakeUpload(shot, clientId: "cid");
         await upload.UploadAsync();
 
         Assert.Null(shot.ImgurId);

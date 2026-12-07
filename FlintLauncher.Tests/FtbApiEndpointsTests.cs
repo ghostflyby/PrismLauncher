@@ -1,15 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // SPDX-FileCopyrightText: 2026 FlintLauncher Contributors
-//
-// API-level tests for the FTB endpoints: the /modpack/all index pass-through,
-// the per-pack description/version list, the staged pack install against the stub FTB server
-// (reusing the FtbTestSupport fixture builders — the endpoint runs the same
-// FtbPackInstallTask the core tests drive directly, backed by the Flame stub for the
-// CurseForge-only file) and the failure surface (unknown pack -> 500 creation_failed with
-// the fetch reason, unknown version -> the failure cause, validation -> 400).
-//
-// Each suite builds its own FtbClient/FlameClient clients pointed at the stubs and hands them to
-// the host (per-instance BaseUrl, nothing process-global to restore).
 
 using System.Net;
 using System.Text.Json;
@@ -24,25 +14,19 @@ using Xunit;
 
 namespace FlintLauncher.Tests;
 
-public class FtbApiEndpointsTests : IDisposable
+public class FtbApiEndpointsTests : IClassFixture<StubFixture<StubFtbServer, StubFlameServer>>
 {
     private readonly FlameClient _flameApi = new();
-    private readonly FtbClient _ftbApi;
-    private readonly StubFtbServer _server = new();
-    private readonly StubFlameServer _flameServer = new();
+    private readonly FtbClient _ftbApi = new();
+    private readonly StubFtbServer _server;
+    private readonly StubFlameServer _flameServer;
+    private readonly HttpMessageHandler _transport;
     private readonly byte[] _cfBytes = "ftb curseforge-resolved mod payload"u8.ToArray();
 
-    public FtbApiEndpointsTests()
+    public FtbApiEndpointsTests(StubFixture<StubFtbServer, StubFlameServer> stub)
     {
-        _ftbApi = new FtbClient(new FtbClientOptions { BaseUrl = _server.Url });
-        // the FTB install resolves CurseForge-only files through the Flame layer
-        _flameApi.Options.BaseUrl = _flameServer.Url;
-    }
-
-    public void Dispose()
-    {
-        _server.Dispose();
-        _flameServer.Dispose();
+        (_server, _flameServer) = stub.Reset();
+        _transport = stub.Handler;
     }
 
     private void SetupFlameResolution(string? downloadUrlPath = "mod.bin")
@@ -67,7 +51,8 @@ public class FtbApiEndpointsTests : IDisposable
     public async Task Packs_Index_PassThrough()
     {
         _server.ModpacksIndexJson = """{"packs":[42, 43]}""";
-        await using var host = await FlintApiHost.StartAsync(flame: _flameApi, ftb: _ftbApi);
+        await using var host = await FlintApiHost.StartAsync(flame: _flameApi, ftb: _ftbApi,
+            transport: _transport);
 
         var response = await host.GetAsync("/api/v1/modplatform/ftb/packs");
         response.EnsureSuccessStatusCode();
@@ -84,7 +69,8 @@ public class FtbApiEndpointsTests : IDisposable
     {
         var fixture = FtbPackFixture.Create();
         fixture.Register(_server);
-        await using var host = await FlintApiHost.StartAsync(flame: _flameApi, ftb: _ftbApi);
+        await using var host = await FlintApiHost.StartAsync(flame: _flameApi, ftb: _ftbApi,
+            transport: _transport);
 
         var response = await host.GetAsync($"/api/v1/modplatform/ftb/packs/{FtbPackFixture.PackId}");
         response.EnsureSuccessStatusCode();
@@ -119,7 +105,8 @@ public class FtbApiEndpointsTests : IDisposable
     {
         var fixture = FtbPackFixture.Create();
         fixture.Register(_server);
-        await using var host = await FlintApiHost.StartAsync(flame: _flameApi, ftb: _ftbApi);
+        await using var host = await FlintApiHost.StartAsync(flame: _flameApi, ftb: _ftbApi,
+            transport: _transport);
 
         var response = await host.GetAsync(
             $"/api/v1/modplatform/ftb/packs/{FtbPackFixture.PackId}/versions");
@@ -141,7 +128,8 @@ public class FtbApiEndpointsTests : IDisposable
         var fixture = FtbPackFixture.Create();
         fixture.Register(_server);
         SetupFlameResolution();
-        await using var host = await FlintApiHost.StartAsync(flame: _flameApi, ftb: _ftbApi);
+        await using var host = await FlintApiHost.StartAsync(flame: _flameApi, ftb: _ftbApi,
+            transport: _transport);
 
         var post = await host.PostAsync("/api/v1/modplatform/ftb/install", new
         {
@@ -202,7 +190,8 @@ public class FtbApiEndpointsTests : IDisposable
         var fixture = FtbPackFixture.Create();
         fixture.Register(_server);
         SetupFlameResolution();
-        await using var host = await FlintApiHost.StartAsync(flame: _flameApi, ftb: _ftbApi);
+        await using var host = await FlintApiHost.StartAsync(flame: _flameApi, ftb: _ftbApi,
+            transport: _transport);
 
         var post = await host.PostAsync("/api/v1/modplatform/ftb/install", new
         {
@@ -228,7 +217,8 @@ public class FtbApiEndpointsTests : IDisposable
     [Fact]
     public async Task Install_UnknownPack_ReturnsCreationFailed()
     {
-        await using var host = await FlintApiHost.StartAsync(flame: _flameApi, ftb: _ftbApi);
+        await using var host = await FlintApiHost.StartAsync(flame: _flameApi, ftb: _ftbApi,
+            transport: _transport);
 
         var post = await host.PostAsync("/api/v1/modplatform/ftb/install", new
         {
@@ -250,7 +240,8 @@ public class FtbApiEndpointsTests : IDisposable
     {
         var fixture = FtbPackFixture.Create();
         fixture.Register(_server);
-        await using var host = await FlintApiHost.StartAsync(flame: _flameApi, ftb: _ftbApi);
+        await using var host = await FlintApiHost.StartAsync(flame: _flameApi, ftb: _ftbApi,
+            transport: _transport);
 
         var post = await host.PostAsync("/api/v1/modplatform/ftb/install", new
         {
@@ -277,7 +268,8 @@ public class FtbApiEndpointsTests : IDisposable
         // a dead runtime client forces the request's serverUrl override to be the only
         // working route
         var deadClient = new FtbClient(new FtbClientOptions { BaseUrl = "http://127.0.0.1:9" });
-        await using var host = await FlintApiHost.StartAsync(flame: _flameApi, ftb: deadClient);
+        await using var host = await FlintApiHost.StartAsync(flame: _flameApi, ftb: deadClient,
+            transport: _transport);
 
         var post = await host.PostAsync("/api/v1/modplatform/ftb/install", new
         {
@@ -296,7 +288,8 @@ public class FtbApiEndpointsTests : IDisposable
     [Fact]
     public async Task Install_Validation_Errors()
     {
-        await using var host = await FlintApiHost.StartAsync(flame: _flameApi, ftb: _ftbApi);
+        await using var host = await FlintApiHost.StartAsync(flame: _flameApi, ftb: _ftbApi,
+            transport: _transport);
 
         // packId is mandatory by its declaration: the absent member is a binding failure,
         // refused before the handler runs

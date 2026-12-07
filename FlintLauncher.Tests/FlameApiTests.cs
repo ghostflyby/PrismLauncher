@@ -1,14 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // SPDX-FileCopyrightText: 2026 FlintLauncher Contributors
-//
-// Tests for the Flame (CurseForge) layer: the x-api-key header, request shapes (search URL,
-// POST /fingerprints murmur2 batch, batch project/file fetches), the version loader
-// (gameVersions parsing, hashes, dependencies), the date/loader-based latest-version
-// matching, and the file resolution including a blocked file (null downloadUrl) surfacing
-// as blocked.
-//
-// The Flame base URL and API key are static override hooks (like the Modrinth client factory), so the whole
-// class is serialized through the "FlameApi" collection and restores the defaults in Dispose.
 
 using System.Text;
 using System.Text.Json;
@@ -26,27 +17,27 @@ using Xunit;
 namespace FlintLauncher.Tests;
 
 [Collection("FlameApi")]
-public class FlameApiTests : IDisposable
+public class FlameApiTests : IClassFixture<StubFixture<StubFlameServer>>, IDisposable
 {
     private readonly FlameClient _flameApi = new();
     private readonly ModrinthClient _modrinth;
     private readonly HttpClient _http;
     private readonly string _root = Path.Combine(Path.GetTempPath(), $"flint-flame-{Guid.NewGuid():N}");
-    private readonly StubFlameServer _server = new();
+    private readonly StubFlameServer _server;
     private readonly string _baseUrl;
 
-    public FlameApiTests()
+    public FlameApiTests(StubFixture<StubFlameServer> stub)
     {
-        (_modrinth, _http) = TestModrinthApi.Unreachable();
+        (_modrinth, _) = TestModrinthApi.Unreachable();
         Directory.CreateDirectory(_root);
+        _server = stub.Reset();
+        _http = stub.Client;
         _baseUrl = _server.Url;
-        _flameApi.Options.BaseUrl = _baseUrl;
     }
 
     public void Dispose()
     {
         GC.SuppressFinalize(this);
-        _server.Dispose();
         try
         {
             Directory.Delete(_root, recursive: true);

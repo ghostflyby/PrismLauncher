@@ -1,14 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // SPDX-FileCopyrightText: 2026 FlintLauncher Contributors
-//
-// API-level tests for the ATLauncher endpoints: the packsnew.json
-// pass-through (list + per-pack versions), the staged pack install against the stub ATL CDN
-// (reusing the AtlTestSupport fixture builders — the endpoint runs the same
-// AtLauncherPackInstallTask the core tests drive directly) and the failure surface
-// (unknown pack -> 500 creation_failed with the failure cause, validation -> 400).
-//
-// Every host gets its own AtLauncherClient pointed at the stub (DownloadServerUrl/
-// ApiBaseUrl are per-instance state now, so no [Collection] serialization is needed).
 
 using System.Net;
 using System.Text.Json;
@@ -22,24 +13,16 @@ using Xunit;
 
 namespace FlintLauncher.Tests;
 
-public class AtLauncherApiEndpointsTests : IDisposable
+public class AtLauncherApiEndpointsTests : IClassFixture<StubFixture<StubAtlServer>>
 {
-    private readonly StubAtlServer _server = new();
-    private readonly AtLauncherClient _api;
+    private readonly StubAtlServer _server;
+    private readonly HttpMessageHandler _transport;
+    private readonly AtLauncherClient _api = new();
 
-    public AtLauncherApiEndpointsTests()
+    public AtLauncherApiEndpointsTests(StubFixture<StubAtlServer> stub)
     {
-        // both URL hooks point at the stub (note the trailing slash like the C++ defaults)
-        _api = new AtLauncherClient(new AtLauncherClientOptions
-        {
-            DownloadServerUrl = _server.Url + "/",
-            ApiBaseUrl = _server.Url + "/",
-        });
-    }
-
-    public void Dispose()
-    {
-        _server.Dispose();
+        _server = stub.Reset();
+        _transport = stub.Handler;
     }
 
     /// <summary>The two-entry packsnew.json index fixture (public + private pack).</summary>
@@ -73,7 +56,7 @@ public class AtLauncherApiEndpointsTests : IDisposable
     public async Task Packs_PassThrough_Index()
     {
         _server.PacksNewJson = PacksNewJson;
-        await using var host = await FlintApiHost.StartAsync(atlauncher: _api);
+        await using var host = await FlintApiHost.StartAsync(atlauncher: _api, transport: _transport);
 
         var response = await host.GetAsync("/api/v1/modplatform/atlauncher/packs");
         response.EnsureSuccessStatusCode();
@@ -98,7 +81,7 @@ public class AtLauncherApiEndpointsTests : IDisposable
     public async Task Pack_Versions_FromIndex()
     {
         _server.PacksNewJson = PacksNewJson;
-        await using var host = await FlintApiHost.StartAsync(atlauncher: _api);
+        await using var host = await FlintApiHost.StartAsync(atlauncher: _api, transport: _transport);
 
         var response = await host.GetAsync(
             "/api/v1/modplatform/atlauncher/packs/" + Uri.EscapeDataString("Public Pack") + "/versions");
@@ -121,7 +104,7 @@ public class AtLauncherApiEndpointsTests : IDisposable
     {
         var fixture = AtlPackFixture.Create();
         fixture.Register(_server);
-        await using var host = await FlintApiHost.StartAsync(atlauncher: _api);
+        await using var host = await FlintApiHost.StartAsync(atlauncher: _api, transport: _transport);
 
         var post = await host.PostAsync("/api/v1/modplatform/atlauncher/install", new
         {
@@ -134,7 +117,7 @@ public class AtLauncherApiEndpointsTests : IDisposable
                 ["Optional Selected"] = true,
                 ["Optional Unselected"] = false,
             },
-            serverUrl = _server.Url + "/",
+            serverUrl = _server.Url,
         });
         Assert.Equal(HttpStatusCode.Created, post.StatusCode);
         var created = JsonDocument.Parse(await post.Content.ReadAsStringAsync()).RootElement;
@@ -172,14 +155,14 @@ public class AtLauncherApiEndpointsTests : IDisposable
         var fixture = AtlPackFixture.Create(
             """{"type":"fabric","choose":true,"metadata":{"loader":"","latest":false,"recommended":false}}""");
         fixture.Register(_server);
-        await using var host = await FlintApiHost.StartAsync(atlauncher: _api);
+        await using var host = await FlintApiHost.StartAsync(atlauncher: _api, transport: _transport);
 
         var post = await host.PostAsync("/api/v1/modplatform/atlauncher/install", new
         {
             name = fixture.PackName,
             version = fixture.VersionName,
             chooseLoaderVersion = "0.14.21",
-            serverUrl = _server.Url + "/",
+            serverUrl = _server.Url,
         });
         Assert.Equal(HttpStatusCode.Created, post.StatusCode);
         var id = JsonDocument.Parse(await post.Content.ReadAsStringAsync())
@@ -201,13 +184,13 @@ public class AtLauncherApiEndpointsTests : IDisposable
         // a dead base on the injected client forces the request's serverUrl override to be
         // the only working route
         var api = new AtLauncherClient(new AtLauncherClientOptions { DownloadServerUrl = "http://127.0.0.1:9/" });
-        await using var host = await FlintApiHost.StartAsync(atlauncher: api);
+        await using var host = await FlintApiHost.StartAsync(atlauncher: api, transport: _transport);
 
         var post = await host.PostAsync("/api/v1/modplatform/atlauncher/install", new
         {
             name = fixture.PackName,
             version = fixture.VersionName,
-            serverUrl = _server.Url + "/",
+            serverUrl = _server.Url,
         });
         Assert.Equal(HttpStatusCode.Created, post.StatusCode);
 
@@ -220,13 +203,13 @@ public class AtLauncherApiEndpointsTests : IDisposable
     [Fact]
     public async Task Install_UnknownPack_ReturnsCreationFailed_WithTaskMessage()
     {
-        await using var host = await FlintApiHost.StartAsync(atlauncher: _api);
+        await using var host = await FlintApiHost.StartAsync(atlauncher: _api, transport: _transport);
 
         var post = await host.PostAsync("/api/v1/modplatform/atlauncher/install", new
         {
             name = "Missing Pack",
             version = "9.9.9",
-            serverUrl = _server.Url + "/", // the stub 404s the Configs.json fetch
+            serverUrl = _server.Url, // the stub 404s the Configs.json fetch
         });
         Assert.Equal(HttpStatusCode.InternalServerError, post.StatusCode);
         var error = JsonDocument.Parse(await post.Content.ReadAsStringAsync())
@@ -241,7 +224,7 @@ public class AtLauncherApiEndpointsTests : IDisposable
     [Fact]
     public async Task Install_Validation_Errors()
     {
-        await using var host = await FlintApiHost.StartAsync(atlauncher: _api);
+        await using var host = await FlintApiHost.StartAsync(atlauncher: _api, transport: _transport);
 
         // version is mandatory by its declaration: the absent member is a binding failure,
         // refused before the handler runs (an absent member keys the document root, the

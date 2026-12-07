@@ -67,7 +67,7 @@ public class WebHostAssemblyTests
                 """{"launcher":{"requestTimeout":120},"memory":{"minMemAlloc":2048},"console":{"showConsole":true}}""");
 
             using var app = await WebHostBuilder.BuildWebApplicationAsync(
-                ["--home-dir", home, "--urls", "http://127.0.0.1:0"]);
+                ["--home-dir", home]);
 
             // the first start produces the raw pair: the explicit roamable members stay,
             // the explicit non-roaming members moved to their placement, nothing
@@ -107,7 +107,7 @@ public class WebHostAssemblyTests
                 """{"stateVersion":1,"lastLaunchTime":1700000000000,"lastTimePlayed":120,"totalTimePlayed":3600}""");
 
             using var app = await WebHostBuilder.BuildWebApplicationAsync(
-                ["--home-dir", home, "--urls", "http://127.0.0.1:0"]);
+                ["--home-dir", home]);
 
             // the directory moved to the current layout, and the legacy file stayed in place
             Assert.True(File.Exists(Path.Combine(instance, "settings.json")));
@@ -156,7 +156,7 @@ public class WebHostAssemblyTests
             // the host still starts: the evolution failure is a logged warning, never an
             // assembly failure — the pre-layering layout runs fine
             using (await WebHostBuilder.BuildWebApplicationAsync(
-                ["--home-dir", home, "--urls", "http://127.0.0.1:0"]))
+                ["--home-dir", home]))
             using (var logStream = new FileStream(Path.Combine(home, "state", "logs", "Flint-0.log"),
                 FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
             using (var logReader = new StreamReader(logStream))
@@ -174,7 +174,7 @@ public class WebHostAssemblyTests
             // name of a watched directory stays taken until the watcher's handle closes
             Directory.Delete(Path.Combine(home, "data", ".local", "flint.json"));
             using (await WebHostBuilder.BuildWebApplicationAsync(
-                ["--home-dir", home, "--urls", "http://127.0.0.1:0"]))
+                ["--home-dir", home]))
             {
                 Assert.Equal(2048, JsonDocument.Parse(
                         await File.ReadAllTextAsync(Path.Combine(home, "data", ".local", "flint.json"))).RootElement

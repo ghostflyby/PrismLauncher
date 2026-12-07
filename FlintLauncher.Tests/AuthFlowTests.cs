@@ -1,54 +1,34 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // SPDX-FileCopyrightText: 2026 FlintLauncher Contributors
-//
-// Auth flow tests against a local stub server: full device-code MSA run (all 7 steps), the XSTS
-// XErr child-account path, profile 404/500 handling, the device-code expired_token path, the
-// offline no-op flow, the interactive loopback listener exchange and the silent refresh flow.
-// All endpoint URLs are redirected through a stub-pointed AuthEndpointsOptions passed into the
-// flow, so no real network is involved.
 
 using System.Text;
 using System.Text.Json.Nodes;
 using FlintLauncher.Core.Auth;
 using FlintLauncher.Core.Instances;
 using FlintLauncher.Core.Net;
-using FlintLauncher.ExternalApi.Mojang;
 using Xunit;
 
 namespace FlintLauncher.Tests;
 
-public class AuthFlowTests : IDisposable
+public class AuthFlowTests : IClassFixture<StubFixture<AuthStubServer>>
 {
-    private readonly AuthStubServer _server = new();
+    private readonly StubFixture<AuthStubServer> _stub;
+    private readonly AuthStubServer _server;
     private readonly AuthEndpointsOptions _auth;
 
-    public AuthFlowTests()
+    public AuthFlowTests(StubFixture<AuthStubServer> stub)
     {
-        _auth = StubOptions(TestNet.Http);
+        _stub = stub;
+        _server = stub.Reset();
+        _auth = AuthOptions(stub.Client);
     }
 
-    /// <summary>The stub-pointed options over one client: every endpoint URL redirected to
-    /// the local stub. The single wiring site, so a new endpoint property cannot silently
-    /// fall back to the production URL in a test.</summary>
-    private AuthEndpointsOptions StubOptions(HttpClient http) => new()
+    /// <summary>The default endpoint options over one client: every URL is the production
+    /// default, which the stub answers on its official hosts.</summary>
+    private static AuthEndpointsOptions AuthOptions(HttpClient http) => new()
     {
         Http = http,
-        Mojang = new MojangClient(new MojangClientOptions
-        {
-            MsaDeviceCode = _server.BaseUrl + "/devicecode",
-            MsaToken = _server.BaseUrl + "/token",
-            MsaAuthorize = _server.BaseUrl + "/authorize",
-            XboxUserAuth = _server.BaseUrl + "/user/authenticate",
-            XboxXstsAuthorize = _server.BaseUrl + "/xsts/authorize",
-            MinecraftServices = _server.BaseUrl,
-            MsaClientId = "c36a9fb6-4f2a-41ff-90bd-ae7cc92031eb",
-        }),
     };
-
-    public void Dispose()
-    {
-        _server.Dispose();
-    }
 
     [Fact]
     public async Task Device_Code_MSA_Flow_Succeeds_End_To_End()
@@ -86,7 +66,7 @@ public class AuthFlowTests : IDisposable
         // profile step
         Assert.Equal("b50ad385829d3141a2167e7d7539ba7f", data.ProfileId());
         Assert.Equal("TestPlayer", data.ProfileName());
-        Assert.Equal(_server.BaseUrl + "/skin.png", data.MinecraftProfile.SkinField.Url);
+        Assert.Equal("https://textures.minecraft.net/skin.png", data.MinecraftProfile.SkinField.Url);
         Assert.Equal("cape-id", data.MinecraftProfile.CurrentCape);
         // skin step downloaded the (rewritten) skin url
         Assert.Equal("fake-png-bytes-for-testing", Encoding.UTF8.GetString(data.MinecraftProfile.SkinField.Data));
@@ -102,11 +82,11 @@ public class AuthFlowTests : IDisposable
         Assert.Equal(900, browser.expiresIn);
 
         // ---- request shape assertions ----
-        var device = _server.Request("POST", "/devicecode");
+        var device = _server.Request("POST", "/consumers/oauth2/v2.0/devicecode");
         Assert.NotNull(device);
         Assert.Equal("application/json", device.Headers["Accept"]);
 
-        var poll = _server.Request("POST", "/token");
+        var poll = _server.Request("POST", "/consumers/oauth2/v2.0/token");
         Assert.NotNull(poll);
 
         var xbox = _server.Request("POST", "/user/authenticate");
@@ -267,7 +247,7 @@ public class AuthFlowTests : IDisposable
         Assert.Equal(AccountTaskState.FailedHard, flow.TaskState);
         Assert.StartsWith("Device authorization failed:", failure.Message);
         // the expired first code was followed by exactly one (failed) restart request
-        Assert.Equal(2, _server.Requests.Count(r => r.Method == "POST" && r.Path == "/devicecode"));
+        Assert.Equal(2, _server.Requests.Count(r => r.Method == "POST" && r.Path == "/consumers/oauth2/v2.0/devicecode"));
     }
 
     [Fact]
@@ -280,7 +260,7 @@ public class AuthFlowTests : IDisposable
         var runTask = flow.RunAsync(CancellationToken.None);
 
         // wait until the device code was fetched and the flow started polling
-        while (_server.Request("POST", "/devicecode") is null)
+        while (_server.Request("POST", "/consumers/oauth2/v2.0/devicecode") is null)
         {
             await Task.Delay(20);
         }
@@ -330,7 +310,8 @@ public class AuthFlowTests : IDisposable
         var redirectUri = Uri.UnescapeDataString(
             url.Split("redirect_uri=")[1].Split('&')[0]);
         var port = new Uri(redirectUri).Port;
-        using var callback = await TestNet.Http
+        var browser = TestNet.Http;
+        using var callback = await browser
             .GetAsync($"http://127.0.0.1:{port}/?code=INTERACTIVE_CODE")
             .WaitAsync(TimeSpan.FromSeconds(10));
         Assert.True(callback.IsSuccessStatusCode);
@@ -344,7 +325,7 @@ public class AuthFlowTests : IDisposable
         Assert.Equal("c36a9fb6-4f2a-41ff-90bd-ae7cc92031eb", account.AccountData.MsaClientId);
 
         // the code was exchanged at the token endpoint
-        var tokenReq = _server.Request("POST", "/token");
+        var tokenReq = _server.Request("POST", "/consumers/oauth2/v2.0/token");
         Assert.NotNull(tokenReq);
     }
 
@@ -363,7 +344,8 @@ public class AuthFlowTests : IDisposable
 
         var redirectUri = Uri.UnescapeDataString(url.Split("redirect_uri=")[1].Split('&')[0]);
         var port = new Uri(redirectUri).Port;
-        using var _ = await TestNet.Http
+        var browser = TestNet.Http;
+        using var _ = await browser
             .GetAsync($"http://127.0.0.1:{port}/?error=access_denied&error_description=User+cancelled")
             .WaitAsync(TimeSpan.FromSeconds(10));
 
@@ -386,7 +368,7 @@ public class AuthFlowTests : IDisposable
         await flow.RunAsync(TestContext.Current.CancellationToken);
 
         Assert.Equal(AccountTaskState.Succeeded, flow.TaskState);
-        var tokenReq = _server.Request("POST", "/token");
+        var tokenReq = _server.Request("POST", "/consumers/oauth2/v2.0/token");
         Assert.NotNull(tokenReq);
         Assert.Equal("MSA_ACCESS", account.AccountData.MsaToken.Value);
         Assert.Equal("MSA_REFRESH", account.AccountData.MsaToken.RefreshToken);
@@ -478,8 +460,11 @@ public class AuthFlowTests : IDisposable
         // the primary handler carries the user-agent configuration, so every auth request —
         // including the skin download — must leave stamped with it; the user agent is the
         // observable stamp
-        var primary = new NetPrimaryHandler { UserAgent = "Flint-AuthStackProbe/1.0" };
-        var auth = StubOptions(new HttpClient(new RetryHandler { InnerHandler = primary }, disposeHandler: false)
+        var primary = new NetPrimaryHandler(_stub.Handler)
+        {
+            UserAgent = "Flint-AuthStackProbe/1.0",
+        };
+        var auth = AuthOptions(new HttpClient(new RetryHandler { InnerHandler = primary }, disposeHandler: false)
         {
             Timeout = Timeout.InfiniteTimeSpan,
         });

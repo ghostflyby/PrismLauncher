@@ -15,16 +15,24 @@ using Xunit;
 
 namespace FlintLauncher.Tests;
 
-public class PasteUploadTests : IDisposable
+public class PasteUploadTests : IClassFixture<StubFixture<PeripheralStubServer>>
 {
-    private readonly PeripheralStubServer _server = new();
+    private readonly PeripheralStubServer _server;
+    private readonly HttpClient _http;
 
-    public void Dispose()
+    public PasteUploadTests(StubFixture<PeripheralStubServer> stub)
     {
-        _server.Dispose();
+        _server = stub.Reset();
+        _http = stub.Client;
     }
 
     private const string LogLine = "line one\nline two & stuff=ok\n";
+
+    // Reuse hst.sh so a custom paste.gg base differs from its default while still hitting the peripheral stub.
+    private const string HastebinBase = "https://hst.sh";
+    private const string NullPointerBase = "https://0x0.st";
+    private const string MclogsBase = "https://api.mclo.gs";
+    private const string PasteGgBase = "https://hst.sh";
 
     // ---------------------------------------------------------------- provider table
 
@@ -54,24 +62,24 @@ public class PasteUploadTests : IDisposable
     {
         // empty url -> provider default base + endpoint path
         Assert.Equal("https://hst.sh/documents",
-            new PasteUpload(LogLine, "", PasteType.Hastebin, TestNet.Http).EndpointUrl);
+            new PasteUpload(LogLine, "", PasteType.Hastebin, _http).EndpointUrl);
         Assert.Equal("https://0x0.st",
-            new PasteUpload(LogLine, "", PasteType.NullPointer, TestNet.Http).EndpointUrl);
+            new PasteUpload(LogLine, "", PasteType.NullPointer, _http).EndpointUrl);
         Assert.Equal("https://api.mclo.gs/1/log",
-            new PasteUpload(LogLine, "", PasteType.Mclogs, TestNet.Http).EndpointUrl);
+            new PasteUpload(LogLine, "", PasteType.Mclogs, _http).EndpointUrl);
 
         // custom url -> base + endpoint path
-        Assert.Equal(_server.BaseUrl + "/documents",
-            new PasteUpload(LogLine, _server.BaseUrl, PasteType.Hastebin, TestNet.Http).EndpointUrl);
-        Assert.Equal(_server.BaseUrl,
-            new PasteUpload(LogLine, _server.BaseUrl, PasteType.NullPointer, TestNet.Http).EndpointUrl);
+        Assert.Equal(HastebinBase + "/documents",
+            new PasteUpload(LogLine, HastebinBase, PasteType.Hastebin, _http).EndpointUrl);
+        Assert.Equal(NullPointerBase,
+            new PasteUpload(LogLine, NullPointerBase, PasteType.NullPointer, _http).EndpointUrl);
 
         // HACK: the official paste.gg instance does not follow its own documented api path
         Assert.Equal("https://api.paste.gg/v1/pastes",
-            new PasteUpload(LogLine, "", PasteType.PasteGg, TestNet.Http).EndpointUrl);
+            new PasteUpload(LogLine, "", PasteType.PasteGg, _http).EndpointUrl);
         // ... but a custom paste.gg base keeps the endpoint path suffix
-        Assert.Equal(_server.BaseUrl + "/api/v1/pastes",
-            new PasteUpload(LogLine, _server.BaseUrl, PasteType.PasteGg, TestNet.Http).EndpointUrl);
+        Assert.Equal(PasteGgBase + "/api/v1/pastes",
+            new PasteUpload(LogLine, PasteGgBase, PasteType.PasteGg, _http).EndpointUrl);
     }
 
     // ---------------------------------------------------------------- AnonymizeLog.cpp
@@ -125,7 +133,7 @@ public class PasteUploadTests : IDisposable
     [Fact]
     public void Constructor_Anonymizes_The_Log()
     {
-        var upload = new PasteUpload("welcome /home/alice/minecraft", "", PasteType.Hastebin, TestNet.Http);
+        var upload = new PasteUpload("welcome /home/alice/minecraft", "", PasteType.Hastebin, _http);
         Assert.Equal("welcome /home/********/minecraft", upload.Log);
     }
 
@@ -136,7 +144,7 @@ public class PasteUploadTests : IDisposable
     {
         _server.Responder = _ => (200, "http://127.0.0.1:1/abcde\n", "OK");
 
-        var upload = new PasteUpload(LogLine, _server.BaseUrl, PasteType.NullPointer, TestNet.Http);
+        var upload = new PasteUpload(LogLine, NullPointerBase, PasteType.NullPointer, _http);
 
         // the link is the trimmed response body
         Assert.Equal("http://127.0.0.1:1/abcde", await upload.UploadAsync());
@@ -155,9 +163,9 @@ public class PasteUploadTests : IDisposable
     {
         _server.Responder = _ => (200, """{"key":"61c6c1ad"}""", "OK");
 
-        var upload = new PasteUpload(LogLine, _server.BaseUrl, PasteType.Hastebin, TestNet.Http);
+        var upload = new PasteUpload(LogLine, HastebinBase, PasteType.Hastebin, _http);
 
-        Assert.Equal(_server.BaseUrl + "/61c6c1ad", await upload.UploadAsync());
+        Assert.Equal(HastebinBase + "/61c6c1ad", await upload.UploadAsync());
 
         var request = _server.Request("/documents");
         Assert.NotNull(request);
@@ -169,7 +177,7 @@ public class PasteUploadTests : IDisposable
     {
         _server.Responder = _ => (200, """{"success":true,"url":"https://mclo.gs/XYZ"}""", "OK");
 
-        var upload = new PasteUpload(LogLine, _server.BaseUrl, PasteType.Mclogs, TestNet.Http);
+        var upload = new PasteUpload(LogLine, MclogsBase, PasteType.Mclogs, _http);
 
         Assert.Equal("https://mclo.gs/XYZ", await upload.UploadAsync());
 
@@ -183,9 +191,9 @@ public class PasteUploadTests : IDisposable
     {
         _server.Responder = _ => (200, """{"status":"success","result":{"id":"abcdef"}}""", "OK");
 
-        var upload = new PasteUpload(LogLine, _server.BaseUrl, PasteType.PasteGg, TestNet.Http);
+        var upload = new PasteUpload(LogLine, PasteGgBase, PasteType.PasteGg, _http);
 
-        Assert.Equal(_server.BaseUrl + "/p/anonymous/abcdef", await upload.UploadAsync());
+        Assert.Equal(PasteGgBase + "/p/anonymous/abcdef", await upload.UploadAsync());
 
         var request = _server.Request("/api/v1/pastes");
         Assert.NotNull(request);
@@ -212,7 +220,7 @@ public class PasteUploadTests : IDisposable
     public async Task Hastebin_Malformed_Response_Fails()
     {
         _server.Responder = _ => (200, """{"no_key":1}""", "OK");
-        var upload = new PasteUpload(LogLine, _server.BaseUrl, PasteType.Hastebin, TestNet.Http);
+        var upload = new PasteUpload(LogLine, HastebinBase, PasteType.Hastebin, _http);
         try
         {
             await upload.UploadAsync();
@@ -220,7 +228,7 @@ public class PasteUploadTests : IDisposable
         }
         catch (PasteApiException e)
         {
-            Assert.Equal($"Error: {_server.BaseUrl}/documents returned a malformed response body", e.Message);
+            Assert.Equal($"Error: {HastebinBase}/documents returned a malformed response body", e.Message);
         }
     }
 
@@ -228,7 +236,7 @@ public class PasteUploadTests : IDisposable
     public async Task Mclogs_Provider_Error_Fails()
     {
         _server.Responder = _ => (200, """{"success":false,"error":"logs do not exist"}""", "OK");
-        var upload = new PasteUpload(LogLine, _server.BaseUrl, PasteType.Mclogs, TestNet.Http);
+        var upload = new PasteUpload(LogLine, MclogsBase, PasteType.Mclogs, _http);
         try
         {
             await upload.UploadAsync();
@@ -236,7 +244,7 @@ public class PasteUploadTests : IDisposable
         }
         catch (PasteApiException e)
         {
-            Assert.Equal($"Error: {_server.BaseUrl}/1/log returned an error: logs do not exist", e.Message);
+            Assert.Equal($"Error: {MclogsBase}/1/log returned an error: logs do not exist", e.Message);
         }
     }
 
@@ -244,7 +252,7 @@ public class PasteUploadTests : IDisposable
     public async Task Mclogs_Malformed_Response_Fails()
     {
         _server.Responder = _ => (200, """{"unexpected":true}""", "OK");
-        var upload = new PasteUpload(LogLine, _server.BaseUrl, PasteType.Mclogs, TestNet.Http);
+        var upload = new PasteUpload(LogLine, MclogsBase, PasteType.Mclogs, _http);
         try
         {
             await upload.UploadAsync();
@@ -252,7 +260,7 @@ public class PasteUploadTests : IDisposable
         }
         catch (PasteApiException e)
         {
-            Assert.Equal($"Error: {_server.BaseUrl}/1/log returned a malformed response body", e.Message);
+            Assert.Equal($"Error: {MclogsBase}/1/log returned a malformed response body", e.Message);
         }
     }
 
@@ -260,7 +268,7 @@ public class PasteUploadTests : IDisposable
     public async Task PasteGG_Error_Code_Includes_Error_And_Message()
     {
         _server.Responder = _ => (200, """{"status":"error","error":"expired","message":"too old"}""", "OK");
-        var upload = new PasteUpload(LogLine, _server.BaseUrl, PasteType.PasteGg, TestNet.Http);
+        var upload = new PasteUpload(LogLine, PasteGgBase, PasteType.PasteGg, _http);
         try
         {
             await upload.UploadAsync();
@@ -268,7 +276,7 @@ public class PasteUploadTests : IDisposable
         }
         catch (PasteApiException e)
         {
-            Assert.Equal($"Error: {_server.BaseUrl}/api/v1/pastes returned an error code: expired\nError message: too old",
+            Assert.Equal($"Error: {PasteGgBase}/api/v1/pastes returned an error code: expired\nError message: too old",
                 e.Message);
         }
     }
@@ -277,7 +285,7 @@ public class PasteUploadTests : IDisposable
     public async Task PasteGG_Error_Code_Defaults_Message_To_None()
     {
         _server.Responder = _ => (200, """{"status":"error","error":"nope"}""", "OK");
-        var upload = new PasteUpload(LogLine, _server.BaseUrl, PasteType.PasteGg, TestNet.Http);
+        var upload = new PasteUpload(LogLine, PasteGgBase, PasteType.PasteGg, _http);
         try
         {
             await upload.UploadAsync();
@@ -294,14 +302,14 @@ public class PasteUploadTests : IDisposable
     {
         _server.Responder = _ => (200, "garbage", "OK");
 
-        foreach (var (type, provider) in new[]
+        foreach (var (type, provider, baseUrl) in new[]
                  {
-                     (PasteType.Hastebin, "hastebin"),
-                     (PasteType.Mclogs, "mclogs"),
-                     (PasteType.PasteGg, "pasteGG"),
+                     (PasteType.Hastebin, "hastebin", HastebinBase),
+                     (PasteType.Mclogs, "mclogs", MclogsBase),
+                     (PasteType.PasteGg, "pasteGG", PasteGgBase),
                  })
         {
-            var upload = new PasteUpload(LogLine, _server.BaseUrl, type, TestNet.Http);
+            var upload = new PasteUpload(LogLine, baseUrl, type, _http);
             try
             {
                 await upload.UploadAsync();
@@ -319,7 +327,7 @@ public class PasteUploadTests : IDisposable
     public async Task Non_2xx_Status_Fails_With_The_Cpp_Message()
     {
         _server.Responder = _ => (502, "", "Bad Gateway");
-        var upload = new PasteUpload(LogLine, _server.BaseUrl, PasteType.Hastebin, TestNet.Http);
+        var upload = new PasteUpload(LogLine, HastebinBase, PasteType.Hastebin, _http);
         try
         {
             await upload.UploadAsync();
@@ -327,7 +335,7 @@ public class PasteUploadTests : IDisposable
         }
         catch (PasteApiException e)
         {
-            Assert.Equal($"Error: {_server.BaseUrl}/documents returned unexpected status code 502 Bad Gateway",
+            Assert.Equal($"Error: {HastebinBase}/documents returned unexpected status code 502 Bad Gateway",
                 e.Message);
         }
     }
@@ -337,7 +345,7 @@ public class PasteUploadTests : IDisposable
     public async Task Status_201_Passes_The_Gate()
     {
         _server.Responder = _ => (201, "https://0x0.st/ok\n", "Created");
-        var upload = new PasteUpload(LogLine, _server.BaseUrl, PasteType.NullPointer, TestNet.Http);
+        var upload = new PasteUpload(LogLine, NullPointerBase, PasteType.NullPointer, _http);
 
         Assert.Equal("https://0x0.st/ok", await upload.UploadAsync());
     }

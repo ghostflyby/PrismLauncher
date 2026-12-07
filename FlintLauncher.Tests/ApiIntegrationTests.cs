@@ -1,242 +1,23 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // SPDX-FileCopyrightText: 2026 FlintLauncher Contributors
-//
-// API integration tests: host the real FlintLauncher.Web app in-process
-// (WebHostBuilder.BuildWebApplication with --data-dir <temp> + a random port) and drive the
-// whole HTTP surface with HttpClient.
-//
-// Collections (process-global statics make these tests unparallelizable with the suites
-// that own the hooks):
-//  - the main class joins "LauncherJars" — the e2e launch test points the host's install
-//    root at the jars layout exactly like RealLaunchSmokeTests/LauncherPartLaunchTests;
-//  - the Modrinth search class joins "ModrinthApi" (the client Options.BaseUrl hook).
-// The device-code class needs no collection anymore: it redirects the endpoints through a
-// stub-pointed AuthEndpointsOptions handed to its own host.
-// Environment.CurrentDirectory is process-global too: every host sets it (core paths are
-// CWD-relative) and restores it on dispose.
 
 using System.IO.Compression;
 using System.Net;
-using System.Text;
 using System.Text.Json;
 using FlintLauncher.Core;
 using FlintLauncher.Core.Auth;
 using FlintLauncher.Core.Launch.Steps;
 using FlintLauncher.Core.State;
-using FlintLauncher.ExternalApi.AtLauncher;
-using FlintLauncher.ExternalApi.Flame;
-using FlintLauncher.ExternalApi.Ftb;
 using FlintLauncher.ExternalApi.Modrinth;
-using FlintLauncher.ExternalApi.Technic;
-using FlintLauncher.Web;
 using JdkFind;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using TruePath;
 using Xunit;
 
 namespace FlintLauncher.Tests;
-
-// --------------------------------------------------------------------------- host fixture
-
-internal sealed class FlintApiHost : IAsyncDisposable
-{
-    private readonly WebApplication _app;
-    private readonly string _previousCwd;
-
-    private FlintApiHost(WebApplication app, HttpClient client, string homeDir, string dataDir,
-        string previousCwd, string token)
-    {
-        _app = app;
-        Client = client;
-        HomeDir = homeDir;
-        DataDir = dataDir;
-        Token = token;
-        _previousCwd = previousCwd;
-    }
-
-    public HttpClient Client { get; }
-
-    /// <summary>The host's service provider — the registered singletons (the network stack,
-    /// the stores) a test asserts against directly.</summary>
-    public IServiceProvider Services => _app.Services;
-
-    /// <summary>The temp home root (passed as --home-dir; cleaned up on dispose).</summary>
-    public string HomeDir { get; }
-
-    /// <summary>The data root (home layout: &lt;home&gt;/data) — where instances, accounts
-    /// and the API token live.</summary>
-    public string DataDir { get; }
-
-    public static async Task<FlintApiHost> StartAsync(ModrinthClient? modrinth = null, FlameClient? flame = null,
-        TechnicClient? technic = null, AtLauncherClient? atlauncher = null, FtbClient? ftb = null,
-        AuthEndpointsOptions? auth = null, IReadOnlyList<AbsolutePath>? migrationSourceParents = null)
-    {
-        var homeDir = Path.Combine(Path.GetTempPath(), $"flint-api-{Guid.NewGuid():N}");
-        Directory.CreateDirectory(homeDir);
-        var dataDir = Path.Combine(homeDir, "data");
-        Directory.CreateDirectory(dataDir);
-        var previousCwd = Environment.CurrentDirectory;
-        // the token is host-injected (--api-token) — there is no token file to read
-        var token = Guid.NewGuid().ToString("N");
-        var app = await WebHostBuilder.BuildWebApplicationAsync(
-        [
-            "--home-dir", homeDir,
-            "--api-token", token,
-            "--urls", "http://127.0.0.1:0",
-        ], modrinth, flame, technic, atlauncher, ftb, auth, migrationSourceParents: migrationSourceParents);
-        await app.StartAsync();
-        var client = new HttpClient { BaseAddress = new Uri(app.Urls.First()) };
-        // every API route (except /healthz and /api/v1/info) requires the injected token
-        client.DefaultRequestHeaders.Add("X-Api-Token", token);
-        return new FlintApiHost(app, client, homeDir, dataDir, previousCwd, token);
-    }
-
-    /// <summary>A client WITHOUT credentials, for auth-rejection assertions.</summary>
-    public HttpClient CreateUnauthorizedClient()
-    {
-        var baseAddress = Client.BaseAddress;
-        Assert.NotNull(baseAddress);
-        return new HttpClient { BaseAddress = new Uri(baseAddress.ToString()) };
-    }
-
-    public string Token { get; }
-
-    public async Task<HttpResponseMessage> GetAsync(string path) => await Client.GetAsync(path);
-
-    public async Task<HttpResponseMessage> PostAsync<T>(string path, T body)
-    {
-        var response = await Client.PostAsJsonAsync(path, body);
-        return response;
-    }
-
-    public async Task<HttpResponseMessage> PutAsync<T>(string path, T body) =>
-        await Client.PutAsJsonAsync(path, body);
-
-    public async Task<HttpResponseMessage> PatchAsync<T>(string path, T body)
-    {
-        var request = new HttpRequestMessage(HttpMethod.Patch, path)
-        {
-            Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json"),
-        };
-        return await Client.SendAsync(request);
-    }
-
-    public Task<HttpResponseMessage> DeleteAsync(string path) => Client.DeleteAsync(path);
-
-    /// <summary>Poll GET /api/v1/tasks/{id} until the state matches (or timeout -> fail).</summary>
-    public async Task<JsonElement> WaitForTaskStateAsync(string taskId, string expected, TimeSpan timeout)
-    {
-        var deadline = DateTime.UtcNow + timeout;
-        JsonElement task = default;
-        while (DateTime.UtcNow < deadline)
-        {
-            var response = await GetAsync($"/api/v1/tasks/{taskId}");
-            response.EnsureSuccessStatusCode();
-            task = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement.Clone();
-            if (task.GetProperty("state").GetString() == expected)
-            {
-                return task;
-            }
-
-            await Task.Delay(100);
-        }
-
-        throw new Exception($"task {taskId} never reached '{expected}', last state: {task.GetRawText()}");
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        Client.Dispose();
-        try
-        {
-            await _app.StopAsync();
-        }
-        finally
-        {
-            await _app.DisposeAsync();
-            // previousCwd may have been another (parallel) host's data dir that is already
-            // gone — fall back to a directory that always exists
-            var restoreTo = Directory.Exists(_previousCwd) ? _previousCwd : Path.GetTempPath();
-            Environment.CurrentDirectory = restoreTo;
-            try
-            {
-                Directory.Delete(HomeDir, recursive: true);
-            }
-            catch (DirectoryNotFoundException) { }
-        }
-    }
-}
-
-/// <summary>Minimal stub JSON server (device-code endpoints, modrinth search).</summary>
-internal sealed class ApiStubServer : IDisposable
-{
-    private readonly HttpListener _listener;
-    private readonly Task _loop;
-    private bool _disposed;
-
-    public ApiStubServer(Func<HttpListenerContext, Task> handler)
-    {
-        Handler = handler;
-        // TestPorts owns the port lease AND the rebind-retry (a blind random pick could
-        // collide with a peer test class or a foreign process; HttpListener cannot adopt the
-        // lease socket, so losing the takeover window retries on a fresh port)
-        (_listener, Url) = PortAllocator.StartHttpListener();
-        _loop = Task.Run(ListenLoop);
-    }
-
-    private Func<HttpListenerContext, Task> Handler { get; }
-
-    public string Url { get; }
-
-    private async Task ListenLoop()
-    {
-        while (!_disposed)
-        {
-            HttpListenerContext context;
-            try
-            {
-                context = await _listener.GetContextAsync();
-            }
-            catch (Exception) when (_disposed)
-            {
-                return;
-            }
-
-            _ = Task.Run(async () =>
-            {
-                try
-                {
-                    await Handler(context);
-                }
-                catch
-                {
-                    // stub: swallow handler faults
-                }
-            });
-        }
-    }
-
-    public void Dispose()
-    {
-        if (_disposed)
-        {
-            return;
-        }
-
-        _disposed = true;
-        try
-        {
-            _listener.Stop();
-            _listener.Close();
-        }
-        catch (ObjectDisposedException) { }
-
-        GC.KeepAlive(_loop);
-    }
-}
-
-// ---------------------------------------------------------------------------------- tests
 
 [Collection("LauncherJars")]
 public class FlintApiIntegrationTests
@@ -590,20 +371,11 @@ public class FlintApiIntegrationTests
 
         try
         {
-            // the token is host-injected (--api-token) — no token file exists to read
-            var apiToken = Guid.NewGuid().ToString("N");
-            var app = await WebHostBuilder.BuildWebApplicationAsync(
-                [
-                    "--home-dir", dataDir,
-                    "--api-token", apiToken,
-                    "--urls", "http://127.0.0.1:0",
-                ],
-                // the launch pipeline's jar lookups resolve against this install root
-                paths: FlintPaths.FromHomeDir(new AbsolutePath(dataDir)) with { InstallRoot = launcherRoot });
-            await app.StartAsync();
-            using var client = new HttpClient();
-            client.BaseAddress = new Uri(app.Urls.First());
-            client.DefaultRequestHeaders.Add("X-Api-Token", apiToken);
+            await using var host = await FlintApiHost.StartAsync(
+                paths: FlintPaths.FromHomeDir(new AbsolutePath(dataDir)) with { InstallRoot = launcherRoot },
+                homeDir: dataDir,
+                deleteHomeOnDispose: false);
+            var client = host.Client;
             Environment.CurrentDirectory = dataDir;
 
             // seed the java probe cache in the launcher state (the former settings-key
@@ -612,7 +384,7 @@ public class FlintApiIntegrationTests
             var javaHome = Path.Combine(dataDir, "java-home");
             Directory.CreateDirectory(javaHome);
             await File.WriteAllTextAsync(Path.Combine(javaHome, "release"), "JAVA_VERSION=\"17.0.2\"\n");
-            await app.Services.GetRequiredService<LauncherStateStore>().UpdateAsync(state => state with
+            await host.Services.GetRequiredService<LauncherStateStore>().UpdateAsync(state => state with
             {
                 Java = state.Java with
                 {
@@ -789,46 +561,31 @@ public class FlintApiIntegrationTests
 
 // ------------------------------------------------------- MSA device-code endpoints
 
-public class FlintApiDeviceCodeTests : IDisposable
+public class FlintApiDeviceCodeTests
 {
-    private readonly ApiStubServer _server;
-    private readonly AuthEndpointsOptions _auth = new();
+    private const string StubBaseUrl = "http://localhost/stub";
 
     private const string MsaDeviceCode = """
                                          {"device_code":"dev123","user_code":"FLNT-CODE","verification_uri":"https://microsoft.test/link","expires_in":900,"interval":1}
                                          """;
 
-    private string _msaToken;
-
-    public FlintApiDeviceCodeTests()
-    {
-        // token endpoint answer is switchable per phase of the test
-        _msaToken = """{"error":"authorization_pending"}""";
-        _server = new ApiStubServer(async ctx =>
-        {
-            var url = ctx.Request.Url ?? throw new InvalidOperationException("the HTTP request has no URL");
-            var body = url.AbsolutePath.EndsWith("/devicecode", StringComparison.Ordinal)
-                ? MsaDeviceCode
-                : _msaToken;
-            var bytes = Encoding.UTF8.GetBytes(body);
-            ctx.Response.ContentType = "application/json";
-            await ctx.Response.OutputStream.WriteAsync(bytes);
-            ctx.Response.Close();
-        });
-
-        _auth.Mojang.Options.MsaDeviceCode = _server.Url + "/devicecode";
-        _auth.Mojang.Options.MsaToken = _server.Url + "/token";
-    }
-
-    public void Dispose()
-    {
-        _server.Dispose();
-    }
+    private string _msaToken = """{"error":"authorization_pending"}""";
 
     [Fact]
     public async Task DeviceCode_Start_Poll_Pending_Expired()
     {
-        await using var host = await FlintApiHost.StartAsync(auth: _auth);
+        // token endpoint answer is switchable per phase of the test
+        await using var stubApp = await TestStubBuilderExtensions.StartStubAppAsync(endpoints =>
+        {
+            endpoints.MapPost("/stub/devicecode", () => Results.Text(MsaDeviceCode, "application/json"));
+            endpoints.MapPost("/stub/token", () => Results.Text(_msaToken, "application/json"));
+        });
+        using var http = stubApp.GetTestClient();
+        var auth = new AuthEndpointsOptions { Http = http };
+        auth.Mojang.Options.MsaDeviceCode = StubBaseUrl + "/devicecode";
+        auth.Mojang.Options.MsaToken = StubBaseUrl + "/token";
+
+        await using var host = await FlintApiHost.StartAsync(auth: auth);
 
         // start: 202 with the code triplet and an internal correlation id
         var start = await host.PostAsync("/api/v1/accounts/msa/devicecode", new { });
@@ -874,41 +631,42 @@ public class FlintApiDeviceCodeTests : IDisposable
 // ------------------------------------------------------ Modrinth search endpoint
 
 [Collection("ModrinthApi")]
-public class FlintApiModrinthSearchTests : IDisposable
+public class FlintApiModrinthSearchTests : IAsyncLifetime
 {
-    private readonly ApiStubServer _server = new(ServeSearch);
+    private const string StubBaseUrl = "http://localhost/stub";
+    private WebApplication _stubApp = null!;
 
     private static string HitsJson =>
         """{"hits":[{"project_id":"proj1","slug":"jei","title":"Just Enough Items","icon_url":"https://cdn.test/jei.png","author":"mezz","downloads":12345}]}""";
 
     public static string? LastSearchQuery { get; private set; }
 
-    private static async Task ServeSearch(HttpListenerContext ctx)
+    private static IResult ServeSearch(HttpContext ctx)
     {
-        var url = ctx.Request.Url ?? throw new InvalidOperationException("the HTTP request has no URL");
-        LastSearchQuery = url.Query;
-        var bytes = Encoding.UTF8.GetBytes(HitsJson);
-        ctx.Response.ContentType = "application/json";
-        await ctx.Response.OutputStream.WriteAsync(bytes);
-        ctx.Response.Close();
+        LastSearchQuery = ctx.Request.QueryString.Value;
+        return Results.Text(HitsJson, "application/json");
     }
 
-    private readonly ModrinthClient _modrinth;
+    private ModrinthClient _modrinth = null!;
 
-    public FlintApiModrinthSearchTests()
+    public async ValueTask InitializeAsync()
     {
-        _modrinth = TestModrinthApi.At(_server.Url).Client;
+        _stubApp = await TestStubBuilderExtensions.StartStubAppAsync(
+            endpoints => endpoints.MapGet("/stub/search", ServeSearch));
+        _modrinth = new ModrinthClient(new ModrinthClientOptions { BaseUrl = StubBaseUrl });
     }
 
-    public void Dispose()
+    public async ValueTask DisposeAsync()
     {
-        _server.Dispose();
+        await _stubApp.StopAsync();
+        await _stubApp.DisposeAsync();
     }
 
     [Fact]
     public async Task Modrinth_Search_Passes_Through_Core_Api()
     {
-        await using var host = await FlintApiHost.StartAsync(_modrinth);
+        await using var host = await FlintApiHost.StartAsync(_modrinth,
+            transport: _stubApp.GetTestServer().CreateHandler());
 
         var response = await host.GetAsync(
             "/api/v1/modplatform/modrinth/search?query=jei&version=1.20.1&loader=fabric&index=downloads&offset=40");
@@ -941,7 +699,8 @@ public class FlintApiModrinthSearchTests : IDisposable
     [Fact]
     public async Task Modrinth_Search_Rejects_Unsupported_Loaders_With_The_Error_Envelope()
     {
-        await using var host = await FlintApiHost.StartAsync(_modrinth);
+        await using var host = await FlintApiHost.StartAsync(_modrinth,
+            transport: _stubApp.GetTestServer().CreateHandler());
 
         var response = await host.GetAsync("/api/v1/modplatform/modrinth/search?loader=unknown-thing");
         await WaveEnvelope.AssertInvalidRequestAsync(response, "loader");
@@ -991,30 +750,7 @@ public class ApiAuthTests
     [Fact]
     public async Task NoAuth_Flag_Disables_The_Gate()
     {
-        var dataDir = Path.Combine(Path.GetTempPath(), $"flint-api-noauth-{Guid.NewGuid():N}");
-        Directory.CreateDirectory(dataDir);
-        var previousCwd = Environment.CurrentDirectory;
-        try
-        {
-            var app = await WebHostBuilder.BuildWebApplicationAsync(
-            [
-                "--home-dir", dataDir,
-                "--urls", "http://127.0.0.1:0",
-                "--no-auth",
-            ]);
-            await app.StartAsync();
-            // one-shot request against the hosted stub; a single throwaway client here is
-            // the honest shape (IHttpClientFactory is not registered in the test host)
-            // ReSharper disable once ShortLivedHttpClient
-            using var client = new HttpClient();
-            client.BaseAddress = new Uri(app.Urls.First());
-            Assert.True((await client.GetAsync("/api/v1/instances")).IsSuccessStatusCode);
-        }
-        finally
-        {
-            Environment.CurrentDirectory = previousCwd;
-            await File.WriteAllTextAsync(Path.Combine(dataDir, "disposed"), "");
-            Directory.Delete(dataDir, recursive: true);
-        }
+        await using var host = await FlintApiHost.StartAsync(noAuth: true);
+        Assert.True((await host.GetAsync("/api/v1/instances")).IsSuccessStatusCode);
     }
 }

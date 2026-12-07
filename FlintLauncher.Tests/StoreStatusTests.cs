@@ -12,7 +12,6 @@ using FlintLauncher.Core;
 using FlintLauncher.Core.Minecraft;
 using FlintLauncher.Core.Net;
 using FlintLauncher.Core.Store;
-using FlintLauncher.Web;
 using TruePath;
 using TruePath.SystemIo;
 using Xunit;
@@ -230,17 +229,10 @@ public class StoreStatusApiTests
             (paths.AssetsRoot / "objects" / hash[..2]).CreateDirectory();
             await (paths.AssetsRoot / "objects" / hash[..2] / hash).WriteAllTextAsync("abc");
 
-            var token = Guid.NewGuid().ToString("N");
-            using var app = await WebHostBuilder.BuildWebApplicationAsync(
-            [
-                "--home-dir", home.Value,
-                "--api-token", token,
-                "--urls", "http://127.0.0.1:0",
-            ]);
-            await app.StartAsync();
-            using var client = new HttpClient();
-            client.BaseAddress = new Uri(app.Urls.First());
-            client.DefaultRequestHeaders.Add("X-Api-Token", token);
+            await using var host = await FlintApiHost.StartAsync(
+                homeDir: home.Value,
+                deleteHomeOnDispose: false);
+            var client = host.Client;
 
             var libraries = await client.GetFromJsonAsync<JsonElement>("/api/v1/store/status/libraries/1.21.4");
             Assert.False(libraries.GetProperty("complete").GetBoolean());

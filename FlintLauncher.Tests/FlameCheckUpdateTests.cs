@@ -21,21 +21,22 @@ using PackwizModel = FlintLauncher.Core.ModPlatform.Packwiz.Packwiz;
 namespace FlintLauncher.Tests;
 
 [Collection("FlameApi")]
-public class FlameCheckUpdateTests : IDisposable
+public class FlameCheckUpdateTests : IClassFixture<StubFixture<StubFlameServer>>, IDisposable
 {
     private readonly FlameClient _flameApi = new();
     private readonly string _root = Path.Combine(Path.GetTempPath(), $"flint-flame-update-{Guid.NewGuid():N}");
-    private readonly StubFlameServer _server = new();
+    private readonly StubFlameServer _server;
+    private readonly HttpClient _http;
 
-    public FlameCheckUpdateTests()
+    public FlameCheckUpdateTests(StubFixture<StubFlameServer> stub)
     {
         Directory.CreateDirectory(_root);
-        _flameApi.Options.BaseUrl = _server.Url;
+        _server = stub.Reset();
+        _http = stub.Client;
     }
 
     public void Dispose()
     {
-        _server.Dispose();
         try
         {
             Directory.Delete(_root, recursive: true);
@@ -90,7 +91,7 @@ public class FlameCheckUpdateTests : IDisposable
         }.ToJsonString();
 
         var check = new FlameCheckUpdate([mod], [new McVersion("1.18.2")], [ModLoaderType.Forge],
-            _ => MetadataHandler.Get(new AbsolutePath(Path.Combine(TempPath("mods"), ".index")), "test-mod"), flame: _flameApi, http: TestNet.Http);
+            _ => MetadataHandler.Get(new AbsolutePath(Path.Combine(TempPath("mods"), ".index")), "test-mod"), flame: _flameApi, http: _http);
 
         var result = await check.CheckAsync(TestContext.Current.CancellationToken);
 
@@ -121,7 +122,7 @@ public class FlameCheckUpdateTests : IDisposable
         }.ToJsonString();
 
         var check = new FlameCheckUpdate([mod], [new McVersion("1.18.2")], [ModLoaderType.Forge],
-            _ => MetadataHandler.Get(new AbsolutePath(Path.Combine(TempPath("mods"), ".index")), "test-mod"), flame: _flameApi, http: TestNet.Http);
+            _ => MetadataHandler.Get(new AbsolutePath(Path.Combine(TempPath("mods"), ".index")), "test-mod"), flame: _flameApi, http: _http);
         var result = await check.CheckAsync(TestContext.Current.CancellationToken);
 
         Assert.Empty(result.Updates);
@@ -146,7 +147,7 @@ public class FlameCheckUpdateTests : IDisposable
         }.ToJsonString();
 
         var check = new FlameCheckUpdate([mod], [new McVersion("1.18.2")], [ModLoaderType.Forge],
-            _ => MetadataHandler.Get(new AbsolutePath(Path.Combine(TempPath("mods"), ".index")), "test-mod"), flame: _flameApi, http: TestNet.Http);
+            _ => MetadataHandler.Get(new AbsolutePath(Path.Combine(TempPath("mods"), ".index")), "test-mod"), flame: _flameApi, http: _http);
 
         var result = await check.CheckAsync(TestContext.Current.CancellationToken);
 
@@ -172,7 +173,7 @@ public class FlameCheckUpdateTests : IDisposable
         }.ToJsonString();
 
         var check = new FlameCheckUpdate([mod], [new McVersion("1.18.2")], [ModLoaderType.Forge],
-            _ => MetadataHandler.Get(new AbsolutePath(Path.Combine(TempPath("mods"), ".index")), "test-mod"), flame: _flameApi, http: TestNet.Http);
+            _ => MetadataHandler.Get(new AbsolutePath(Path.Combine(TempPath("mods"), ".index")), "test-mod"), flame: _flameApi, http: _http);
 
         var result = await check.CheckAsync(TestContext.Current.CancellationToken);
 

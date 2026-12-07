@@ -1,15 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // SPDX-FileCopyrightText: 2026 FlintLauncher Contributors
-//
-// End-to-end tests for the Java download tasks against a local HTTP server (TestHttpServer
-// pattern from NetTests): archive installs (zip + a hand-built ustar tar.gz), manifest
-// installs (files/directories/symlinks with sha1 validation) and the macOS SymlinkTask.
 
 using System.IO.Compression;
-using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using FlintLauncher.Core.Java.Download;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.TestHost;
 using TruePath;
 using Xunit;
 
@@ -51,17 +49,13 @@ public class JavaDownloadTests : IDisposable
         await ZipFile.CreateFromDirectoryAsync(TempPath("jdk-src"), zipPath, CompressionLevel.Optimal,
             includeBaseDirectory: false);
 
-        using var server = new TestHttpServer(ctx =>
-        {
-            ctx.Response.StatusCode = 200;
-            var body = File.ReadAllBytes(zipPath);
-            ctx.Response.ContentLength64 = body.Length;
-            ctx.Response.OutputStream.Write(body);
-        });
+        var zipBytes = await File.ReadAllBytesAsync(zipPath);
+        await using var app = await TestStubBuilderExtensions.StartStubAppAsync(e => e.MapGet("/jdk-17.0.9.zip", () => Results.Bytes(zipBytes)));
+        using var client = app.GetTestClient();
 
         var finalPath = TempPath("install-zip");
-        var task = ArchiveDownloadTask.DownloadAsync(new Uri($"{server.Url}/jdk-17.0.9.zip"), new AbsolutePath(finalPath),
-            TestNet.Http, CancellationToken.None);
+        var task = ArchiveDownloadTask.DownloadAsync(new Uri($"{TestStubBuilderExtensions.DefaultBaseUrl}/jdk-17.0.9.zip"), new AbsolutePath(finalPath),
+            client, CancellationToken.None);
         await task;
         Assert.Equal("java-binary", await File.ReadAllTextAsync(Path.Combine(finalPath, "Contents/Home/bin/java")));
         Assert.Equal("JAVA_VERSION=\"17.0.9\"", await File.ReadAllTextAsync(Path.Combine(finalPath, "release")));
@@ -72,16 +66,12 @@ public class JavaDownloadTests : IDisposable
     {
         Directory.CreateDirectory(_dir);
         var body = "not-a-jdk-at-all"u8.ToArray();
-        using var server = new TestHttpServer(ctx =>
-        {
-            ctx.Response.StatusCode = 200;
-            ctx.Response.ContentLength64 = body.Length;
-            ctx.Response.OutputStream.Write(body);
-        });
+        await using var app = await TestStubBuilderExtensions.StartStubAppAsync(e => e.MapGet("/jdk.zip", () => Results.Bytes(body)));
+        using var client = app.GetTestClient();
 
         var finalPath = TempPath("install-bad-sha");
-        var task = ArchiveDownloadTask.DownloadAsync(new Uri($"{server.Url}/jdk.zip"), new AbsolutePath(finalPath),
-            TestNet.Http, CancellationToken.None, checksumType: "sha1", checksumHash: new string('0', 40));
+        var task = ArchiveDownloadTask.DownloadAsync(new Uri($"{TestStubBuilderExtensions.DefaultBaseUrl}/jdk.zip"), new AbsolutePath(finalPath),
+            client, CancellationToken.None, checksumType: "sha1", checksumHash: new string('0', 40));
         await Assert.ThrowsAnyAsync<Exception>(() => task);
         Assert.Empty(Directory.Exists(finalPath) ? Directory.GetFileSystemEntries(finalPath) : []);
     }
@@ -98,20 +88,13 @@ public class JavaDownloadTests : IDisposable
             ("jdk-17.0.9/Contents/Home/release", "JAVA_VERSION=\"17.0.9\""u8.ToArray(), '0', Mode0644, ""),
             ("jdk-17.0.9/Contents/Home/lib/", null, '5', Mode0755, ""),
             ("jdk-17.0.9/Contents/Home/bin/javac", null, '2', Mode0755, "java"));
-        var tarPath = TempPath("jdk.tar.gz");
-        await File.WriteAllBytesAsync(tarPath, tarGz);
 
-        using var server = new TestHttpServer(ctx =>
-        {
-            ctx.Response.StatusCode = 200;
-            var body = File.ReadAllBytes(tarPath);
-            ctx.Response.ContentLength64 = body.Length;
-            ctx.Response.OutputStream.Write(body);
-        });
+        await using var app = await TestStubBuilderExtensions.StartStubAppAsync(e => e.MapGet("/jdk-17.0.9.tar.gz", () => Results.Bytes(tarGz)));
+        using var client = app.GetTestClient();
 
         var finalPath = TempPath("install-tgz");
-        var task = ArchiveDownloadTask.DownloadAsync(new Uri($"{server.Url}/jdk-17.0.9.tar.gz"), new AbsolutePath(finalPath),
-            TestNet.Http, CancellationToken.None);
+        var task = ArchiveDownloadTask.DownloadAsync(new Uri($"{TestStubBuilderExtensions.DefaultBaseUrl}/jdk-17.0.9.tar.gz"), new AbsolutePath(finalPath),
+            client, CancellationToken.None);
         await task;
         Assert.Equal("java-binary-bytes", await File.ReadAllTextAsync(Path.Combine(finalPath, "Contents/Home/bin/java")));
         Assert.Equal("JAVA_VERSION=\"17.0.9\"", await File.ReadAllTextAsync(Path.Combine(finalPath, "Contents/Home/release")));
@@ -134,22 +117,15 @@ public class JavaDownloadTests : IDisposable
     public async Task ArchiveDownloadTask_RefusesTarEntriesEscapingTarget()
     {
         Directory.CreateDirectory(_dir);
-        var tarPath = TempPath("slip.tar.gz");
-        await File.WriteAllBytesAsync(tarPath, BuildTarGz(
-            ("../../escaped.txt", "pwned"u8.ToArray(), '0', Mode0644, "")));
+        var tarGz = BuildTarGz(("../../escaped.txt", "pwned"u8.ToArray(), '0', Mode0644, ""));
 
-        using var server = new TestHttpServer(ctx =>
-        {
-            ctx.Response.StatusCode = 200;
-            var body = File.ReadAllBytes(tarPath);
-            ctx.Response.ContentLength64 = body.Length;
-            ctx.Response.OutputStream.Write(body);
-        });
+        await using var app = await TestStubBuilderExtensions.StartStubAppAsync(e => e.MapGet("/slip.tar.gz", () => Results.Bytes(tarGz)));
+        using var client = app.GetTestClient();
 
         var finalPath = TempPath("slip-out");
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            ArchiveDownloadTask.DownloadAsync(new Uri($"{server.Url}/slip.tar.gz"),
-                new AbsolutePath(finalPath), TestNet.Http, CancellationToken.None));
+            ArchiveDownloadTask.DownloadAsync(new Uri($"{TestStubBuilderExtensions.DefaultBaseUrl}/slip.tar.gz"),
+                new AbsolutePath(finalPath), client, CancellationToken.None));
 
         Assert.False(File.Exists(Path.Combine(_dir, "escaped.txt")));
         Assert.Empty(Directory.Exists(finalPath) ? Directory.GetFileSystemEntries(finalPath) : []);
@@ -163,70 +139,46 @@ public class JavaDownloadTests : IDisposable
         Directory.CreateDirectory(_dir);
         var javaBytes = "#!/bin/sh\necho java"u8.ToArray();
         var releaseBytes = "release-info"u8.ToArray();
-        // late-bound payload holder: the manifest can only be built once the server (and its
-        // URL) exist, so the handler reads through the holder instead of a captured variable
-        // the test reassigns (access-to-modified-closure)
-        var manifestJson = new string?[1];
-        using var server = new TestHttpServer(ctx =>
+        var manifestJson = $$"""
+                             {
+                               "files": {
+                                 "bin/": {"type": "directory"},
+                                 "bin/java": {
+                                   "type": "file",
+                                   "executable": true,
+                                   "downloads": {
+                                     "raw": {
+                                       "url": "{{TestStubBuilderExtensions.DefaultBaseUrl}}/files/java",
+                                       "sha1": "{{Sha1(javaBytes)}}"
+                                     }
+                                   }
+                                 },
+                                 "bin/javac": {"type": "link", "target": "java"},
+                                 "lib/": {"type": "directory"},
+                                 "release": {
+                                   "type": "file",
+                                   "executable": false,
+                                   "downloads": {
+                                     "raw": {
+                                       "url": "{{TestStubBuilderExtensions.DefaultBaseUrl}}/files/release",
+                                       "sha1": ""
+                                     }
+                                   }
+                                 }
+                               }
+                             }
+                             """;
+        await using var app = await TestStubBuilderExtensions.StartStubAppAsync(e =>
         {
-            var requestUrl = ctx.Request.Url ?? throw new InvalidOperationException("the HTTP request has no URL");
-            byte[] body;
-            switch (requestUrl.AbsolutePath)
-            {
-                case "/manifest":
-                    body = manifestJson[0] is { } json ? Encoding.UTF8.GetBytes(json) : [];
-                    break;
-                case "/files/java":
-                    body = javaBytes;
-                    break;
-                case "/files/release":
-                    body = releaseBytes;
-                    break;
-                default:
-                    ctx.Response.StatusCode = 404;
-                    return;
-            }
-
-            ctx.Response.StatusCode = 200;
-            ctx.Response.ContentLength64 = body.Length;
-            ctx.Response.OutputStream.Write(body);
+            e.MapGet("/manifest", () => Results.Text(manifestJson, "application/json"));
+            e.MapGet("/files/java", () => Results.Bytes(javaBytes));
+            e.MapGet("/files/release", () => Results.Bytes(releaseBytes));
         });
-        // the manifest can only be built once the server (and its URL) exist; the handler above
-        // is not invoked before the task starts. NOTE: braces are kept apart so no "}}" run
-        // collides with the $$ interpolation delimiters.
-        manifestJson[0] = $$"""
-                                                {
-                                                  "files": {
-                                                    "bin/": {"type": "directory"},
-                                                    "bin/java": {
-                                                      "type": "file",
-                                                      "executable": true,
-                                                      "downloads": {
-                                                        "raw": {
-                                                          "url": "{{server.Url}}/files/java",
-                                                          "sha1": "{{Sha1(javaBytes)}}"
-                                                        }
-                                                      }
-                                                    },
-                                                    "bin/javac": {"type": "link", "target": "java"},
-                                                    "lib/": {"type": "directory"},
-                                                    "release": {
-                                                      "type": "file",
-                                                      "executable": false,
-                                                      "downloads": {
-                                                        "raw": {
-                                                          "url": "{{server.Url}}/files/release",
-                                                          "sha1": ""
-                                                        }
-                                                      }
-                                                    }
-                                                  }
-                                                }
-                                                """;
+        using var client = app.GetTestClient();
 
         var finalPath = TempPath("install-manifest");
-        var task = ManifestDownloadTask.DownloadAsync(new Uri($"{server.Url}/manifest"), new AbsolutePath(finalPath),
-            TestNet.Http, CancellationToken.None);
+        var task = ManifestDownloadTask.DownloadAsync(new Uri($"{TestStubBuilderExtensions.DefaultBaseUrl}/manifest"), new AbsolutePath(finalPath),
+            client, CancellationToken.None);
         await task;
         Assert.Equal(Encoding.UTF8.GetString(javaBytes), await File.ReadAllTextAsync(Path.Combine(finalPath, "bin/java")));
         Assert.Equal("release-info", await File.ReadAllTextAsync(Path.Combine(finalPath, "release")));
@@ -246,17 +198,12 @@ public class JavaDownloadTests : IDisposable
     public async Task ManifestDownloadTask_FailsWhenManifestChecksumMismatch()
     {
         Directory.CreateDirectory(_dir);
-        using var server = new TestHttpServer(ctx =>
-        {
-            ctx.Response.StatusCode = 200;
-            var body = "{\"files\":{}}"u8.ToArray();
-            ctx.Response.ContentLength64 = body.Length;
-            ctx.Response.OutputStream.Write(body);
-        });
+        await using var app = await TestStubBuilderExtensions.StartStubAppAsync(e => e.MapGet("/manifest", () => Results.Text("""{"files":{}}""", "application/json")));
+        using var client = app.GetTestClient();
 
         var finalPath = TempPath("install-manifest-bad");
-        var task = ManifestDownloadTask.DownloadAsync(new Uri($"{server.Url}/manifest"), new AbsolutePath(finalPath),
-            TestNet.Http, CancellationToken.None, checksumType: "sha1", checksumHash: new string('1', 40));
+        var task = ManifestDownloadTask.DownloadAsync(new Uri($"{TestStubBuilderExtensions.DefaultBaseUrl}/manifest"), new AbsolutePath(finalPath),
+            client, CancellationToken.None, checksumType: "sha1", checksumHash: new string('1', 40));
         await Assert.ThrowsAnyAsync<Exception>(() => task);
     }
 
@@ -264,38 +211,32 @@ public class JavaDownloadTests : IDisposable
     public async Task ManifestDownloadTask_FailsWhenFileChecksumMismatch()
     {
         Directory.CreateDirectory(_dir);
-        // late-bound payload holder (see the checksum-ok test for the rationale)
-        var manifestJson = new string?[1];
-        using var server = new TestHttpServer(ctx =>
-        {
-            ctx.Response.StatusCode = 200;
-            var requestUrl = ctx.Request.Url ?? throw new InvalidOperationException("the HTTP request has no URL");
-            var body = requestUrl.AbsolutePath == "/manifest"
-                ? (manifestJson[0] is { } json ? Encoding.UTF8.GetBytes(json) : [])
-                : "wrong-bytes"u8.ToArray();
-            ctx.Response.ContentLength64 = body.Length;
-            ctx.Response.OutputStream.Write(body);
-        });
-        manifestJson[0] = $$"""
-                         {
-                           "files": {
-                             "bin/java": {
-                               "type": "file",
-                               "executable": true,
-                               "downloads": {
-                                 "raw": {
-                                   "url": "{{server.Url}}/files/java",
-                                   "sha1": "{{new string('9', 40)}}"
+        var manifestJson = $$"""
+                             {
+                               "files": {
+                                 "bin/java": {
+                                   "type": "file",
+                                   "executable": true,
+                                   "downloads": {
+                                     "raw": {
+                                       "url": "{{TestStubBuilderExtensions.DefaultBaseUrl}}/files/java",
+                                       "sha1": "{{new string('9', 40)}}"
+                                     }
+                                   }
                                  }
                                }
                              }
-                           }
-                         }
-                         """;
+                             """;
+        await using var app = await TestStubBuilderExtensions.StartStubAppAsync(e =>
+        {
+            e.MapGet("/manifest", () => Results.Text(manifestJson, "application/json"));
+            e.MapGet("/files/java", () => Results.Text("wrong-bytes"));
+        });
+        using var client = app.GetTestClient();
 
         var finalPath = TempPath("install-manifest-badfile");
-        var task = ManifestDownloadTask.DownloadAsync(new Uri($"{server.Url}/manifest"), new AbsolutePath(finalPath),
-            TestNet.Http, CancellationToken.None);
+        var task = ManifestDownloadTask.DownloadAsync(new Uri($"{TestStubBuilderExtensions.DefaultBaseUrl}/manifest"), new AbsolutePath(finalPath),
+            client, CancellationToken.None);
         await Assert.ThrowsAnyAsync<Exception>(() => task);
     }
 
@@ -402,54 +343,5 @@ public class JavaDownloadTests : IDisposable
         var text = Convert.ToString(value, 8).PadLeft(count - 1, '0');
         Encoding.ASCII.GetBytes(text).CopyTo(header, offset);
         header[offset + count - 1] = 0;
-    }
-
-    private sealed class TestHttpServer : IDisposable
-    {
-        private readonly HttpListener _listener;
-
-        public TestHttpServer(Action<HttpListenerContext> handler)
-        {
-            // TestPorts owns the port lease AND the rebind-retry (HttpListener cannot adopt
-            // the lease socket, so losing the takeover window retries on a fresh port)
-            (_listener, Url) = PortAllocator.StartHttpListener();
-            _ = Task.Run(async () =>
-            {
-                while (_listener.IsListening)
-                {
-                    try
-                    {
-                        var context = await _listener.GetContextAsync();
-                        try
-                        {
-                            handler(context);
-                        }
-                        finally
-                        {
-                            context.Response.Close();
-                        }
-                    }
-                    catch (HttpListenerException)
-                    {
-                        break;
-                    }
-                    catch (ObjectDisposedException)
-                    {
-                        break;
-                    }
-                }
-            });
-        }
-
-        public string Url { get; }
-
-        public void Dispose()
-        {
-            try
-            {
-                _listener.Close();
-            }
-            catch (ObjectDisposedException) { }
-        }
     }
 }

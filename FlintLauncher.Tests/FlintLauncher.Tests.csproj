@@ -22,6 +22,7 @@
     <PackageReference Include="xunit.v3"/>
     <!-- Provides the report-trx capability of CI's dotnet test step. -->
     <PackageReference Include="Microsoft.Testing.Extensions.TrxReport"/>
+    <PackageReference Include="Microsoft.AspNetCore.TestHost"/>
   </ItemGroup>
 
   <ItemGroup>

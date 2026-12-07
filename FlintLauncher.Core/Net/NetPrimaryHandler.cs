@@ -39,7 +39,7 @@ public sealed class NetPrimaryHandler : HttpMessageHandler
     private static readonly ProxyBox Defaults = new(new ProxyState(
         Type: "None", Host: "", Port: 0, User: "", Pass: "", Version: 0));
 
-    private sealed class Generation(long proxyVersion, SocketsHttpHandler handler)
+    private sealed class Generation(long proxyVersion, HttpMessageHandler handler)
     {
         public readonly long ProxyVersion = proxyVersion;
 
@@ -52,11 +52,23 @@ public sealed class NetPrimaryHandler : HttpMessageHandler
     private volatile string _userAgent = FlintConfig.Default.UserAgent;
     private volatile Generation _current;
     private readonly object _swapLock = new();
+    private readonly HttpMessageHandler? _transport;
 
     public NetPrimaryHandler()
     {
         var proxy = _proxy.State;
         _current = new Generation(proxy.Version, BuildHandler(proxy));
+    }
+
+    /// <summary>The transport seam: an embedding host may supply the innermost handler, so
+    /// the whole stack above it (user agent, retries, timeouts) still applies while the
+    /// transport routes elsewhere. The proxy configuration has no effect on a supplied
+    /// transport.</summary>
+    public NetPrimaryHandler(HttpMessageHandler transport)
+    {
+        ArgumentNullException.ThrowIfNull(transport);
+        _transport = transport;
+        _current = new Generation(_proxy.State.Version, transport);
     }
 
     /// <summary>The product user agent stamped onto requests that name none; a per-request
@@ -156,7 +168,7 @@ public sealed class NetPrimaryHandler : HttpMessageHandler
         }
     }
 
-    private static SocketsHttpHandler BuildHandler(ProxyState proxy) => new()
+    private HttpMessageHandler BuildHandler(ProxyState proxy) => _transport ?? new SocketsHttpHandler
     {
         AutomaticDecompression = DecompressionMethods.All,
         PooledConnectionLifetime = PooledConnectionLifetime,

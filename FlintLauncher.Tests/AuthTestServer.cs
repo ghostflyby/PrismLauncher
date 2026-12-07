@@ -1,30 +1,51 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // SPDX-FileCopyrightText: 2026 FlintLauncher Contributors
-//
-// In-process HttpListener stub for the auth/skin endpoints (same pattern as NetTests'
-// TestHttpServer). Every request is recorded (method, path, query, headers, body) and the
-// endpoint behaviour is driven by the knobs, so the whole MSA flow can be exercised without
-// touching the real services. Used by AuthFlowTests and SkinApiTests, which point their own
-// AuthEndpointsOptions instances at it.
 
-using System.Net;
 using System.Text;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
 
 namespace FlintLauncher.Tests;
 
-internal sealed class AuthStubServer : IDisposable
+public sealed class AuthStubServer : IWebHostStub<AuthStubServer>
 {
-    private readonly HttpListener _listener;
+    private const string LoginHost = "login.microsoftonline.com";
+    private const string XboxUserHost = "user.auth.xboxlive.com";
+    private const string XstsHost = "xsts.auth.xboxlive.com";
+    private const string MinecraftServicesHost = "api.minecraftservices.com";
+    private const string TexturesHost = "textures.minecraft.net";
 
-    public AuthStubServer()
+    public static void MapEndpoints(IEndpointRouteBuilder endpoints, Func<AuthStubServer> current)
     {
-        // TestPorts owns the port lease AND the rebind-retry (HttpListener cannot adopt the
-        // lease socket, so losing the takeover window retries on a fresh port)
-        (_listener, BaseUrl) = PortAllocator.StartHttpListener();
-        _ = Task.Run(ListenLoop);
-    }
+        var login = endpoints.MapGroup("/consumers/oauth2/v2.0").RequireHost(LoginHost);
+        login.MapPost("/devicecode", (HttpRequest req) => current().DeviceCodeAsync(req));
+        login.MapPost("/token", (HttpRequest req) => current().TokenAsync(req));
+        login.MapGet("/authorize", (HttpRequest req) => current().NotFoundAsync(req));
 
-    public string BaseUrl { get; }
+        endpoints.MapPost("/user/authenticate", (HttpRequest req) => current().UserAuthenticateAsync(req)).RequireHost(XboxUserHost);
+        endpoints.MapPost("/xsts/authorize", (HttpRequest req) => current().XstsAuthorizeAsync(req)).RequireHost(XstsHost);
+
+        var mc = endpoints.MapGroup("").RequireHost(MinecraftServicesHost);
+        mc.MapPost("/launcher/login", (HttpRequest req) => current().LauncherLoginAsync(req));
+        mc.MapGet("/entitlements/license", (HttpRequest req) => current().EntitlementsAsync(req));
+        mc.MapGet("/minecraft/profile", (HttpRequest req) => current().ProfileAsync(req));
+        mc.MapPost("/minecraft/profile/skins", (HttpRequest req) => current().UploadSkinAsync(req));
+        mc.MapDelete("/minecraft/profile/skins/active", (HttpRequest req) => current().DeleteActiveSkinAsync(req));
+        mc.MapPut("/minecraft/profile/capes/active", (HttpRequest req) => current().EquipCapeAsync(req));
+        mc.MapDelete("/minecraft/profile/capes/active", (HttpRequest req) => current().RemoveCapeAsync(req));
+
+        var textures = endpoints.MapGroup("").RequireHost(TexturesHost);
+        textures.MapGet("/skin.png", (HttpRequest req) => current().SkinAsync(req));
+        textures.MapGet("/cape.png", (HttpRequest req) => current().CapeAsync(req));
+
+        endpoints.MapFallback((HttpRequest req) => current().NotFoundAsync(req));
+    }
+    private readonly Lock _stateLock = new();
+
+    /// <summary>The official Minecraft-services base URL the stub models.</summary>
+    public string BaseUrl => "https://api.minecraftservices.com";
 
     public List<RecordedRequest> Requests { get; } = [];
 
@@ -52,19 +73,10 @@ internal sealed class AuthStubServer : IDisposable
     /// <summary>HTTP status of GET /minecraft/profile (200, 404, 500, ...).</summary>
     public int ProfileStatus { get; set; } = 200;
 
-    public void Dispose()
-    {
-        try
-        {
-            _listener.Close();
-        }
-        catch (ObjectDisposedException) { }
-    }
-
     /// <summary>The last recorded request for a method+path, or null.</summary>
     public RecordedRequest? Request(string method, string path)
     {
-        lock (Requests)
+        lock (_stateLock)
         {
             return Requests.LastOrDefault(r => r.Method == method && r.Path == path);
         }
@@ -78,7 +90,7 @@ internal sealed class AuthStubServer : IDisposable
                                            {
                                                "id": "skin-id",
                                                "state": "ACTIVE",
-                                               "url": "{{BaseUrl}}/skin.png",
+                                               "url": "https://textures.minecraft.net/skin.png",
                                                "variant": "CLASSIC"
                                            }
                                        ],
@@ -86,7 +98,7 @@ internal sealed class AuthStubServer : IDisposable
                                            {
                                                "id": "cape-id",
                                                "state": "ACTIVE",
-                                               "url": "{{BaseUrl}}/cape.png",
+                                               "url": "https://textures.minecraft.net/cape.png",
                                                "alias": "Migrator"
                                            }
                                        ]
@@ -128,119 +140,102 @@ internal sealed class AuthStubServer : IDisposable
                                                  }
                                                  """;
 
-    private async Task ListenLoop()
-    {
-        while (_listener.IsListening)
-        {
-            HttpListenerContext context;
-            try
-            {
-                context = await _listener.GetContextAsync();
-            }
-            catch (Exception)
-            {
-                break;
-            }
+    private const string LauncherLoginJson = """
+                                             {
+                                                 "expires_in": 86400,
+                                                 "username": "d71da8eef9b34d24a1f7d2a4bb2b1b7c",
+                                                 "access_token": "MC_ACCESS_TOKEN_STUB",
+                                                 "token_type": "Bearer"
+                                             }
+                                             """;
 
-            try
-            {
-                Handle(context);
-            }
-            catch (Exception)
-            {
-                // never let a stub bug crash the listener loop
-            }
-            finally
-            {
-                try
-                {
-                    context.Response.Close();
-                }
-                catch (Exception)
-                {
-                    // best-effort close: the client has already moved on
-                }
-            }
-        }
+    private const string EntitlementsJson = """
+                                            {
+                                                "items": [
+                                                    { "name": "game_minecraft" },
+                                                    { "name": "product_minecraft" }
+                                                ],
+                                                "signature": "sig",
+                                                "jwt": "jwt"
+                                            }
+                                            """;
+
+    internal async Task<IResult> DeviceCodeAsync(HttpRequest request)
+    {
+        await RecordAsync(request);
+        var (status, body) = DeviceCodeResponse();
+        return Results.Text(body, "application/json", statusCode: status);
     }
 
-    private void Handle(HttpListenerContext ctx)
+    internal async Task<IResult> TokenAsync(HttpRequest request)
     {
-        string body;
-        using (var reader = new StreamReader(ctx.Request.InputStream, Encoding.UTF8))
-        {
-            body = reader.ReadToEnd();
-        }
+        await RecordAsync(request);
+        var (status, body) = TokenResponse();
+        return Results.Text(body, "application/json", statusCode: status);
+    }
 
-        var requestUrl = ctx.Request.Url ?? throw new InvalidOperationException("the HTTP request has no URL");
+    internal Task<IResult> UserAuthenticateAsync(HttpRequest request) => RespondAsync(request, 200, XTokenJson);
+
+    internal async Task<IResult> XstsAuthorizeAsync(HttpRequest request)
+    {
+        await RecordAsync(request);
+        var (status, body) = XErr is { } xerr ? (401, XstsErrorJson(xerr)) : (200, XstsJson);
+        return Results.Text(body, "application/json", statusCode: status);
+    }
+
+    internal Task<IResult> LauncherLoginAsync(HttpRequest request) => RespondAsync(request, 200, LauncherLoginJson);
+
+    internal Task<IResult> EntitlementsAsync(HttpRequest request) => RespondAsync(request, 200, EntitlementsJson);
+
+    internal Task<IResult> ProfileAsync(HttpRequest request) =>
+        RespondAsync(request, ProfileStatus, ProfileStatus == 200 ? ProfileJson : "");
+
+    internal Task<IResult> SkinAsync(HttpRequest request) => RespondAsync(request, 200, "fake-png-bytes-for-testing", "image/png");
+
+    internal Task<IResult> CapeAsync(HttpRequest request) => RespondAsync(request, 200, "fake-cape-bytes", "image/png");
+
+    internal Task<IResult> UploadSkinAsync(HttpRequest request) => RespondAsync(request, 200, "");
+
+    internal Task<IResult> DeleteActiveSkinAsync(HttpRequest request) => RespondAsync(request, 200, "");
+
+    internal Task<IResult> EquipCapeAsync(HttpRequest request) => RespondAsync(request, 200, "");
+
+    internal Task<IResult> RemoveCapeAsync(HttpRequest request) => RespondAsync(request, 200, "");
+
+    internal Task<IResult> NotFoundAsync(HttpRequest request) => RespondAsync(request, 404, "{}");
+
+    private async Task<IResult> RespondAsync(HttpRequest request, int status, string body,
+        string contentType = "application/json")
+    {
+        await RecordAsync(request);
+        return Results.Text(body, contentType, statusCode: status);
+    }
+
+    private async Task RecordAsync(HttpRequest request)
+    {
+        var body = await TestHttp.ReadBodyAsync(request);
         var recorded = new RecordedRequest(
-            ctx.Request.HttpMethod,
-            requestUrl.AbsolutePath,
-            requestUrl.Query,
-            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase),
-            body);
-        foreach (var key in ctx.Request.Headers.AllKeys)
-        {
-            if (key is not null)
-            {
-                recorded.Headers[key] = ctx.Request.Headers[key] ?? "";
-            }
-        }
-
-        lock (Requests)
+            request.Method,
+            request.Path.Value ?? "",
+            request.QueryString.Value ?? "",
+            TestHttp.Headers(request),
+            Encoding.UTF8.GetString(body));
+        lock (_stateLock)
         {
             Requests.Add(recorded);
         }
-
-        var path = recorded.Path;
-        var response = (path, recorded.Method) switch
-        {
-            ("/devicecode", "POST") => DeviceCodeResponse(),
-            ("/token", "POST") => TokenResponse(),
-            ("/user/authenticate", "POST") => (200, XTokenJson),
-            ("/xsts/authorize", "POST") => XErr is { } xerr ? (401, XstsErrorJson(xerr)) : (200, XstsJson),
-            ("/launcher/login", "POST") => (200, """
-                                                 {
-                                                     "expires_in": 86400,
-                                                     "username": "d71da8eef9b34d24a1f7d2a4bb2b1b7c",
-                                                     "access_token": "MC_ACCESS_TOKEN_STUB",
-                                                     "token_type": "Bearer"
-                                                 }
-                                                 """),
-            ("/entitlements/license", "GET") => (200, """
-                                                      {
-                                                          "items": [
-                                                              { "name": "game_minecraft" },
-                                                              { "name": "product_minecraft" }
-                                                          ],
-                                                          "signature": "sig",
-                                                          "jwt": "jwt"
-                                                      }
-                                                      """),
-            ("/minecraft/profile", "GET") => (ProfileStatus, ProfileStatus == 200 ? ProfileJson : ""),
-            ("/skin.png", "GET") => (200, "fake-png-bytes-for-testing"),
-            ("/cape.png", "GET") => (200, "fake-cape-bytes"),
-            // skins API
-            ("/minecraft/profile/skins", "POST") => (200, ""),
-            ("/minecraft/profile/skins/active", "DELETE") => (200, ""),
-            ("/minecraft/profile/capes/active", "PUT") => (200, ""),
-            ("/minecraft/profile/capes/active", "DELETE") => (200, ""),
-            _ => (404, "{}"),
-        };
-
-        ctx.Response.StatusCode = response.Item1;
-        var bytes = Encoding.UTF8.GetBytes(response.Item2);
-        ctx.Response.ContentLength64 = bytes.Length;
-        ctx.Response.OutputStream.Write(bytes);
     }
 
     private int _deviceCodeCalls;
 
     private (int, string) DeviceCodeResponse()
     {
-        if (++_deviceCodeCalls > DeviceCodeFailAfter)
+        lock (_stateLock)
         {
-            return (500, "{}");
+            if (++_deviceCodeCalls > DeviceCodeFailAfter)
+            {
+                return (500, "{}");
+            }
         }
 
         return (200, $$"""
@@ -256,25 +251,28 @@ internal sealed class AuthStubServer : IDisposable
 
     private (int, string) TokenResponse()
     {
-        if (TokenMode == DeviceCodeTokenMode.AlwaysExpired)
+        lock (_stateLock)
         {
-            return (200, """
-                         {
-                             "error": "expired_token",
-                             "error_description": "Device token has expired."
-                         }
-                         """);
-        }
+            if (TokenMode == DeviceCodeTokenMode.AlwaysExpired)
+            {
+                return (200, """
+                             {
+                                 "error": "expired_token",
+                                 "error_description": "Device token has expired."
+                             }
+                             """);
+            }
 
-        if (PendingTokenResponses > 0)
-        {
-            PendingTokenResponses--;
-            return (200, """
-                         {
-                             "error": "authorization_pending",
-                             "error_description": "Authorization pending."
-                         }
-                         """);
+            if (PendingTokenResponses > 0)
+            {
+                PendingTokenResponses--;
+                return (200, """
+                             {
+                                 "error": "authorization_pending",
+                                 "error_description": "Authorization pending."
+                             }
+                             """);
+            }
         }
 
         return (200, """
@@ -288,7 +286,19 @@ internal sealed class AuthStubServer : IDisposable
     }
 }
 
-internal sealed record RecordedRequest(
+internal static class StubAuthExtensions
+{
+    /// <summary>Configures the auth and skin stub on the official Microsoft, Xbox, and
+    /// Minecraft hosts over <see cref="Microsoft.AspNetCore.TestHost.TestServer"/>.</summary>
+    public static AuthStubServer UseAuthStub(this IWebHostBuilder builder)
+    {
+        var stub = new AuthStubServer();
+        builder.UseStubEndpoints(endpoints => AuthStubServer.MapEndpoints(endpoints, () => stub));
+        return stub;
+    }
+}
+
+public sealed record RecordedRequest(
     string Method,
     string Path,
     string Query,

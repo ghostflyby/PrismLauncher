@@ -19,118 +19,15 @@ using System.Text;
 using System.Text.Json;
 using FlintLauncher.Core.Minecraft.Worlds;
 using FlintLauncher.Core.Validation;
-using FlintLauncher.Web;
 using FlintLauncher.Web.Models;
 using FlintLauncher.Web.Services;
-using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using NbtSharp;
 using TruePath;
 using Xunit;
 
 namespace FlintLauncher.Tests;
-
-// --------------------------------------------------------------------------- host fixture
-
-/// <summary>Like FlintApiHost, but the temp home's data root is created (and seeded) by the
-/// caller BEFORE the host starts — the instance list loads once during core assembly.
-/// The caller passes the home root; instances live under &lt;home&gt;/data/instances (the
-/// home layout).</summary>
-internal sealed class WaveApiHost : IAsyncDisposable
-{
-    private readonly WebApplication _app;
-    private readonly string _previousCwd;
-
-    private WaveApiHost(WebApplication app, HttpClient client, string homeDir, string dataDir,
-        string previousCwd)
-    {
-        _app = app;
-        Client = client;
-        HomeDir = homeDir;
-        DataDir = dataDir;
-        _previousCwd = previousCwd;
-    }
-
-    public HttpClient Client { get; }
-
-    /// <summary>The temp home root (passed as --home-dir; cleaned up on dispose).</summary>
-    public string HomeDir { get; }
-
-    /// <summary>The data root (home layout: &lt;home&gt;/data) — where instances live.</summary>
-    public string DataDir { get; }
-
-    public string GameRootOf(string folder) =>
-        Path.Combine(DataDir, "instances", folder, "minecraft");
-
-    public static async Task<WaveApiHost> StartAsync(string homeDir)
-    {
-        Directory.CreateDirectory(homeDir);
-        var dataDir = Path.Combine(homeDir, "data");
-        Directory.CreateDirectory(dataDir);
-        var previousCwd = Environment.CurrentDirectory;
-        // the token is host-injected (--api-token) — no token file exists to read
-        var token = Guid.NewGuid().ToString("N");
-        var app = await WebHostBuilder.BuildWebApplicationAsync(
-        [
-            "--home-dir", homeDir,
-            "--api-token", token,
-            "--urls", "http://127.0.0.1:0",
-        ]);
-        await app.StartAsync();
-        var client = new HttpClient { BaseAddress = new Uri(app.Urls.First()) };
-        client.DefaultRequestHeaders.Add("X-Api-Token", token);
-        return new WaveApiHost(app, client, homeDir, dataDir, previousCwd);
-    }
-
-    public async Task<HttpResponseMessage> PostAsync<T>(string path, T body) =>
-        await Client.PostAsJsonAsync(path, body);
-
-    public async Task<HttpResponseMessage> PutAsync<T>(string path, T body) =>
-        await Client.PutAsJsonAsync(path, body);
-
-    /// <summary>Poll GET /api/v1/tasks/{id} until the given state (or a terminal failure).</summary>
-    public async Task<JsonElement> WaitForTaskAsync(string taskId, TimeSpan timeout)
-    {
-        var deadline = DateTime.UtcNow + timeout;
-        JsonElement task = default;
-        while (DateTime.UtcNow < deadline)
-        {
-            var response = await Client.GetAsync($"/api/v1/tasks/{taskId}");
-            response.EnsureSuccessStatusCode();
-            task = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement.Clone();
-            var state = task.GetProperty("state").GetString();
-            if (state is "succeeded" or "failed" or "aborted")
-            {
-                Assert.Equal("succeeded", state);
-                return task;
-            }
-
-            await Task.Delay(50);
-        }
-
-        throw new Exception($"task {taskId} never finished, last: {task.GetRawText()}");
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        Client.Dispose();
-        try
-        {
-            await _app.StopAsync();
-        }
-        finally
-        {
-            await _app.DisposeAsync();
-            var restoreTo = Directory.Exists(_previousCwd) ? _previousCwd : Path.GetTempPath();
-            Environment.CurrentDirectory = restoreTo;
-            try
-            {
-                Directory.Delete(HomeDir, recursive: true);
-            }
-            catch (DirectoryNotFoundException) { }
-        }
-    }
-}
 
 // --------------------------------------------------------------------------- seed helpers
 
@@ -211,7 +108,7 @@ internal static class WaveEnvelope
 public class InstanceQueryApiTests : IAsyncDisposable
 {
     private readonly string _dataDir = Path.Combine(Path.GetTempPath(), $"flint-wave-{Guid.NewGuid():N}");
-    private WaveApiHost? _host;
+    private FlintApiHost? _host;
 
     public async ValueTask DisposeAsync()
     {
@@ -233,7 +130,7 @@ public class InstanceQueryApiTests : IAsyncDisposable
         await WaveSeed.InstanceAsync(_dataDir, "alpha", "Alpha One");
         await WaveSeed.InstanceAsync(_dataDir, "beta", "Beta Two");
         await WaveSeed.InstanceAsync(_dataDir, "gamma", "Gamma Three");
-        _host = await WaveApiHost.StartAsync(_dataDir);
+        _host = await FlintApiHost.StartAsync(homeDir: _dataDir);
 
         // groups are assigned through the existing PATCH endpoint
         await PatchGroup("alpha", "Packs");
@@ -282,7 +179,7 @@ public class InstanceQueryApiTests : IAsyncDisposable
         await WaveSeed.InstanceAsync(_dataDir, "one", "One");
         await WaveSeed.InstanceAsync(_dataDir, "two", "Two");
         await WaveSeed.InstanceAsync(_dataDir, "loose", "Loose");
-        _host = await WaveApiHost.StartAsync(_dataDir);
+        _host = await FlintApiHost.StartAsync(homeDir: _dataDir);
 
         // assign groups through the PATCH endpoint (the group definitions live in the
         // groups file, members as uuid references)
@@ -310,7 +207,7 @@ public class InstanceQueryApiTests : IAsyncDisposable
 public class InstanceCopyApiTests : IAsyncDisposable
 {
     private readonly string _dataDir = Path.Combine(Path.GetTempPath(), $"flint-wave-{Guid.NewGuid():N}");
-    private WaveApiHost? _host;
+    private FlintApiHost? _host;
 
     public async ValueTask DisposeAsync()
     {
@@ -330,7 +227,7 @@ public class InstanceCopyApiTests : IAsyncDisposable
     public async Task Copy_With_Prefs_Filters_Selected_Content()
     {
         // seed through the vanilla flow so instance.cfg is fully formed, then add content
-        _host = await WaveApiHost.StartAsync(_dataDir);
+        _host = await FlintApiHost.StartAsync(homeDir: _dataDir);
         var create = await _host.PostAsync("/api/v1/instances/vanilla",
             new { name = "Copy Src", mcVersion = "1.20.1" });
         create.EnsureSuccessStatusCode();
@@ -390,7 +287,7 @@ public class InstanceCopyApiTests : IAsyncDisposable
 public class WorldApiTests : IAsyncDisposable
 {
     private readonly string _dataDir = Path.Combine(Path.GetTempPath(), $"flint-wave-{Guid.NewGuid():N}");
-    private WaveApiHost? _host;
+    private FlintApiHost? _host;
 
     public async ValueTask DisposeAsync()
     {
@@ -406,12 +303,12 @@ public class WorldApiTests : IAsyncDisposable
         catch (DirectoryNotFoundException) { }
     }
 
-    private async Task<WaveApiHost> StartHostWithInstance()
+    private async Task<FlintApiHost> StartHostWithInstance()
     {
         await WaveSeed.InstanceAsync(_dataDir, "worlds-inst", "Worlds Inst");
         WaveSeed.World(Path.Combine(WaveSeed.InstancesDir(_dataDir), "worlds-inst", "minecraft", "saves",
             "world_one"), "World One");
-        return await WaveApiHost.StartAsync(_dataDir);
+        return await FlintApiHost.StartAsync(homeDir: _dataDir);
     }
 
     [Fact]
@@ -535,7 +432,7 @@ public class WorldApiTests : IAsyncDisposable
 public class ServerApiTests : IAsyncDisposable
 {
     private readonly string _dataDir = Path.Combine(Path.GetTempPath(), $"flint-wave-{Guid.NewGuid():N}");
-    private WaveApiHost? _host;
+    private FlintApiHost? _host;
 
     public async ValueTask DisposeAsync()
     {
@@ -551,10 +448,10 @@ public class ServerApiTests : IAsyncDisposable
         catch (DirectoryNotFoundException) { }
     }
 
-    private async Task<WaveApiHost> StartHostWithInstance()
+    private async Task<FlintApiHost> StartHostWithInstance()
     {
         await WaveSeed.InstanceAsync(_dataDir, "servers-inst", "Servers Inst");
-        return await WaveApiHost.StartAsync(_dataDir);
+        return await FlintApiHost.StartAsync(homeDir: _dataDir);
     }
 
     [Fact]
@@ -783,7 +680,7 @@ public class ServerApiTests : IAsyncDisposable
 public class ResourceApiTests : IAsyncDisposable
 {
     private readonly string _dataDir = Path.Combine(Path.GetTempPath(), $"flint-wave-{Guid.NewGuid():N}");
-    private WaveApiHost? _host;
+    private FlintApiHost? _host;
 
     public async ValueTask DisposeAsync()
     {
@@ -799,10 +696,10 @@ public class ResourceApiTests : IAsyncDisposable
         catch (DirectoryNotFoundException) { }
     }
 
-    private async Task<WaveApiHost> StartHostWithInstance()
+    private async Task<FlintApiHost> StartHostWithInstance()
     {
         await WaveSeed.InstanceAsync(_dataDir, "res-inst", "Res Inst");
-        return await WaveApiHost.StartAsync(_dataDir);
+        return await FlintApiHost.StartAsync(homeDir: _dataDir);
     }
 
     [Fact]
@@ -883,7 +780,7 @@ public class ResourceApiTests : IAsyncDisposable
 public class ScreenshotApiTests : IAsyncDisposable
 {
     private readonly string _dataDir = Path.Combine(Path.GetTempPath(), $"flint-wave-{Guid.NewGuid():N}");
-    private WaveApiHost? _host;
+    private FlintApiHost? _host;
 
     public async ValueTask DisposeAsync()
     {
@@ -899,7 +796,7 @@ public class ScreenshotApiTests : IAsyncDisposable
         catch (DirectoryNotFoundException) { }
     }
 
-    private async Task<WaveApiHost> StartHostWithScreenshots()
+    private async Task<FlintApiHost> StartHostWithScreenshots(HttpMessageHandler? transport = null)
     {
         var root = await WaveSeed.InstanceAsync(_dataDir, "shots-inst", "Shots Inst");
         var dir = Path.Combine(root, "minecraft", "screenshots");
@@ -907,7 +804,7 @@ public class ScreenshotApiTests : IAsyncDisposable
         File.WriteAllBytes(Path.Combine(dir, "a.png"), [0x89, 0x50, 0x4E, 0x47, 1, 2, 3]);
         File.WriteAllBytes(Path.Combine(dir, "b.png"), [0x89, 0x50, 0x4E, 0x47, 4, 5]);
         await File.WriteAllTextAsync(Path.Combine(dir, "notes.txt"), "not an image");
-        return await WaveApiHost.StartAsync(_dataDir);
+        return await FlintApiHost.StartAsync(homeDir: _dataDir, transport: transport);
     }
 
     [Fact]
@@ -941,26 +838,21 @@ public class ScreenshotApiTests : IAsyncDisposable
         string? capturedContentType = null;
         var capturedPaths = new List<string>();
         var capturedBodies = new List<string>();
-        var server = new ApiStubServer(async ctx =>
+        await using var server = await TestStubBuilderExtensions.StartHttpStubAsync(async ctx =>
         {
             capturedContentType = ctx.Request.ContentType;
-            using var reader = new StreamReader(ctx.Request.InputStream, Encoding.Latin1);
-            capturedBodies.Add(await reader.ReadToEndAsync());
-            var requestUrl = ctx.Request.Url ?? throw new InvalidOperationException("the HTTP request has no URL");
-            capturedPaths.Add(requestUrl.AbsolutePath);
+            capturedBodies.Add(Encoding.Latin1.GetString(await TestHttp.ReadBodyAsync(ctx.Request)));
+            capturedPaths.Add(ctx.Request.Path.Value ?? "");
             var body = """{"success":true,"data":{"id":"img1","link":"https://imgur.test/img1","deletehash":"hash1"}}""";
-            var bytes = Encoding.UTF8.GetBytes(body);
-            ctx.Response.ContentType = "application/json";
-            await ctx.Response.OutputStream.WriteAsync(bytes);
-            ctx.Response.Close();
+            await TestHttp.WriteAsync(ctx.Response, 200, body, "application/json");
         });
         var previousBase = Environment.GetEnvironmentVariable("FLINT_IMGUR_BASE_URL");
         var previousClient = Environment.GetEnvironmentVariable("FLINT_IMGUR_CLIENT_ID");
-        Environment.SetEnvironmentVariable("FLINT_IMGUR_BASE_URL", server.Url + "/");
+        Environment.SetEnvironmentVariable("FLINT_IMGUR_BASE_URL", "https://api.imgur.com/3/");
         Environment.SetEnvironmentVariable("FLINT_IMGUR_CLIENT_ID", "wave-client");
         try
         {
-            _host = await StartHostWithScreenshots();
+            _host = await StartHostWithScreenshots(server.GetTestServer().CreateHandler());
 
             // one screenshot: a single image upload, no album request
             var upload = await _host.PostAsync("/api/v1/instances/shots-inst/screenshots/upload",
@@ -972,7 +864,7 @@ public class ScreenshotApiTests : IAsyncDisposable
             await _host.WaitForTaskAsync(taskId, TimeSpan.FromSeconds(20));
 
             Assert.Single(capturedBodies);
-            Assert.Equal("/image", capturedPaths[0]);
+            Assert.Equal("/3/image", capturedPaths[0]);
             Assert.Contains("multipart/form-data", capturedContentType);
             Assert.Contains("image/png", capturedBodies[0]);
             Assert.Contains("b.png", capturedBodies[0]);
@@ -992,15 +884,14 @@ public class ScreenshotApiTests : IAsyncDisposable
             Assert.NotNull(multiTaskId);
             await _host.WaitForTaskAsync(multiTaskId, TimeSpan.FromSeconds(20));
             Assert.Equal(4, capturedBodies.Count); // 1 + 2 images + 1 album
-            Assert.Equal(3, capturedPaths.Count(path => path == "/image"));
-            Assert.Equal(1, capturedPaths.Count(path => path == "/album"));
+            Assert.Equal(3, capturedPaths.Count(path => path == "/3/image"));
+            Assert.Equal(1, capturedPaths.Count(path => path == "/3/album"));
             Assert.Contains("deletehashes=", capturedBodies[^1]);
         }
         finally
         {
             Environment.SetEnvironmentVariable("FLINT_IMGUR_BASE_URL", previousBase);
             Environment.SetEnvironmentVariable("FLINT_IMGUR_CLIENT_ID", previousClient);
-            server.Dispose();
         }
     }
 
@@ -1019,7 +910,7 @@ public class ScreenshotApiTests : IAsyncDisposable
 public class GameOptionsApiTests : IAsyncDisposable
 {
     private readonly string _dataDir = Path.Combine(Path.GetTempPath(), $"flint-wave-{Guid.NewGuid():N}");
-    private WaveApiHost? _host;
+    private FlintApiHost? _host;
 
     public async ValueTask DisposeAsync()
     {
@@ -1039,7 +930,7 @@ public class GameOptionsApiTests : IAsyncDisposable
     public async Task GameOptions_Put_Get_RoundTrip()
     {
         await WaveSeed.InstanceAsync(_dataDir, "opts-inst", "Opts Inst");
-        _host = await WaveApiHost.StartAsync(_dataDir);
+        _host = await FlintApiHost.StartAsync(homeDir: _dataDir);
 
         var put = await _host.PutAsync("/api/v1/instances/opts-inst/gameoptions",
             new

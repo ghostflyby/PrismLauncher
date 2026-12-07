@@ -1,16 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // SPDX-FileCopyrightText: 2026 FlintLauncher Contributors
-//
-// API-level tests for the account skin endpoints: the profile skin read, the
-// SkinUpload multipart PUT (delegating to the same core SkinUpload the SkinApiTests assert
-// the byte shape of), the skin library's apply that composes the same upload over a stored
-// texture, the skin/cape removals and the CapeChange equip/remove semantics — against the
-// shared AuthStubServer, which records every request.
-//
-// The skins calls go through the host's injected AuthEndpointsOptions, so
-// every host starts with a stub-pointed options instance. The host fixture seeds accounts.json
-// BEFORE the app builds (the runtime loads the account list at startup), which gives an
-// MSA-shaped account with real profile skin data plus a token the stub can assert on.
 
 using System.Net;
 using System.Net.Http.Headers;
@@ -20,98 +9,26 @@ using System.Text.Json.Nodes;
 using FlintLauncher.Core.Auth;
 using FlintLauncher.Core.Validation;
 using FlintLauncher.ExternalApi.Mojang;
-using FlintLauncher.Web;
 using FlintLauncher.Web.Models;
 using FlintLauncher.Web.Services;
-using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace FlintLauncher.Tests;
 
-// ---------------------------------------------------------------------------- host fixture
-
-internal sealed class SkinApiHost : IAsyncDisposable
+public class SkinApiEndpointsTests : IClassFixture<StubFixture<AuthStubServer>>
 {
-    private readonly WebApplication _app;
-    private readonly string _previousCwd;
+    private readonly StubFixture<AuthStubServer> _stub;
+    private readonly AuthStubServer _server;
+    private readonly AuthEndpointsOptions _auth;
 
-    private SkinApiHost(WebApplication app, HttpClient client, string homeDir,
-        string previousCwd)
+    public SkinApiEndpointsTests(StubFixture<AuthStubServer> stub)
     {
-        _app = app;
-        Client = client;
-        HomeDir = homeDir;
-        _previousCwd = previousCwd;
+        _stub = stub;
+        _server = stub.Reset();
+        _auth = new AuthEndpointsOptions { Http = stub.Client };
     }
-
-    public HttpClient Client { get; }
-
-    /// <summary>The temp home root (passed as --home-dir; cleaned up on dispose).</summary>
-    public string HomeDir { get; }
-
-    public Task<HttpResponseMessage> GetAsync(string path) => Client.GetAsync(path);
-
-    public Task<HttpResponseMessage> DeleteAsync(string path) => Client.DeleteAsync(path);
-
-    /// <summary>Builds the real app over a temp home whose data root is pre-seeded with
-    /// <paramref name="seed"/> files (data-root-relative path -> content), so startup-time
-    /// loads (accounts.json) see them.</summary>
-    public static async Task<SkinApiHost> StartAsync(IReadOnlyDictionary<string, string>? seed = null,
-        AuthEndpointsOptions? auth = null)
-    {
-        var homeDir = Path.Combine(Path.GetTempPath(), $"flint-skinapi-{Guid.NewGuid():N}");
-        Directory.CreateDirectory(homeDir);
-        var dataDir = Path.Combine(homeDir, "data");
-        Directory.CreateDirectory(dataDir);
-        foreach (var (name, content) in seed ?? new Dictionary<string, string>())
-        {
-            await File.WriteAllTextAsync(Path.Combine(dataDir, name), content);
-        }
-
-        var previousCwd = Environment.CurrentDirectory;
-        // the token is host-injected (--api-token) — no token file exists to read
-        var token = Guid.NewGuid().ToString("N");
-        var app = await WebHostBuilder.BuildWebApplicationAsync(
-        [
-            "--home-dir", homeDir,
-            "--api-token", token,
-            "--urls", "http://127.0.0.1:0",
-        ], auth: auth);
-        await app.StartAsync();
-        var client = new HttpClient { BaseAddress = new Uri(app.Urls.First()) };
-        client.DefaultRequestHeaders.Add("X-Api-Token", token);
-        return new SkinApiHost(app, client, homeDir, previousCwd);
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        Client.Dispose();
-        try
-        {
-            await _app.StopAsync();
-        }
-        finally
-        {
-            await _app.DisposeAsync();
-            var restoreTo = Directory.Exists(_previousCwd) ? _previousCwd : Path.GetTempPath();
-            Environment.CurrentDirectory = restoreTo;
-            try
-            {
-                Directory.Delete(HomeDir, recursive: true);
-            }
-            catch (DirectoryNotFoundException) { }
-        }
-    }
-}
-
-// ---------------------------------------------------------------------------------- tests
-
-public class SkinApiEndpointsTests : IDisposable
-{
-    private readonly AuthStubServer _server = new();
-    private readonly AuthEndpointsOptions _auth = new();
 
     /// <summary>An MSA-shaped account with profile skin + cape data and a stub token; the
     /// profile id is fixed so tests can address it.</summary>
@@ -151,18 +68,9 @@ public class SkinApiEndpointsTests : IDisposable
             }),
     }.ToJsonString();
 
-    public SkinApiEndpointsTests()
-    {
-        _auth.Mojang.Options.MinecraftServices = _server.BaseUrl;
-    }
-
-    public void Dispose()
-    {
-        _server.Dispose();
-    }
-
-    private Task<SkinApiHost> SeededHost() => SkinApiHost.StartAsync(
-        new Dictionary<string, string> { ["accounts.json"] = AccountsJson }, auth: _auth);
+    private Task<FlintApiHost> SeededHost() => FlintApiHost.StartAsync(
+        seed: new Dictionary<string, string> { ["accounts.json"] = AccountsJson }, auth: _auth,
+        transport: _stub.Handler);
 
     private static MultipartFormDataContent Multipart(params (string Name, string Content)[] fields)
     {
@@ -323,10 +231,12 @@ public class SkinApiEndpointsTests : IDisposable
         // point the Minecraft services hook at a dead path (the stub 404s there)
         var dead = new AuthEndpointsOptions
         {
-            Mojang = new MojangClient(new MojangClientOptions { MinecraftServices = _server.BaseUrl + "/nowhere" }),
+            Http = _stub.Client,
+            Mojang = new MojangClient(new MojangClientOptions { MinecraftServices = "https://api.minecraftservices.com/nowhere" }),
         };
-        await using var host = await SkinApiHost.StartAsync(
-            new Dictionary<string, string> { ["accounts.json"] = AccountsJson }, auth: dead);
+        await using var host = await FlintApiHost.StartAsync(
+            seed: new Dictionary<string, string> { ["accounts.json"] = AccountsJson }, auth: dead,
+            transport: _stub.Handler);
 
         using var form = new MultipartFormDataContent();
         var fileContent = new ByteArrayContent([1, 2, 3]);
