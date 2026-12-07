@@ -17,37 +17,18 @@ using Xunit;
 namespace FlintLauncher.Tests;
 
 [Collection("ModrinthApi")]
-public class InstanceImportTaskTests : IClassFixture<StubFixture<StubModrinthServer>>, IDisposable
+public class InstanceImportTaskTests(StubFixture<StubModrinthServer> stub)
+    : IClassFixture<StubFixture<StubModrinthServer>>, IDisposable
 {
-    private readonly string _root = Path.Combine(Path.GetTempPath(), $"flint-import-{Guid.NewGuid():N}");
+    private readonly TestTempDir _root = new("flint-import");
     private readonly TestGlobalSettings _global = new();
-    private readonly StubModrinthServer _server;
-    private readonly ModrinthClient _modrinth;
-    private readonly HttpClient _http;
+    private readonly StubModrinthServer _server = stub.Reset();
+    private readonly ModrinthClient _modrinth = new() { DownloadHost = new Uri(StubModrinthServer.BaseUrl).Host };
+    private readonly HttpClient _http = stub.Client;
 
-    public InstanceImportTaskTests(StubFixture<StubModrinthServer> stub)
-    {
-        Directory.CreateDirectory(_root);
-        _server = stub.Reset();
-        _http = stub.Client;
-        _modrinth = new ModrinthClient { DownloadHost = new Uri(_server.Url).Host };
-    }
+    public void Dispose() => _root.Dispose();
 
-    public void Dispose()
-    {
-        try
-        {
-            Directory.Delete(_root, recursive: true);
-        }
-        catch (DirectoryNotFoundException) { }
-    }
-
-    private InstanceList CreateList()
-    {
-        var instancesDir = Path.Combine(_root, "instances");
-        Directory.CreateDirectory(instancesDir);
-        return _global.BareInstanceList(instancesDir);
-    }
+    private InstanceList CreateList() => _global.BareInstancesUnder(_root);
 
     /// <summary>Runs the import and returns the reason it failed, or null when it succeeded.</summary>
     private async Task<(InstanceImportTask Task, string? Failure)> RunImport(Uri source,

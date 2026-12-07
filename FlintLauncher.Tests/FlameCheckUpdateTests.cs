@@ -21,28 +21,15 @@ using PackwizModel = FlintLauncher.Core.ModPlatform.Packwiz.Packwiz;
 namespace FlintLauncher.Tests;
 
 [Collection("FlameApi")]
-public class FlameCheckUpdateTests : IClassFixture<StubFixture<StubFlameServer>>, IDisposable
+public class FlameCheckUpdateTests(StubFixture<StubFlameServer> stub)
+    : IClassFixture<StubFixture<StubFlameServer>>, IDisposable
 {
     private readonly FlameClient _flameApi = new();
-    private readonly string _root = Path.Combine(Path.GetTempPath(), $"flint-flame-update-{Guid.NewGuid():N}");
-    private readonly StubFlameServer _server;
-    private readonly HttpClient _http;
+    private readonly TestTempDir _root = new("flint-flame-update");
+    private readonly StubFlameServer _server = stub.Reset();
+    private readonly HttpClient _http = stub.Client;
 
-    public FlameCheckUpdateTests(StubFixture<StubFlameServer> stub)
-    {
-        Directory.CreateDirectory(_root);
-        _server = stub.Reset();
-        _http = stub.Client;
-    }
-
-    public void Dispose()
-    {
-        try
-        {
-            Directory.Delete(_root, recursive: true);
-        }
-        catch (DirectoryNotFoundException) { }
-    }
+    public void Dispose() => _root.Dispose();
 
     private string TempPath(string name) => Path.Combine(_root, name);
 

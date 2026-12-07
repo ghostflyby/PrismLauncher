@@ -10,18 +10,10 @@ using Xunit;
 
 namespace FlintLauncher.Tests;
 
-public class AuthFlowTests : IClassFixture<StubFixture<AuthStubServer>>
+public class AuthFlowTests(StubFixture<AuthStubServer> stub) : IClassFixture<StubFixture<AuthStubServer>>
 {
-    private readonly StubFixture<AuthStubServer> _stub;
-    private readonly AuthStubServer _server;
-    private readonly AuthEndpointsOptions _auth;
-
-    public AuthFlowTests(StubFixture<AuthStubServer> stub)
-    {
-        _stub = stub;
-        _server = stub.Reset();
-        _auth = AuthOptions(stub.Client);
-    }
+    private readonly AuthStubServer _server = stub.Reset();
+    private readonly AuthEndpointsOptions _auth = AuthOptions(stub.Client);
 
     /// <summary>The default endpoint options over one client: every URL is the production
     /// default, which the stub answers on its official hosts.</summary>
@@ -460,7 +452,7 @@ public class AuthFlowTests : IClassFixture<StubFixture<AuthStubServer>>
         // the primary handler carries the user-agent configuration, so every auth request —
         // including the skin download — must leave stamped with it; the user agent is the
         // observable stamp
-        var primary = new NetPrimaryHandler(_stub.Handler)
+        var primary = new NetPrimaryHandler(stub.Handler)
         {
             UserAgent = "Flint-AuthStackProbe/1.0",
         };

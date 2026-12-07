@@ -17,17 +17,11 @@ namespace FlintLauncher.Tests;
 // --------------------------------------------------------------------- flame provider surface
 
 [Collection("FlameApi")]
-public class FlintApiFlameResourceTests : IClassFixture<StubFixture<StubFlameServer>>
+public class FlintApiFlameResourceTests(StubFixture<StubFlameServer> stub) : IClassFixture<StubFixture<StubFlameServer>>
 {
     private readonly FlameClient _flameApi = new();
-    private readonly StubFlameServer _server;
-    private readonly HttpMessageHandler _transport;
-
-    public FlintApiFlameResourceTests(StubFixture<StubFlameServer> stub)
-    {
-        _server = stub.Reset();
-        _transport = stub.Handler;
-    }
+    private readonly StubFlameServer _server = stub.Reset();
+    private readonly HttpMessageHandler _transport = stub.Handler;
 
     [Fact]
     public async Task Flame_Search_TypeParam_SelectsClassId()
@@ -337,17 +331,11 @@ public class ProviderQueryValidationTests : IDisposable
 // ------------------------------------------------------------------- modrinth provider surface
 
 [Collection("ModrinthApi")]
-public class FlintApiModrinthResourceTests : IClassFixture<StubFixture<StubModrinthServer>>
+public class FlintApiModrinthResourceTests(StubFixture<StubModrinthServer> stub) : IClassFixture<StubFixture<StubModrinthServer>>
 {
-    private readonly StubModrinthServer _server;
-    private readonly HttpMessageHandler _transport;
+    private readonly StubModrinthServer _server = stub.Reset();
+    private readonly HttpMessageHandler _transport = stub.Handler;
     private ModrinthClient _modrinthApi = new();
-
-    public FlintApiModrinthResourceTests(StubFixture<StubModrinthServer> stub)
-    {
-        _server = stub.Reset();
-        _transport = stub.Handler;
-    }
 
     [Fact]
     public async Task Modrinth_Search_TypeParam_SelectsProjectTypeFacet()

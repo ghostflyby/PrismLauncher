@@ -6,15 +6,13 @@ using System.Security.Cryptography;
 using System.Text.Json.Nodes;
 using FlintLauncher.ExternalApi.AtLauncher;
 using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 
 namespace FlintLauncher.Tests;
 
 /// <summary>
-/// An ATLauncher CDN/API stub mounted with <see cref="StubAtlExtensions.UseAtlStub"/> on
-/// api.atlauncher.com and download.nodecdn.net:
+/// An ATLauncher CDN/API stub on api.atlauncher.com and download.nodecdn.net:
 ///   GET /v1/share-codes/{code}                               -> ShareCodes[code] (missing -> 404)
 ///   GET /containers/atl/launcher/json/packsnew.json          -> PacksNewJson
 ///   GET /containers/atl/packs/{safe}/versions/{version}/Configs.json -> ConfigsJson["{safe}/{version}"]
@@ -57,40 +55,15 @@ public sealed class StubAtlServer : IWebHostStub<StubAtlServer>
 
     internal IResult PacksNew() => Results.Text(PacksNewJson, "application/json");
 
-    internal IResult ShareCode(string code) =>
-        ShareCodes.TryGetValue(code, out var shareCode)
-            ? Results.Text(shareCode, "application/json")
-            : Results.NotFound();
+    internal IResult ShareCode(string code) => TestHttp.JsonOrNotFound(ShareCodes, code);
 
     internal IResult GetConfigsJson(string safe, string version) =>
-        ConfigsJson.TryGetValue($"{safe}/{version}", out var configsJson)
-            ? Results.Text(configsJson, "application/json")
-            : Results.NotFound();
+        TestHttp.JsonOrNotFound(ConfigsJson, $"{safe}/{version}");
 
     internal IResult GetConfigsZip(string safe, string version) =>
-        ConfigsZip.TryGetValue($"{safe}/{version}", out var configsZip)
-            ? Results.Bytes(configsZip, "application/zip")
-            : Results.NotFound();
+        TestHttp.BytesOrNotFound(ConfigsZip, $"{safe}/{version}", "application/zip");
 
-    internal IResult Download(string path)
-    {
-        var name = path.Split('/', StringSplitOptions.RemoveEmptyEntries).LastOrDefault() ?? "";
-        return Downloads.TryGetValue(name, out var payload)
-            ? Results.Bytes(payload)
-            : Results.NotFound();
-    }
-}
-
-internal static class StubAtlExtensions
-{
-    /// <summary>Configures the ATLauncher CDN and API stub on the official hosts over
-    /// <see cref="Microsoft.AspNetCore.TestHost.TestServer"/>.</summary>
-    public static StubAtlServer UseAtlStub(this IWebHostBuilder builder)
-    {
-        var stub = new StubAtlServer();
-        builder.UseStubEndpoints(endpoints => StubAtlServer.MapEndpoints(endpoints, () => stub));
-        return stub;
-    }
+    internal IResult Download(string path) => TestHttp.DownloadByLastSegment(Downloads, path);
 }
 
 /// <summary>

@@ -5,7 +5,6 @@ using System.IO.Compression;
 using System.Text.Json.Nodes;
 using FlintLauncher.Core.ModPlatform.Hashing;
 using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Extensions;
 using Microsoft.AspNetCore.Routing;
@@ -14,8 +13,7 @@ using Xunit;
 namespace FlintLauncher.Tests;
 
 /// <summary>
-/// A CurseForge API stub mounted with <see cref="StubFlameExtensions.UseFlameStub"/> on
-/// api.curseforge.com:
+/// A CurseForge API stub on api.curseforge.com:
 ///   POST /v1/fingerprints                     -> FingerprintJson
 ///   POST /v1/mods/files                       -> FilesJson (batch file fetch)
 ///   POST /v1/mods                             -> ProjectsJson (batch project fetch)
@@ -124,50 +122,23 @@ public sealed class StubFlameServer : IWebHostStub<StubFlameServer>
     internal async Task<IResult> DownloadAsync(HttpRequest request, string name)
     {
         await RecordAsync(request);
-        return Downloads.TryGetValue(name, out var payload)
-            ? Results.Bytes(payload)
-            : Results.NotFound();
+        return TestHttp.BytesOrNotFound(Downloads, name);
     }
 
     private async Task RecordAsync(HttpRequest request)
     {
         var encodedUrl = request.GetEncodedUrl();
         var requestLine = $"{request.Method} {request.Path.Value}{request.QueryString.Value}";
-        var headers = TestHttp.Headers(request);
-        var query = TestHttp.Query(request);
         var body = await TestHttp.ReadBodyAsync(request);
 
         lock (_recordLock)
         {
             LastPath = encodedUrl;
             Requests.Add(requestLine);
-
-            LastHeaders.Clear();
-            foreach (var (key, value) in headers)
-            {
-                LastHeaders[key] = value;
-            }
-
-            LastQuery.Clear();
-            foreach (var (key, value) in query)
-            {
-                LastQuery[key] = value;
-            }
-
+            TestHttp.CopyHeaders(request, LastHeaders);
+            TestHttp.CopyQuery(request, LastQuery);
             LastBody = body.Length == 0 ? null : body;
         }
-    }
-}
-
-internal static class StubFlameExtensions
-{
-    /// <summary>Configures the CurseForge API stub on <c>api.curseforge.com</c> over
-    /// <see cref="Microsoft.AspNetCore.TestHost.TestServer"/>.</summary>
-    public static StubFlameServer UseFlameStub(this IWebHostBuilder builder)
-    {
-        var stub = new StubFlameServer();
-        builder.UseStubEndpoints(endpoints => StubFlameServer.MapEndpoints(endpoints, () => stub));
-        return stub;
     }
 }
 

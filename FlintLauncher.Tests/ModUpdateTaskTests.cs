@@ -25,27 +25,19 @@ using Xunit;
 namespace FlintLauncher.Tests;
 
 [Collection("FlameApi")]
-public class ModUpdateTaskTests : IClassFixture<StubFixture<StubFlameServer>>, IDisposable
+public class ModUpdateTaskTests(StubFixture<StubFlameServer> stub)
+    : IClassFixture<StubFixture<StubFlameServer>>, IDisposable
 {
     private readonly FlameClient _flameApi = new();
-    private readonly string _root = Path.Combine(Path.GetTempPath(), $"flint-mod-update-{Guid.NewGuid():N}");
-    private readonly StubFlameServer _server;
-    private readonly ModInstallTestEnv _env;
-    private readonly HttpClient _http;
-
-    public ModUpdateTaskTests(StubFixture<StubFlameServer> stub)
-    {
-        Directory.CreateDirectory(_root);
-        _server = stub.Reset();
-        _http = stub.Client;
-        _env = new ModInstallTestEnv(_root);
-    }
+    private readonly StubFlameServer _server = stub.Reset();
+    private readonly ModInstallTestEnv _env = new("flint-mod-update");
+    private readonly HttpClient _http = stub.Client;
 
     public void Dispose() => _env.Dispose();
 
-    private string ModsDir => Path.Combine(_root, "mods");
+    private string ModsDir => _env.ModsDir;
 
-    private string IndexDir => Path.Combine(ModsDir, ".index");
+    private string IndexDir => _env.IndexDir;
 
     private static string Sha1(byte[] bytes) => Convert.ToHexString(SHA1.HashData(bytes)).ToLowerInvariant();
 

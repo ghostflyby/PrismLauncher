@@ -13,17 +13,12 @@ using Xunit;
 
 namespace FlintLauncher.Tests;
 
-public class AtLauncherApiEndpointsTests : IClassFixture<StubFixture<StubAtlServer>>
+public class AtLauncherApiEndpointsTests(StubFixture<StubAtlServer> stub)
+    : IClassFixture<StubFixture<StubAtlServer>>
 {
-    private readonly StubAtlServer _server;
-    private readonly HttpMessageHandler _transport;
+    private readonly StubAtlServer _server = stub.Reset();
+    private readonly HttpMessageHandler _transport = stub.Handler;
     private readonly AtLauncherClient _api = new();
-
-    public AtLauncherApiEndpointsTests(StubFixture<StubAtlServer> stub)
-    {
-        _server = stub.Reset();
-        _transport = stub.Handler;
-    }
 
     /// <summary>The two-entry packsnew.json index fixture (public + private pack).</summary>
     private static string PacksNewJson => new JsonArray(

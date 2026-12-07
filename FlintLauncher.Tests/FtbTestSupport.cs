@@ -4,15 +4,13 @@
 using System.Security.Cryptography;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 
 namespace FlintLauncher.Tests;
 
 /// <summary>
-/// An FTB App API stub mounted with <see cref="StubFtbExtensions.UseFtbStub"/> on
-/// api.feed-the-beast.com:
+/// An FTB App API stub on api.feed-the-beast.com:
 ///   GET /v1/modpacks/public/modpack/all             -> ModpacksIndexJson
 ///   GET /v1/modpacks/public/modpack/{id}            -> Modpacks[id] (missing -> 404)
 ///   GET /v1/modpacks/public/modpack/{id}/{version}  -> Versions["{id}/{version}"] (missing -> 404)
@@ -47,35 +45,12 @@ public sealed class StubFtbServer : IWebHostStub<StubFtbServer>
 
     internal IResult Index() => Results.Text(ModpacksIndexJson, "application/json");
 
-    internal IResult Modpack(string id) =>
-        Modpacks.TryGetValue(id, out var modpackJson)
-            ? Results.Text(modpackJson, "application/json")
-            : Results.NotFound();
+    internal IResult Modpack(string id) => TestHttp.JsonOrNotFound(Modpacks, id);
 
     internal IResult Version(string id, string version) =>
-        Versions.TryGetValue($"{id}/{version}", out var versionJson)
-            ? Results.Text(versionJson, "application/json")
-            : Results.NotFound();
+        TestHttp.JsonOrNotFound(Versions, $"{id}/{version}");
 
-    internal IResult Download(string path)
-    {
-        var name = path.Split('/', StringSplitOptions.RemoveEmptyEntries).LastOrDefault() ?? "";
-        return Downloads.TryGetValue(name, out var payload)
-            ? Results.Bytes(payload)
-            : Results.NotFound();
-    }
-}
-
-internal static class StubFtbExtensions
-{
-    /// <summary>Configures the FTB App API stub on <c>api.feed-the-beast.com</c> over
-    /// <see cref="Microsoft.AspNetCore.TestHost.TestServer"/>.</summary>
-    public static StubFtbServer UseFtbStub(this IWebHostBuilder builder)
-    {
-        var stub = new StubFtbServer();
-        builder.UseStubEndpoints(endpoints => StubFtbServer.MapEndpoints(endpoints, () => stub));
-        return stub;
-    }
+    internal IResult Download(string path) => TestHttp.DownloadByLastSegment(Downloads, path);
 }
 
 /// <summary>

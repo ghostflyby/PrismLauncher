@@ -3,7 +3,6 @@
 
 using System.Text;
 using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 
@@ -42,6 +41,7 @@ public sealed class AuthStubServer : IWebHostStub<AuthStubServer>
 
         endpoints.MapFallback((HttpRequest req) => current().NotFoundAsync(req));
     }
+
     private readonly Lock _stateLock = new();
 
     /// <summary>The official Minecraft-services base URL the stub models.</summary>
@@ -283,18 +283,6 @@ public sealed class AuthStubServer : IWebHostStub<AuthStubServer>
                          "expires_in": 86400
                      }
                      """);
-    }
-}
-
-internal static class StubAuthExtensions
-{
-    /// <summary>Configures the auth and skin stub on the official Microsoft, Xbox, and
-    /// Minecraft hosts over <see cref="Microsoft.AspNetCore.TestHost.TestServer"/>.</summary>
-    public static AuthStubServer UseAuthStub(this IWebHostBuilder builder)
-    {
-        var stub = new AuthStubServer();
-        builder.UseStubEndpoints(endpoints => AuthStubServer.MapEndpoints(endpoints, () => stub));
-        return stub;
     }
 }
 

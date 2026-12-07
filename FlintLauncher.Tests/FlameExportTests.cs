@@ -21,32 +21,18 @@ using Xunit;
 namespace FlintLauncher.Tests;
 
 [Collection("FlameApi")]
-public class FlameExportTests : IClassFixture<StubFixture<StubFlameServer>>, IDisposable
+public class FlameExportTests(StubFixture<StubFlameServer> stub)
+    : IClassFixture<StubFixture<StubFlameServer>>, IDisposable
 {
     private readonly FlameClient _flameApi = new();
-    private readonly ModrinthClient _modrinth;
-    private readonly HttpClient _http;
-    private readonly string _root = Path.Combine(Path.GetTempPath(), $"flint-flame-export-{Guid.NewGuid():N}");
+    private readonly ModrinthClient _modrinth = TestModrinthApi.Unreachable().Client;
+    private readonly HttpClient _http = stub.Client;
+    private readonly TestTempDir _root = new("flint-flame-export");
     private readonly TestGlobalSettings _global = new();
-    private readonly StubFlameServer _server;
+    private readonly StubFlameServer _server = stub.Reset();
     private readonly byte[] _downloadBytes = "resolved flame mod binary payload"u8.ToArray();
 
-    public FlameExportTests(StubFixture<StubFlameServer> stub)
-    {
-        (_modrinth, _) = TestModrinthApi.Unreachable();
-        Directory.CreateDirectory(_root);
-        _server = stub.Reset();
-        _http = stub.Client;
-    }
-
-    public void Dispose()
-    {
-        try
-        {
-            Directory.Delete(_root, recursive: true);
-        }
-        catch (DirectoryNotFoundException) { }
-    }
+    public void Dispose() => _root.Dispose();
 
     private string TempPath(string name) => Path.Combine(_root, name);
 

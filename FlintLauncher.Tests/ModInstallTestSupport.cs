@@ -9,30 +9,29 @@
 using FlintLauncher.Core.Config;
 using FlintLauncher.Core.Instances;
 using FlintLauncher.Core.Minecraft;
-using TruePath;
 
 namespace FlintLauncher.Tests;
 
 /// <summary>Instance + mod folder scaffolding for the install/update flow tests.</summary>
-internal sealed class ModInstallTestEnv : IDisposable
+internal sealed class ModInstallTestEnv(string prefix) : IDisposable
 {
-    private readonly string _root;
+    private readonly TestTempDir _root = new(prefix);
     private readonly TestGlobalSettings _global = new();
 
-    public ModInstallTestEnv(string root)
-    {
-        _root = root;
-        Directory.CreateDirectory(root);
-    }
+    public string Root => _root.Path;
+
+    public string ModsDir => _root.Child("mods");
+
+    public string IndexDir => _root.Child("mods", ".index");
 
     public MinecraftInstance CreateInstance(string mcVersion, ModLoaderType loader, string loaderVersion)
     {
         // the typed instance adapter over the env root (instance.json); the fixture's setup is
         // synchronous, so the read completes before the instance is handed out
         var instance = new MinecraftInstance(
-            InstanceJsonSettingsObject.CreateAsync(new AbsolutePath(_root), _global.Environment)
+            InstanceJsonSettingsObject.CreateAsync(_root.AbsolutePath, _global.Environment)
                 .GetAwaiter().GetResult(),
-            new AbsolutePath(_root));
+            _root.AbsolutePath);
         _ = instance.Settings; // force the specific-settings load, like the C++ first touch
         var profile = instance.GetPackProfile();
         profile.AppendComponent(new Component(profile, "net.minecraft") { CachedVersion = mcVersion });
@@ -49,12 +48,5 @@ internal sealed class ModInstallTestEnv : IDisposable
         _ => "net.fabricmc.fabric-loader",
     };
 
-    public void Dispose()
-    {
-        try
-        {
-            Directory.Delete(_root, recursive: true);
-        }
-        catch (DirectoryNotFoundException) { }
-    }
+    public void Dispose() => _root.Dispose();
 }

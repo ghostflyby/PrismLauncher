@@ -14,22 +14,16 @@ using Xunit;
 
 namespace FlintLauncher.Tests;
 
-public class SkinApiTests : IClassFixture<StubFixture<AuthStubServer>>, IDisposable
+public class SkinApiTests(StubFixture<AuthStubServer> stub)
+    : IClassFixture<StubFixture<AuthStubServer>>, IDisposable
 {
-    private readonly AuthStubServer _server;
-    private readonly string _dir = Path.Combine(Path.GetTempPath(), $"flint-skins-{Guid.NewGuid():N}");
-    private readonly HttpClient _http;
+    private readonly AuthStubServer _server = stub.Reset();
+    private readonly TestTempDir _dir = new("flint-skins");
+    private readonly HttpClient _http = stub.Client;
 
     /// <summary>The endpoints hook for the requests under test: the production defaults over
     /// the test transport.</summary>
-    private readonly AuthEndpointsOptions _auth;
-
-    public SkinApiTests(StubFixture<AuthStubServer> stub)
-    {
-        _server = stub.Reset();
-        _http = stub.Client;
-        _auth = new AuthEndpointsOptions { Http = _http };
-    }
+    private readonly AuthEndpointsOptions _auth = new() { Http = stub.Client };
 
     /// <summary>An auth context whose Minecraft services base is <paramref name="baseUrl"/>.</summary>
     private static AuthEndpointsOptions ServicesAt(string baseUrl, HttpClient http) => new()
@@ -38,14 +32,7 @@ public class SkinApiTests : IClassFixture<StubFixture<AuthStubServer>>, IDisposa
         Mojang = new MojangClient(new MojangClientOptions { MinecraftServices = baseUrl }),
     };
 
-    public void Dispose()
-    {
-        try
-        {
-            Directory.Delete(_dir, recursive: true);
-        }
-        catch (DirectoryNotFoundException) { }
-    }
+    public void Dispose() => _dir.Dispose();
 
     [Fact]
     public async Task SkinUpload_Sends_The_Upstream_Multipart_Shape()

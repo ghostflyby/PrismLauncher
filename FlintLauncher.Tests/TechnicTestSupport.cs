@@ -3,7 +3,6 @@
 
 using System.IO.Compression;
 using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Xunit;
@@ -11,8 +10,7 @@ using Xunit;
 namespace FlintLauncher.Tests;
 
 /// <summary>
-/// A Technic Platform + Solder stub mounted with <see cref="StubTechnicExtensions.UseTechnicStub"/>
-/// on api.technicpack.net:
+/// A Technic Platform + Solder stub on api.technicpack.net:
 ///   GET /trending?build=...            -> SearchListJson
 ///   GET /search?build=...&amp;q=...        -> SearchListJson
 ///   GET /modpack/{slug}?build=...      -> PackMetaJson[slug] (Platform metadata)
@@ -66,60 +64,31 @@ public sealed class StubTechnicServer : IWebHostStub<StubTechnicServer>
     internal IResult Pack(HttpContext ctx, string slug)
     {
         Record(ctx);
-        if (ctx.Request.Query.ContainsKey("build"))
-        {
-            return PackMetaJson.TryGetValue(slug, out var metaJson)
-                ? Results.Text(metaJson, "application/json")
-                : Results.NotFound();
-        }
-
-        return SolderPackJson.TryGetValue(slug, out var packJson)
-            ? Results.Text(packJson, "application/json")
-            : Results.NotFound();
+        return TestHttp.JsonOrNotFound(
+            ctx.Request.Query.ContainsKey("build") ? PackMetaJson : SolderPackJson,
+            slug);
     }
 
     internal IResult Build(HttpContext ctx, string slug, string build)
     {
         Record(ctx);
-        return SolderBuildJson.TryGetValue($"{slug}/{build}", out var buildJson)
-            ? Results.Text(buildJson, "application/json")
-            : Results.NotFound();
+        return TestHttp.JsonOrNotFound(SolderBuildJson, $"{slug}/{build}");
     }
 
     internal IResult Download(HttpContext ctx, string path)
     {
         Record(ctx);
-        var name = path.Split('/', StringSplitOptions.RemoveEmptyEntries).LastOrDefault() ?? "";
-        return Downloads.TryGetValue(name, out var payload)
-            ? Results.Bytes(payload)
-            : Results.NotFound();
+        return TestHttp.DownloadByLastSegment(Downloads, path);
     }
 
     private void Record(HttpContext ctx)
     {
         var path = ctx.Request.Path.Value + ctx.Request.QueryString.Value;
-        var query = TestHttp.Query(ctx.Request);
         lock (_recordLock)
         {
             LastPath = path;
-            LastQuery.Clear();
-            foreach (var (key, value) in query)
-            {
-                LastQuery[key] = value;
-            }
+            TestHttp.CopyQuery(ctx.Request, LastQuery);
         }
-    }
-}
-
-internal static class StubTechnicExtensions
-{
-    /// <summary>Configures the Technic Platform and Solder stub on <c>api.technicpack.net</c>
-    /// over <see cref="Microsoft.AspNetCore.TestHost.TestServer"/>.</summary>
-    public static StubTechnicServer UseTechnicStub(this IWebHostBuilder builder)
-    {
-        var stub = new StubTechnicServer();
-        builder.UseStubEndpoints(endpoints => StubTechnicServer.MapEndpoints(endpoints, () => stub));
-        return stub;
     }
 }
 

@@ -4,7 +4,6 @@
 using System.Text;
 using FlintLauncher.ExternalApi.Paste;
 using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Xunit;
@@ -54,18 +53,6 @@ public sealed class PeripheralStubServer : IWebHostStub<PeripheralStubServer>
 
         var (status, responseBody, reason) = Responder?.Invoke(recorded) ?? (200, "{}", "OK");
         await TestHttp.WriteAsync(ctx.Response, status, responseBody, reason: reason);
-    }
-}
-
-internal static class StubPeripheralExtensions
-{
-    /// <summary>Configures the peripheral stub on the official Imgur and paste-provider
-    /// hosts over <see cref="Microsoft.AspNetCore.TestHost.TestServer"/>.</summary>
-    public static PeripheralStubServer UsePeripheralStub(this IWebHostBuilder builder)
-    {
-        var stub = new PeripheralStubServer();
-        builder.UseStubEndpoints(endpoints => PeripheralStubServer.MapEndpoints(endpoints, () => stub));
-        return stub;
     }
 }
 

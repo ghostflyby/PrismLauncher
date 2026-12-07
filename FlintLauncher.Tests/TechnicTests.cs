@@ -12,20 +12,14 @@ using Xunit;
 
 namespace FlintLauncher.Tests;
 
-public class TechnicTests : IClassFixture<StubFixture<StubTechnicServer>>, IDisposable
+public class TechnicTests(StubFixture<StubTechnicServer> stub)
+    : IClassFixture<StubFixture<StubTechnicServer>>, IDisposable
 {
-    private readonly string _root = Path.Combine(Path.GetTempPath(), $"flint-technic-{Guid.NewGuid():N}");
+    private readonly TestTempDir _root = new("flint-technic");
     private readonly TestGlobalSettings _global = new();
-    private readonly StubTechnicServer _server;
-    private readonly HttpClient _http;
+    private readonly StubTechnicServer _server = stub.Reset();
+    private readonly HttpClient _http = stub.Client;
     private readonly TechnicClient _api = new(new TechnicClientOptions { ApiBuild = "testbuild" });
-
-    public TechnicTests(StubFixture<StubTechnicServer> stub)
-    {
-        Directory.CreateDirectory(_root);
-        _server = stub.Reset();
-        _http = stub.Client;
-    }
 
     /// <summary>The URL and response shape the search operation selects for a term.</summary>
     private (string Url, TechnicSearchMode Mode) SearchUrl(string term)
@@ -42,21 +36,9 @@ public class TechnicTests : IClassFixture<StubFixture<StubTechnicServer>>, IDisp
     private static bool LoadPackMetadata(string body, TechnicModpack current) =>
         TechnicPackIndex.LoadPackMetadata(TechnicJson.LoadMetadata(body), current);
 
-    public void Dispose()
-    {
-        try
-        {
-            Directory.Delete(_root, recursive: true);
-        }
-        catch (DirectoryNotFoundException) { }
-    }
+    public void Dispose() => _root.Dispose();
 
-    private InstanceList CreateList()
-    {
-        var instancesDir = Path.Combine(_root, "instances");
-        Directory.CreateDirectory(instancesDir);
-        return _global.BareInstanceList(instancesDir);
-    }
+    private InstanceList CreateList() => _global.BareInstancesUnder(_root);
 
     /// <summary>Runs the install and returns the reason it failed, or null when it succeeded.</summary>
     private async Task<(SingleZipPackInstallTask Task, string? Failure)> RunZipInstall(

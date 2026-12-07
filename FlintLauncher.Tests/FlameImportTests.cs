@@ -22,36 +22,21 @@ using Xunit;
 namespace FlintLauncher.Tests;
 
 [Collection("FlameApi")]
-public class FlameImportTests : IClassFixture<StubFixture<StubFlameServer>>, IDisposable
+public class FlameImportTests(StubFixture<StubFlameServer> stub)
+    : IClassFixture<StubFixture<StubFlameServer>>, IDisposable
 {
     private readonly FlameClient _flameApi = new();
-    private readonly ModrinthClient _modrinth;
-    private readonly HttpClient _http;
-    private readonly string _root = Path.Combine(Path.GetTempPath(), $"flint-flame-import-{Guid.NewGuid():N}");
+    private readonly ModrinthClient _modrinth = TestModrinthApi.Unreachable().Client;
+    private readonly HttpClient _http = stub.Client;
+    private readonly TestTempDir _root = new("flint-flame-import");
     private readonly TestGlobalSettings _global = new();
-    private readonly StubFlameServer _server;
+    private readonly StubFlameServer _server = stub.Reset();
 
     private readonly byte[] _downloadBytes = "resolved flame mod binary payload"u8.ToArray();
-    private readonly string _downloadSha1;
+    private readonly string _downloadSha1 = Convert.ToHexString(SHA1.HashData("resolved flame mod binary payload"u8.ToArray()))
+        .ToLowerInvariant();
 
-    public FlameImportTests(StubFixture<StubFlameServer> stub)
-    {
-        (_modrinth, _) = TestModrinthApi.Unreachable();
-        Directory.CreateDirectory(_root);
-        _server = stub.Reset();
-        _http = stub.Client;
-        _downloadSha1 = Convert.ToHexString(SHA1.HashData(_downloadBytes))
-            .ToLowerInvariant();
-    }
-
-    public void Dispose()
-    {
-        try
-        {
-            Directory.Delete(_root, recursive: true);
-        }
-        catch (DirectoryNotFoundException) { }
-    }
+    public void Dispose() => _root.Dispose();
 
     private string TempPath(string name) => Path.Combine(_root, name);
 
@@ -73,12 +58,7 @@ public class FlameImportTests : IClassFixture<StubFixture<StubFlameServer>>, IDi
         }
     }
 
-    private InstanceList CreateList()
-    {
-        var instancesDir = TempPath("instances");
-        Directory.CreateDirectory(instancesDir);
-        return _global.BareInstanceList(instancesDir);
-    }
+    private InstanceList CreateList() => _global.BareInstancesUnder(_root);
 
     // ------------------------------------------------------------- dispatch (e2e)
 

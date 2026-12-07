@@ -13,29 +13,16 @@ using Xunit;
 
 namespace FlintLauncher.Tests;
 
-public class AtLauncherTests : IClassFixture<StubFixture<StubAtlServer>>, IDisposable
+public class AtLauncherTests(StubFixture<StubAtlServer> stub)
+    : IClassFixture<StubFixture<StubAtlServer>>, IDisposable
 {
-    private readonly string _root = Path.Combine(Path.GetTempPath(), $"flint-atl-{Guid.NewGuid():N}");
+    private readonly TestTempDir _root = new("flint-atl");
     private readonly TestGlobalSettings _global = new();
-    private readonly StubAtlServer _server;
-    private readonly HttpClient _http;
+    private readonly StubAtlServer _server = stub.Reset();
+    private readonly HttpClient _http = stub.Client;
     private readonly AtLauncherClient _api = new();
 
-    public AtLauncherTests(StubFixture<StubAtlServer> stub)
-    {
-        Directory.CreateDirectory(_root);
-        _server = stub.Reset();
-        _http = stub.Client;
-    }
-
-    public void Dispose()
-    {
-        try
-        {
-            Directory.Delete(_root, recursive: true);
-        }
-        catch (DirectoryNotFoundException) { }
-    }
+    public void Dispose() => _root.Dispose();
 
     private static JsonObject ParseObject(string json)
     {
@@ -51,12 +38,7 @@ public class AtLauncherTests : IClassFixture<StubFixture<StubAtlServer>>, IDispo
         return node;
     }
 
-    private InstanceList CreateList()
-    {
-        var instancesDir = Path.Combine(_root, "instances");
-        Directory.CreateDirectory(instancesDir);
-        return _global.BareInstanceList(instancesDir);
-    }
+    private InstanceList CreateList() => _global.BareInstancesUnder(_root);
 
     /// <summary>The (uid, version) component list of the created instance's mmc-pack.json;
     /// the version is null for components without one (e.g. jar mods).</summary>

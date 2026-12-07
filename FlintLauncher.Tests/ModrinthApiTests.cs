@@ -25,31 +25,17 @@ using PackwizModel = FlintLauncher.Core.ModPlatform.Packwiz.Packwiz;
 namespace FlintLauncher.Tests;
 
 [Collection("ModrinthApi")]
-public class ModrinthApiTests : IClassFixture<StubFixture<StubModrinthServer>>, IDisposable
+public class ModrinthApiTests(StubFixture<StubModrinthServer> stub)
+    : IClassFixture<StubFixture<StubModrinthServer>>, IDisposable
 {
-    private readonly string _root = Path.Combine(Path.GetTempPath(), $"flint-modrinth-{Guid.NewGuid():N}");
+    private readonly TestTempDir _root = new("flint-modrinth");
     private readonly TestGlobalSettings _global = new();
-    private readonly StubModrinthServer _server;
-    private readonly ModrinthClient _modrinth;
-    private readonly HttpClient _http;
+    private readonly StubModrinthServer _server = stub.Reset();
+    // make the download host match the stub so the modrinth-download-meta header path is used
+    private readonly ModrinthClient _modrinth = new() { DownloadHost = new Uri(StubModrinthServer.BaseUrl).Host };
+    private readonly HttpClient _http = stub.Client;
 
-    public ModrinthApiTests(StubFixture<StubModrinthServer> stub)
-    {
-        Directory.CreateDirectory(_root);
-        _server = stub.Reset();
-        _http = stub.Client;
-        // make the download host match the stub so the modrinth-download-meta header path is used
-        _modrinth = new ModrinthClient { DownloadHost = new Uri(_server.Url).Host };
-    }
-
-    public void Dispose()
-    {
-        try
-        {
-            Directory.Delete(_root, recursive: true);
-        }
-        catch (DirectoryNotFoundException) { }
-    }
+    public void Dispose() => _root.Dispose();
 
     private string TempPath(string name) => Path.Combine(_root, name);
 
