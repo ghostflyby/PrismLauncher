@@ -6,15 +6,13 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 
 namespace FlintLauncher.Tests;
 
 /// <summary>
-/// A Modrinth API stub mounted with <see cref="StubModrinthExtensions.UseModrinthStub"/> on
-/// api.modrinth.com:
+/// A Modrinth API stub on api.modrinth.com:
 ///   POST /v2/version_files          -> {hash: version} for the registered hashes
 ///   POST /v2/version_files/update   -> same map (update check)
 ///   GET  /v2/version_file/{hash}    -> single version (VersionFiles[hash]; unknown -> 404)
@@ -91,17 +89,13 @@ public sealed class StubModrinthServer : IWebHostStub<StubModrinthServer>
     internal async Task<IResult> VersionFileAsync(HttpRequest request, string hash)
     {
         await RecordAsync(request);
-        return _versionFiles.TryGetValue(hash, out var version)
-            ? Results.Text(version, "application/json")
-            : Results.NotFound();
+        return TestHttp.JsonOrNotFound(_versionFiles, hash);
     }
 
     internal async Task<IResult> VersionByIdAsync(HttpRequest request, string id)
     {
         await RecordAsync(request);
-        return _versionsById.TryGetValue(id, out var pinned)
-            ? Results.Text(pinned, "application/json")
-            : Results.NotFound();
+        return TestHttp.JsonOrNotFound(_versionsById, id);
     }
 
     internal async Task<IResult> ProjectVersionsAsync(HttpRequest request, string id)
@@ -120,9 +114,7 @@ public sealed class StubModrinthServer : IWebHostStub<StubModrinthServer>
     internal async Task<IResult> ProjectAsync(HttpRequest request, string id)
     {
         await RecordAsync(request);
-        return _projects.TryGetValue(id, out var project)
-            ? Results.Text(project, "application/json")
-            : Results.NotFound();
+        return TestHttp.JsonOrNotFound(_projects, id);
     }
 
     internal async Task<IResult> CategoriesAsync(HttpRequest request)
@@ -140,44 +132,25 @@ public sealed class StubModrinthServer : IWebHostStub<StubModrinthServer>
     internal async Task<IResult> DownloadAsync(HttpRequest request, string name)
     {
         await RecordAsync(request, recordDownloadHeaders: true);
-        return _downloads.TryGetValue(name, out var payload)
-            ? Results.Bytes(payload)
-            : Results.NotFound();
+        return TestHttp.BytesOrNotFound(_downloads, name);
     }
 
     private async Task RecordAsync(HttpRequest request, bool recordDownloadHeaders = false)
     {
         var path = request.Path.Value + request.QueryString.Value;
-        var headers = TestHttp.Headers(request);
-        var query = TestHttp.Query(request);
         var body = await TestHttp.ReadBodyAsync(request);
 
         lock (_recordLock)
         {
             LastPath = path;
             Requests.Add($"{request.Method} {path}");
-
-            LastHeaders.Clear();
-            foreach (var (key, value) in headers)
-            {
-                LastHeaders[key] = value;
-            }
-
+            TestHttp.CopyHeaders(request, LastHeaders);
             if (recordDownloadHeaders)
             {
-                LastDownloadHeaders.Clear();
-                foreach (var (key, value) in headers)
-                {
-                    LastDownloadHeaders[key] = value;
-                }
+                TestHttp.CopyHeaders(request, LastDownloadHeaders);
             }
 
-            LastQuery.Clear();
-            foreach (var (key, value) in query)
-            {
-                LastQuery[key] = value;
-            }
-
+            TestHttp.CopyQuery(request, LastQuery);
             LastBody = body.Length == 0 ? null : body;
         }
     }
@@ -191,18 +164,6 @@ public sealed class StubModrinthServer : IWebHostStub<StubModrinthServer>
         }
 
         return Encoding.UTF8.GetBytes(obj.ToJsonString());
-    }
-}
-
-internal static class StubModrinthExtensions
-{
-    /// <summary>Configures the Modrinth API stub on <c>api.modrinth.com</c> over
-    /// <see cref="Microsoft.AspNetCore.TestHost.TestServer"/>.</summary>
-    public static StubModrinthServer UseModrinthStub(this IWebHostBuilder builder)
-    {
-        var stub = new StubModrinthServer();
-        builder.UseStubEndpoints(endpoints => StubModrinthServer.MapEndpoints(endpoints, () => stub));
-        return stub;
     }
 }
 

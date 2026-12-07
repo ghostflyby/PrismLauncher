@@ -15,16 +15,11 @@ using Xunit;
 
 namespace FlintLauncher.Tests;
 
-public class PasteUploadTests : IClassFixture<StubFixture<PeripheralStubServer>>
+public class PasteUploadTests(StubFixture<PeripheralStubServer> stub)
+    : IClassFixture<StubFixture<PeripheralStubServer>>
 {
-    private readonly PeripheralStubServer _server;
-    private readonly HttpClient _http;
-
-    public PasteUploadTests(StubFixture<PeripheralStubServer> stub)
-    {
-        _server = stub.Reset();
-        _http = stub.Client;
-    }
+    private readonly PeripheralStubServer _server = stub.Reset();
+    private readonly HttpClient _http = stub.Client;
 
     private const string LogLine = "line one\nline two & stuff=ok\n";
 

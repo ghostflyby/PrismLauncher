@@ -23,27 +23,19 @@ using PackwizModel = FlintLauncher.Core.ModPlatform.Packwiz.Packwiz;
 namespace FlintLauncher.Tests;
 
 [Collection("ModrinthApi")]
-public class GetModDependenciesTaskTests : IClassFixture<StubFixture<StubModrinthServer>>, IDisposable
+public class GetModDependenciesTaskTests(StubFixture<StubModrinthServer> stub)
+    : IClassFixture<StubFixture<StubModrinthServer>>, IDisposable
 {
-    private readonly string _root = Path.Combine(Path.GetTempPath(), $"flint-deps-{Guid.NewGuid():N}");
-    private readonly StubModrinthServer _server;
-    private readonly ModInstallTestEnv _env;
+    private readonly StubModrinthServer _server = stub.Reset();
+    private readonly ModInstallTestEnv _env = new("flint-deps");
     private readonly ModrinthClient _modrinth = new();
-    private readonly HttpClient _http;
-
-    public GetModDependenciesTaskTests(StubFixture<StubModrinthServer> stub)
-    {
-        Directory.CreateDirectory(_root);
-        _server = stub.Reset();
-        _http = stub.Client;
-        _env = new ModInstallTestEnv(_root);
-    }
+    private readonly HttpClient _http = stub.Client;
 
     public void Dispose() => _env.Dispose();
 
-    private string ModsDir => Path.Combine(_root, "mods");
+    private string ModsDir => _env.ModsDir;
 
-    private string IndexDir => Path.Combine(ModsDir, ".index");
+    private string IndexDir => _env.IndexDir;
 
     /// <summary>An instance with mc 1.20.1 + fabric, a mods folder with mod C installed.</summary>
     private (MinecraftInstance Instance, ModFolderModel Model) SetupInstance(bool installC)
@@ -275,28 +267,20 @@ public class GetModDependenciesTaskTests : IClassFixture<StubFixture<StubModrint
 }
 
 [Collection("FlameApi")]
-public class GetModDependenciesFlameTests : IClassFixture<StubFixture<StubFlameServer>>, IDisposable
+public class GetModDependenciesFlameTests(StubFixture<StubFlameServer> stub)
+    : IClassFixture<StubFixture<StubFlameServer>>, IDisposable
 {
     private readonly FlameClient _flameApi = new();
-    private readonly string _root = Path.Combine(Path.GetTempPath(), $"flint-deps-flame-{Guid.NewGuid():N}");
-    private readonly StubFlameServer _server;
-    private readonly ModInstallTestEnv _env;
-    private readonly HttpClient _http;
-
-    public GetModDependenciesFlameTests(StubFixture<StubFlameServer> stub)
-    {
-        Directory.CreateDirectory(_root);
-        _server = stub.Reset();
-        _http = stub.Client;
-        _env = new ModInstallTestEnv(_root);
-    }
+    private readonly StubFlameServer _server = stub.Reset();
+    private readonly ModInstallTestEnv _env = new("flint-deps-flame");
+    private readonly HttpClient _http = stub.Client;
 
     public void Dispose() => _env.Dispose();
 
     [Fact]
     public async Task FlameDependency_ResolvedThroughFileIds()
     {
-        var modsDir = Path.Combine(_root, "mods");
+        var modsDir = _env.ModsDir;
         var model = new ModFolderModel(MaterializedDirectory.Ensure(new AbsolutePath(modsDir))!, isIndexed: true);
         model.Update();
         var instance = _env.CreateInstance("1.18.2", ModLoaderType.Forge, "40.1.0");

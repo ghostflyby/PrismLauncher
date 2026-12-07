@@ -17,32 +17,20 @@ using Xunit;
 namespace FlintLauncher.Tests;
 
 [Collection("FlameApi")]
-public class FlameApiTests : IClassFixture<StubFixture<StubFlameServer>>, IDisposable
+public class FlameApiTests(StubFixture<StubFlameServer> stub)
+    : IClassFixture<StubFixture<StubFlameServer>>, IDisposable
 {
     private readonly FlameClient _flameApi = new();
-    private readonly ModrinthClient _modrinth;
-    private readonly HttpClient _http;
-    private readonly string _root = Path.Combine(Path.GetTempPath(), $"flint-flame-{Guid.NewGuid():N}");
-    private readonly StubFlameServer _server;
-    private readonly string _baseUrl;
-
-    public FlameApiTests(StubFixture<StubFlameServer> stub)
-    {
-        (_modrinth, _) = TestModrinthApi.Unreachable();
-        Directory.CreateDirectory(_root);
-        _server = stub.Reset();
-        _http = stub.Client;
-        _baseUrl = _server.Url;
-    }
+    private readonly ModrinthClient _modrinth = TestModrinthApi.Unreachable().Client;
+    private readonly HttpClient _http = stub.Client;
+    private readonly TestTempDir _root = new("flint-flame");
+    private readonly StubFlameServer _server = stub.Reset();
+    private readonly string _baseUrl = StubFlameServer.BaseUrl;
 
     public void Dispose()
     {
         GC.SuppressFinalize(this);
-        try
-        {
-            Directory.Delete(_root, recursive: true);
-        }
-        catch (DirectoryNotFoundException) { }
+        _root.Dispose();
     }
 
     // ---------------------------------------------------------------- API shapes

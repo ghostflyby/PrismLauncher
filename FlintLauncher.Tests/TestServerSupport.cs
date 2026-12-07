@@ -17,7 +17,7 @@ namespace FlintLauncher.Tests;
 /// <summary>Contract for an in-process HTTP stub whose endpoints resolve the active stub
 /// instance per request so an xUnit fixture can reset state between tests without restarting
 /// the <see cref="TestServer"/>.</summary>
-public interface IWebHostStub<TSelf> where TSelf : class, IWebHostStub<TSelf>, new()
+public interface IWebHostStub<in TSelf> where TSelf : class, IWebHostStub<TSelf>, new()
 {
     static abstract void MapEndpoints(IEndpointRouteBuilder endpoints, Func<TSelf> current);
 }
@@ -187,15 +187,48 @@ internal static class TestHttp
         string? contentType = null, string? reason = null) =>
         WriteAsync(response, status, Encoding.UTF8.GetBytes(body), contentType, reason);
 
+    /// <summary>Returns <c>200 application/json</c> for a mapped key, or <c>404</c>.</summary>
+    public static IResult JsonOrNotFound(IReadOnlyDictionary<string, string> entries, string key) =>
+        entries.TryGetValue(key, out var json)
+            ? Results.Text(json, "application/json")
+            : Results.NotFound();
+
+    /// <summary>Returns <c>200</c> bytes for a mapped key, or <c>404</c>.</summary>
+    public static IResult BytesOrNotFound(
+        IReadOnlyDictionary<string, byte[]> entries, string key, string? contentType = null) =>
+        entries.TryGetValue(key, out var payload)
+            ? Results.Bytes(payload, contentType)
+            : Results.NotFound();
+
+    /// <summary>Serves a payload keyed by the last non-empty segment of <paramref name="path"/>, or <c>404</c>.</summary>
+    public static IResult DownloadByLastSegment(IReadOnlyDictionary<string, byte[]> downloads, string path) =>
+        BytesOrNotFound(downloads, path.Split('/', StringSplitOptions.RemoveEmptyEntries).LastOrDefault() ?? "");
+
+    /// <summary>Copies the request query parameters into <paramref name="destination"/>.</summary>
+    public static void CopyQuery(HttpRequest request, Dictionary<string, string> destination)
+    {
+        destination.Clear();
+        foreach (var (key, value) in request.Query)
+        {
+            destination[key] = value.ToString();
+        }
+    }
+
+    /// <summary>Copies the request headers into <paramref name="destination"/>.</summary>
+    public static void CopyHeaders(HttpRequest request, Dictionary<string, string> destination)
+    {
+        destination.Clear();
+        foreach (var (key, value) in request.Headers)
+        {
+            destination[key] = value.ToString();
+        }
+    }
+
     /// <summary>Copies the request query parameters into a dictionary.</summary>
     public static Dictionary<string, string> Query(HttpRequest request)
     {
         var values = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (var (key, value) in request.Query)
-        {
-            values[key] = value.ToString();
-        }
-
+        CopyQuery(request, values);
         return values;
     }
 
@@ -203,11 +236,7 @@ internal static class TestHttp
     public static Dictionary<string, string> Headers(HttpRequest request)
     {
         var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var (key, value) in request.Headers)
-        {
-            values[key] = value.ToString();
-        }
-
+        CopyHeaders(request, values);
         return values;
     }
 }

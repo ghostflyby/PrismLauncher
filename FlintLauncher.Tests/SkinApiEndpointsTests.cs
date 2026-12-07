@@ -17,18 +17,10 @@ using Xunit;
 
 namespace FlintLauncher.Tests;
 
-public class SkinApiEndpointsTests : IClassFixture<StubFixture<AuthStubServer>>
+public class SkinApiEndpointsTests(StubFixture<AuthStubServer> stub) : IClassFixture<StubFixture<AuthStubServer>>
 {
-    private readonly StubFixture<AuthStubServer> _stub;
-    private readonly AuthStubServer _server;
-    private readonly AuthEndpointsOptions _auth;
-
-    public SkinApiEndpointsTests(StubFixture<AuthStubServer> stub)
-    {
-        _stub = stub;
-        _server = stub.Reset();
-        _auth = new AuthEndpointsOptions { Http = stub.Client };
-    }
+    private readonly AuthStubServer _server = stub.Reset();
+    private readonly AuthEndpointsOptions _auth = new() { Http = stub.Client };
 
     /// <summary>An MSA-shaped account with profile skin + cape data and a stub token; the
     /// profile id is fixed so tests can address it.</summary>
@@ -70,7 +62,7 @@ public class SkinApiEndpointsTests : IClassFixture<StubFixture<AuthStubServer>>
 
     private Task<FlintApiHost> SeededHost() => FlintApiHost.StartAsync(
         seed: new Dictionary<string, string> { ["accounts.json"] = AccountsJson }, auth: _auth,
-        transport: _stub.Handler);
+        transport: stub.Handler);
 
     private static MultipartFormDataContent Multipart(params (string Name, string Content)[] fields)
     {
@@ -231,12 +223,12 @@ public class SkinApiEndpointsTests : IClassFixture<StubFixture<AuthStubServer>>
         // point the Minecraft services hook at a dead path (the stub 404s there)
         var dead = new AuthEndpointsOptions
         {
-            Http = _stub.Client,
+            Http = stub.Client,
             Mojang = new MojangClient(new MojangClientOptions { MinecraftServices = "https://api.minecraftservices.com/nowhere" }),
         };
         await using var host = await FlintApiHost.StartAsync(
             seed: new Dictionary<string, string> { ["accounts.json"] = AccountsJson }, auth: dead,
-            transport: _stub.Handler);
+            transport: stub.Handler);
 
         using var form = new MultipartFormDataContent();
         var fileContent = new ByteArrayContent([1, 2, 3]);

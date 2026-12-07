@@ -14,17 +14,12 @@ using Xunit;
 
 namespace FlintLauncher.Tests;
 
-public class TechnicApiEndpointsTests : IClassFixture<StubFixture<StubTechnicServer>>
+public class TechnicApiEndpointsTests(StubFixture<StubTechnicServer> stub)
+    : IClassFixture<StubFixture<StubTechnicServer>>
 {
-    private readonly StubTechnicServer _server;
-    private readonly HttpMessageHandler _transport;
+    private readonly StubTechnicServer _server = stub.Reset();
+    private readonly HttpMessageHandler _transport = stub.Handler;
     private readonly TechnicClient _api = new(new TechnicClientOptions { ApiBuild = "testbuild" });
-
-    public TechnicApiEndpointsTests(StubFixture<StubTechnicServer> stub)
-    {
-        _server = stub.Reset();
-        _transport = stub.Handler;
-    }
 
     private void SeedSearchList() =>
         _server.SearchListJson = """

@@ -19,29 +19,16 @@ using PackwizModel = FlintLauncher.Core.ModPlatform.Packwiz.Packwiz;
 namespace FlintLauncher.Tests;
 
 [Collection("ModrinthApi")]
-public class ResourceDownloadTaskTests : IClassFixture<StubFixture<StubModrinthServer>>, IDisposable
+public class ResourceDownloadTaskTests(StubFixture<StubModrinthServer> stub)
+    : IClassFixture<StubFixture<StubModrinthServer>>, IDisposable
 {
-    private readonly string _root = Path.Combine(Path.GetTempPath(), $"flint-res-download-{Guid.NewGuid():N}");
-    private readonly StubModrinthServer _server;
+    private readonly TestTempDir _root = new("flint-res-download");
+    private readonly StubModrinthServer _server = stub.Reset();
     private readonly byte[] _jarBytes = "test mod jar content 0123456789"u8.ToArray();
     private readonly ModrinthClient _modrinth = new();
-    private readonly HttpClient _http;
+    private readonly HttpClient _http = stub.Client;
 
-    public ResourceDownloadTaskTests(StubFixture<StubModrinthServer> stub)
-    {
-        Directory.CreateDirectory(_root);
-        _server = stub.Reset();
-        _http = stub.Client;
-    }
-
-    public void Dispose()
-    {
-        try
-        {
-            Directory.Delete(_root, recursive: true);
-        }
-        catch (DirectoryNotFoundException) { }
-    }
+    public void Dispose() => _root.Dispose();
 
     private string ModsDir => Path.Combine(_root, "mods");
 

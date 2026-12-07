@@ -12,42 +12,23 @@ using FlintLauncher.Core;
 using FlintLauncher.Core.Instances;
 using FlintLauncher.Core.ModPlatform.LegacyFtb;
 using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Xunit;
 
 namespace FlintLauncher.Tests;
 
-public class LegacyFtbTests : IClassFixture<StubFixture<StubLegacyFtbServer>>, IDisposable
+public class LegacyFtbTests(StubFixture<StubLegacyFtbServer> stub)
+    : IClassFixture<StubFixture<StubLegacyFtbServer>>, IDisposable
 {
-    private readonly string _root = Path.Combine(Path.GetTempPath(), $"flint-legacy-ftb-{Guid.NewGuid():N}");
+    private readonly TestTempDir _root = new("flint-legacy-ftb");
     private readonly TestGlobalSettings _global = new();
-    private readonly StubLegacyFtbServer _server;
-    private readonly HttpClient _http;
+    private readonly StubLegacyFtbServer _server = stub.Reset();
+    private readonly HttpClient _http = stub.Client;
 
-    public LegacyFtbTests(StubFixture<StubLegacyFtbServer> stub)
-    {
-        Directory.CreateDirectory(_root);
-        _server = stub.Reset();
-        _http = stub.Client;
-    }
+    public void Dispose() => _root.Dispose();
 
-    public void Dispose()
-    {
-        try
-        {
-            Directory.Delete(_root, recursive: true);
-        }
-        catch (DirectoryNotFoundException) { }
-    }
-
-    private InstanceList CreateList()
-    {
-        var instancesDir = Path.Combine(_root, "instances");
-        Directory.CreateDirectory(instancesDir);
-        return _global.BareInstanceList(instancesDir);
-    }
+    private InstanceList CreateList() => _global.BareInstancesUnder(_root);
 
     private static List<(string? Uid, string? Version)> Components(string staging)
     {
@@ -199,8 +180,7 @@ public class LegacyFtbTests : IClassFixture<StubFixture<StubLegacyFtbServer>>, I
 }
 
 /// <summary>
-/// A legacy FTB CDN stub mounted with <see cref="StubLegacyFtbExtensions.UseLegacyFtbStub"/>
-/// on dist.creeper.host:
+/// A legacy FTB CDN stub on dist.creeper.host:
 ///   GET /FTB2/static/modpacks.xml       -> ModpacksXml
 ///   GET /FTB2/static/thirdparty.xml     -> ThirdPartyXml
 ///   GET /FTB2/static/{code}.xml         -> PrivateXmls[code] (missing -> 404)
@@ -249,17 +229,5 @@ public sealed class StubLegacyFtbServer : IWebHostStub<StubLegacyFtbServer>
 
         LastArchivePath = path;
         return Results.Bytes(File.ReadAllBytes(archivePath), "application/zip");
-    }
-}
-
-internal static class StubLegacyFtbExtensions
-{
-    /// <summary>Configures the legacy FTB CDN stub on <c>dist.creeper.host</c> over
-    /// <see cref="Microsoft.AspNetCore.TestHost.TestServer"/>.</summary>
-    public static StubLegacyFtbServer UseLegacyFtbStub(this IWebHostBuilder builder)
-    {
-        var stub = new StubLegacyFtbServer();
-        builder.UseStubEndpoints(endpoints => StubLegacyFtbServer.MapEndpoints(endpoints, () => stub));
-        return stub;
     }
 }

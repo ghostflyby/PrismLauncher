@@ -11,26 +11,19 @@ using Xunit;
 
 namespace FlintLauncher.Tests;
 
-public class EnsureMetadataTaskTests : IClassFixture<StubFixture<StubModrinthServer>>, IDisposable
+public class EnsureMetadataTaskTests(StubFixture<StubModrinthServer> stub)
+    : IClassFixture<StubFixture<StubModrinthServer>>, IDisposable
 {
-    private readonly string _root = Path.Combine(Path.GetTempPath(), $"flint-ensure-meta-{Guid.NewGuid():N}");
-    private readonly HttpClient _http;
+    private readonly TestTempDir _root = new("flint-ensure-meta");
+    private readonly HttpClient _http = InitClient(stub);
 
-    public EnsureMetadataTaskTests(StubFixture<StubModrinthServer> stub)
+    private static HttpClient InitClient(StubFixture<StubModrinthServer> stub)
     {
-        Directory.CreateDirectory(_root);
         stub.Reset();
-        _http = stub.Client;
+        return stub.Client;
     }
 
-    public void Dispose()
-    {
-        try
-        {
-            Directory.Delete(_root, recursive: true);
-        }
-        catch (DirectoryNotFoundException) { }
-    }
+    public void Dispose() => _root.Dispose();
 
     [Fact]
     public async Task UnreachableApi_FailsThePass()

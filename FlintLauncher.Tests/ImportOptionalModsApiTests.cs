@@ -9,29 +9,15 @@ using Xunit;
 namespace FlintLauncher.Tests;
 
 [Collection("ModrinthApi")]
-public class ImportOptionalModsApiTests : IClassFixture<StubFixture<StubModrinthServer>>, IDisposable
+public class ImportOptionalModsApiTests(StubFixture<StubModrinthServer> stub)
+    : IClassFixture<StubFixture<StubModrinthServer>>, IDisposable
 {
-    private readonly string _root = Path.Combine(Path.GetTempPath(), $"flint-import-api-{Guid.NewGuid():N}");
-    private readonly StubModrinthServer _server;
-    private readonly HttpMessageHandler _transport;
-    private readonly ModrinthClient _modrinth;
+    private readonly TestTempDir _root = new("flint-import-api");
+    private readonly StubModrinthServer _server = stub.Reset();
+    private readonly HttpMessageHandler _transport = stub.Handler;
+    private readonly ModrinthClient _modrinth = new() { DownloadHost = new Uri(StubModrinthServer.BaseUrl).Host };
 
-    public ImportOptionalModsApiTests(StubFixture<StubModrinthServer> stub)
-    {
-        Directory.CreateDirectory(_root);
-        _server = stub.Reset();
-        _transport = stub.Handler;
-        _modrinth = new ModrinthClient { DownloadHost = new Uri(_server.Url).Host };
-    }
-
-    public void Dispose()
-    {
-        try
-        {
-            Directory.Delete(_root, recursive: true);
-        }
-        catch (DirectoryNotFoundException) { }
-    }
+    public void Dispose() => _root.Dispose();
 
     /// <summary>A synthetic .mrpack with a required + an optional mod, with the API stub
     /// answering the metadata lookups; returns the mrpack's file URL.</summary>

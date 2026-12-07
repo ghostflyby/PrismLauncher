@@ -15,11 +15,11 @@ namespace FlintLauncher.Tests;
 
 public class FtbTests : IClassFixture<StubFixture<StubFtbServer, StubFlameServer>>, IDisposable
 {
-    private readonly ModrinthClient _modrinthApi;
+    private readonly ModrinthClient _modrinthApi = TestModrinthApi.Unreachable().Client;
     private readonly HttpClient _http;
     private readonly FlameClient _flameApi = new();
     private readonly FtbClient _ftbApi = new();
-    private readonly string _root = Path.Combine(Path.GetTempPath(), $"flint-ftb-{Guid.NewGuid():N}");
+    private readonly TestTempDir _root = new("flint-ftb");
     private readonly TestGlobalSettings _global = new();
     private readonly StubFtbServer _server;
     private readonly StubFlameServer _flameServer;
@@ -27,27 +27,13 @@ public class FtbTests : IClassFixture<StubFixture<StubFtbServer, StubFlameServer
 
     public FtbTests(StubFixture<StubFtbServer, StubFlameServer> stub)
     {
-        (_modrinthApi, _) = TestModrinthApi.Unreachable();
-        Directory.CreateDirectory(_root);
         (_server, _flameServer) = stub.Reset();
         _http = stub.Client;
     }
 
-    public void Dispose()
-    {
-        try
-        {
-            Directory.Delete(_root, recursive: true);
-        }
-        catch (DirectoryNotFoundException) { }
-    }
+    public void Dispose() => _root.Dispose();
 
-    private InstanceList CreateList()
-    {
-        var instancesDir = Path.Combine(_root, "instances");
-        Directory.CreateDirectory(instancesDir);
-        return _global.BareInstanceList(instancesDir);
-    }
+    private InstanceList CreateList() => _global.BareInstancesUnder(_root);
 
     private static List<(string? Uid, string? Version)> Components(string staging)
     {

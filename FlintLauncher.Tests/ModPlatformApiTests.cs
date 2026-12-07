@@ -14,17 +14,11 @@ namespace FlintLauncher.Tests;
 // --------------------------------------------------------------------- flame search
 
 [Collection("FlameApi")]
-public class FlintApiFlameSearchTests : IClassFixture<StubFixture<StubFlameServer>>
+public class FlintApiFlameSearchTests(StubFixture<StubFlameServer> stub) : IClassFixture<StubFixture<StubFlameServer>>
 {
     private readonly FlameClient _flameApi = new();
-    private readonly StubFlameServer _server;
-    private readonly HttpMessageHandler _transport;
-
-    public FlintApiFlameSearchTests(StubFixture<StubFlameServer> stub)
-    {
-        _server = stub.Reset();
-        _transport = stub.Handler;
-    }
+    private readonly StubFlameServer _server = stub.Reset();
+    private readonly HttpMessageHandler _transport = stub.Handler;
 
     private static string SearchHitJson =>
         new JsonObject
@@ -203,17 +197,11 @@ public class FlintApiVersionsTests : IClassFixture<StubFixture<StubModrinthServe
 // ------------------------------------------------------------------- instance mods
 
 [Collection("ModrinthApi")]
-public class FlintApiModsTests : IClassFixture<StubFixture<StubModrinthServer>>
+public class FlintApiModsTests(StubFixture<StubModrinthServer> stub) : IClassFixture<StubFixture<StubModrinthServer>>
 {
-    private readonly StubModrinthServer _modrinth;
-    private readonly HttpMessageHandler _transport;
+    private readonly StubModrinthServer _modrinth = stub.Reset();
+    private readonly HttpMessageHandler _transport = stub.Handler;
     private readonly ModrinthClient _modrinthApi = new();
-
-    public FlintApiModsTests(StubFixture<StubModrinthServer> stub)
-    {
-        _modrinth = stub.Reset();
-        _transport = stub.Handler;
-    }
 
     private static string Sha512Hex(byte[] bytes) =>
         Convert.ToHexString(SHA512.HashData(bytes)).ToLowerInvariant();

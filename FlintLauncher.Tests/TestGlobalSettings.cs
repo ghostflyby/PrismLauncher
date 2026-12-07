@@ -112,6 +112,14 @@ internal sealed class TestGlobalSettings
             new AbsolutePath(instancesDir) / ".test-groups.json",
             []);
 
+    /// <summary>Creates <c>&lt;root&gt;/instances</c> and returns a bare <see cref="InstanceList"/> over it.</summary>
+    public InstanceList BareInstancesUnder(string root)
+    {
+        var instancesDir = Path.Combine(root, "instances");
+        Directory.CreateDirectory(instancesDir);
+        return BareInstanceList(instancesDir);
+    }
+
     /// <summary>A throwaway user-layer store: a fresh flint.json pair at the record defaults,
     /// or — given a seed — the seed landed as the two files of its placements before the
     /// store reads them.</summary>

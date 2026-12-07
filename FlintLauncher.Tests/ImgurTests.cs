@@ -15,17 +15,12 @@ using Xunit;
 
 namespace FlintLauncher.Tests;
 
-public class ImgurTests : IClassFixture<StubFixture<PeripheralStubServer>>, IDisposable
+public class ImgurTests(StubFixture<PeripheralStubServer> stub)
+    : IClassFixture<StubFixture<PeripheralStubServer>>, IDisposable
 {
-    private readonly PeripheralStubServer _server;
-    private readonly string _dir = Path.Combine(Path.GetTempPath(), $"flint-imgur-{Guid.NewGuid():N}");
-    private readonly HttpClient _http;
-
-    public ImgurTests(StubFixture<PeripheralStubServer> stub)
-    {
-        _server = stub.Reset();
-        _http = stub.Client;
-    }
+    private readonly PeripheralStubServer _server = stub.Reset();
+    private readonly TestTempDir _dir = new("flint-imgur");
+    private readonly HttpClient _http = stub.Client;
 
     /// <summary>An upload of the screenshot through a client at the given base and client id
     /// (the option defaults when null).</summary>
@@ -54,14 +49,7 @@ public class ImgurTests : IClassFixture<StubFixture<PeripheralStubServer>>, IDis
         return new ImgurClient(options);
     }
 
-    public void Dispose()
-    {
-        try
-        {
-            Directory.Delete(_dir, recursive: true);
-        }
-        catch (DirectoryNotFoundException) { }
-    }
+    public void Dispose() => _dir.Dispose();
 
     private AbsolutePath TempPng(byte[] bytes)
     {
