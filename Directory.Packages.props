@@ -5,7 +5,7 @@
   <ItemGroup>
     <PackageVersion Include="JdkFind" Version="0.10.0"/>
     <PackageVersion Include="Microsoft.AspNetCore.OpenApi" Version="11.0.0"/>
-    <PackageVersion Include="Microsoft.AspNetCore.TestHost" Version="11.0.0"/>
+    <PackageVersion Include="Microsoft.AspNetCore.TestHost" Version="11.0.1"/>
     <PackageVersion Include="Microsoft.Extensions.Validation" Version="11.0.0"/>
     <PackageVersion Include="Microsoft.Testing.Extensions.TrxReport" Version="2.5.3"/>
     <PackageVersion Include="NbtSharp" Version="0.2.0"/>
