@@ -9,7 +9,7 @@
     <PackageVersion Include="Microsoft.Extensions.Validation" Version="11.0.0"/>
     <PackageVersion Include="Microsoft.Testing.Extensions.TrxReport" Version="2.5.3"/>
     <PackageVersion Include="NbtSharp" Version="0.2.0"/>
-    <PackageVersion Include="Tomlyn" Version="2.11.1"/>
+    <PackageVersion Include="Tomlyn" Version="2.11.2"/>
     <PackageVersion Include="TruePath" Version="2.0.0"/>
     <PackageVersion Include="TruePath.SystemIo" Version="2.0.0"/>
     <PackageVersion Include="xunit.v3" Version="4.0.4"/>
